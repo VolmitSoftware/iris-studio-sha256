@@ -12,6 +12,10 @@ class Surface {
   final double width, height;
   final void Function(double x, double y)? pick, hover, drag;
   final void Function(double delta)? wheel, resize;
+
+  /// Continuous drags use local coordinates, unlike the final map pan delta.
+  final void Function(double x, double y)? dragStart, dragUpdate;
+  final void Function(bool cancelled)? dragEnd;
   const Surface(
     this.image,
     this.width,
@@ -20,6 +24,9 @@ class Surface {
     this.pick,
     this.hover,
     this.drag,
+    this.dragStart,
+    this.dragUpdate,
+    this.dragEnd,
     this.wheel,
     this.resize,
   });

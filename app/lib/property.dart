@@ -928,6 +928,22 @@ extension _Properties on _Studio {
       if (explanation.isNotEmpty) label(explanation, wrap: true, size: 12),
       rule(),
       label(properties.join('   ·   '), muted: true, size: 12),
+      if (choices.any((choice) => choice['x-label'] == 'Keyframes'))
+        bar([
+          action(
+            'Edit curve',
+            () => curveEditor(
+              '$key',
+              value ??
+                  fallback ??
+                  [
+                    [0, 0],
+                    [1, 1],
+                  ],
+              (v) => c.put(key, v),
+            ),
+          ),
+        ]),
       if (advanced && choices.length > 1)
         hint('Formats   ${choices.map((e) => e["x-label"]).join(" / ")}'),
       if (advanced && schema['x-registry'] != null)

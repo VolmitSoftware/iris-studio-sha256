@@ -17,11 +17,15 @@ Widget desktopSurface(Surface surface) {
     );
   }
   Offset start = Offset.zero;
+  bool cancelled = false;
   return MouseRegion(
     cursor: SystemMouseCursors.precise,
     onHover: (event) =>
         surface.hover?.call(event.localPosition.dx, event.localPosition.dy),
     child: Listener(
+      // Flutter also ends an accepted pan after a pointer cancellation.
+      onPointerCancel: (_) => cancelled = true,
+      onPointerDown: (_) => cancelled = false,
       onPointerSignal: (event) {
         if (event is PointerScrollEvent) {
           surface.wheel?.call(event.scrollDelta.dy);
@@ -30,10 +34,20 @@ Widget desktopSurface(Surface surface) {
       child: GestureDetector(
         onTapUp: (d) =>
             surface.pick?.call(d.localPosition.dx, d.localPosition.dy),
-        onPanStart: (details) => start = details.localPosition,
+        dragStartBehavior: surface.dragStart == null
+            ? DragStartBehavior.start
+            : DragStartBehavior.down,
+        onPanStart: (details) {
+          start = details.localPosition;
+          surface.dragStart?.call(start.dx, start.dy);
+        },
+        onPanUpdate: (d) =>
+            surface.dragUpdate?.call(d.localPosition.dx, d.localPosition.dy),
+        onPanCancel: () => surface.dragEnd?.call(true),
         onPanEnd: (details) {
           final end = details.localPosition - start;
           surface.drag?.call(end.dx, end.dy);
+          surface.dragEnd?.call(cancelled);
         },
         child: Image.memory(
           surface.image!,

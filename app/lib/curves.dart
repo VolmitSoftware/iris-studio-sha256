@@ -2,10 +2,9 @@ part of 'studio.dart';
 
 class _CurveGraph {
   final dynamic data;
-  final samples = <double>[];
   double min = 0, max = 1;
   late final Uint8List png;
-  _CurveGraph(this.data, bool dark) {
+  _CurveGraph(this.data, bool dark, {_CurveGraph? bounds, int? active}) {
     const width = 576, height = 180;
     final canvas = im.Image(width: width, height: height);
     im.fill(
@@ -22,47 +21,96 @@ class _CurveGraph {
     for (var y = 0; y < height; y += 30) {
       im.drawLine(canvas, x1: 0, y1: y, x2: width - 1, y2: y, color: grid);
     }
-    for (int i = 0; i <= 144; i++) {
-      final v = recipeValue(data, i / 144);
+    // Draw straight segments through the actual keyframes. Sampling a
+    // piecewise linear curve loses narrow peaks and re-sorts it per sample.
+    final keys = <(double, double)>[
+      if (data is List)
+        for (final p in (data as List).whereType<List>())
+          if (p.length == 2 &&
+              p.first is num &&
+              p.last is num &&
+              p.first.isFinite &&
+              p.last.isFinite)
+            ((p.first as num).toDouble(), (p.last as num).toDouble()),
+    ]..sort((a, b) => a.$1.compareTo(b.$1));
+    final samples = <(double, double)>[
+      if (keys.isNotEmpty) ...[
+        if (keys.first.$1 > 0) (0, keys.first.$2),
+        ...keys,
+        if (keys.last.$1 < 1) (1, keys.last.$2),
+      ] else
+        for (int i = 0; i <= 144; i++) (i / 144, recipeValue(data, i / 144)),
+    ];
+    for (final (_, v) in samples) {
       min = math.min(min, v);
       max = math.max(max, v);
-      samples.add(v);
+    }
+    if (bounds != null) {
+      min = bounds.min;
+      max = bounds.max;
     }
     int y(double value) =>
         ((1 - (value - min) / (max - min)) * 164 + 8).round().clamp(0, 179);
     int x(double at) => (8 + 560 * at).round().clamp(0, 575);
     for (var i = 1; i < samples.length; i++) {
-      im.drawLine(
-        canvas,
-        x1: x((i - 1) / 144),
-        y1: y(samples[i - 1]),
-        x2: x(i / 144),
-        y2: y(samples[i]),
-        thickness: 3,
-        color: stroke,
-        antialias: true,
-      );
-    }
-    if (data is List) {
-      for (final p in data) {
-        if (p is! List || p.length != 2 || p.first is! num || p.last is! num) {
-          continue;
-        }
-        im.fillCircle(
+      final x1 = x(samples[i - 1].$1), y1 = y(samples[i - 1].$2);
+      final x2 = x(samples[i].$1), y2 = y(samples[i].$2);
+      final steep = (y2 - y1).abs() > (x2 - x1).abs();
+      for (var offset = -1; offset <= 1; offset++) {
+        final dx = steep ? offset : 0, dy = steep ? 0 : offset;
+        im.drawLine(
           canvas,
-          x: x(p.first.toDouble()),
-          y: y(p.last.toDouble()),
-          radius: 6,
+          x1: x1 + dx,
+          y1: y1 + dy,
+          x2: x2 + dx,
+          y2: y2 + dy,
           color: stroke,
+          antialias: true,
         );
       }
     }
-    png = im.encodePng(canvas);
+    for (final (i, p) in keys.indexed) {
+      im.fillCircle(
+        canvas,
+        x: x(p.$1),
+        y: y(p.$2),
+        radius: i == active ? 8 : 6,
+        color: stroke,
+      );
+      im.fillCircle(
+        canvas,
+        x: x(p.$1),
+        y: y(p.$2),
+        radius: 3,
+        color: im.ColorRgb8(255, 255, 255),
+      );
+    }
+    png = im.encodePng(canvas, level: 1);
+  }
+
+  double position(double px, double w) =>
+      ((px / w * 576 - 8) / 560).clamp(0.0, 1.0);
+  double value(double py, double w) =>
+      max - ((py / w * 576 - 8) / 164).clamp(0.0, 1.0) * (max - min);
+
+  int? hit(double px, double py, double w) {
+    int? nearest;
+    double distance = 14 * 14;
+    for (final (i, p) in (data as List).indexed) {
+      final dx = (8 + 560 * p[0]) * w / 576 - px;
+      final dy = (8 + 164 * (max - p[1]) / (max - min)) * w / 576 - py;
+      final d = dx * dx + dy * dy;
+      if (d <= distance) {
+        distance = d;
+        nearest = i;
+      }
+    }
+    return nearest;
   }
 }
 
 String _curveKind(dynamic v) => v is List
-    ? v.firstOrNull is List
+    ? v.isEmpty || v.firstOrNull is! num
           ? 'Keyframes'
           : 'Range'
     : v is Json
@@ -78,7 +126,14 @@ extension _Curves on _Studio {
     void Function(dynamic) commit,
   ) {
     var draft = Schemas.copy(original);
-    void update(dynamic v) => setState(() => draft = v);
+    int? moving;
+    _CurveGraph? bounds;
+    late List before;
+    void update(dynamic v) => setState(() {
+      moving = null;
+      bounds = null;
+      draft = v;
+    });
     void switchMode(String mode) {
       final v = recipeValue(draft, 0), end = recipeValue(draft, 1);
       if (mode == _curveKind(draft)) return;
@@ -102,13 +157,15 @@ extension _Curves on _Studio {
       final points = mode == 'Keyframes' && draft is List
           ? draft as List
           : null;
-      final graph = _CurveGraph(draft, dark);
+      final graph = _CurveGraph(draft, dark, bounds: bounds, active: moving);
       final range = mode == 'Range' || mode == 'Min and max';
       final minKey = mode == 'Range' ? 0 : 'min',
           maxKey = mode == 'Range' ? 1 : 'max';
+      final brokenRange = mode == 'Range' && draft.length != 2;
       final invalidRange =
           range &&
-          (draft[minKey] is! num ||
+          (brokenRange ||
+              draft[minKey] is! num ||
               draft[maxKey] is! num ||
               draft[minKey] > draft[maxKey]);
       final invalidKeys =
@@ -124,6 +181,20 @@ extension _Curves on _Studio {
                     p.first > 1 ||
                     i > 0 && points[i - 1].first >= p.first;
               }));
+      final interactive = points != null && !invalidKeys;
+      void move(double px, double py) {
+        final i = moving;
+        if (i == null || bounds == null || points == null) return;
+        final t = double.parse(bounds!.position(px, w).toStringAsFixed(3));
+        final v = double.parse(bounds!.value(py, w).toStringAsFixed(3));
+        final low = i == 0 ? 0.0 : points[i - 1][0] + .001;
+        final high = i == points.length - 1 ? 1.0 : points[i + 1][0] - .001;
+        // Keep imported, closely spaced points reachable at their original precision.
+        final next = low > high ? before[0] : t.clamp(low, high);
+        if (points[i][0] == next && points[i][1] == v) return;
+        setState(() => points[i] = <dynamic>[next, v]);
+      }
+
       void pointAt(double x, double value) {
         final t = double.parse(x.clamp(0.0, 1.0).toStringAsFixed(3));
         final v = double.parse(value.toStringAsFixed(3));
@@ -159,13 +230,31 @@ extension _Curves on _Studio {
                 w,
                 w * 180 / 576,
                 '$name curve',
-                pick: points == null
+                pick: !interactive
                     ? null
-                    : (px, py) => pointAt(
-                        (px / w * 576 - 8) / 560,
-                        graph.max -
-                            (py / w * 576 - 8) / 164 * (graph.max - graph.min),
-                      ),
+                    : (px, py) =>
+                          pointAt(graph.position(px, w), graph.value(py, w)),
+                dragStart: !interactive
+                    ? null
+                    : (px, py) {
+                        final i = graph.hit(px, py, w);
+                        if (i == null) return;
+                        moving = i;
+                        before = points[i];
+                        bounds = graph;
+                      },
+                dragUpdate: !interactive ? null : move,
+                dragEnd: !interactive
+                    ? null
+                    : (cancelled) {
+                        final i = moving;
+                        if (i == null) return;
+                        setState(() {
+                          if (cancelled) points[i] = before;
+                          moving = null;
+                          bounds = null;
+                        });
+                      },
               ).widget(),
             ),
             hint(
@@ -174,7 +263,10 @@ extension _Curves on _Studio {
           ],
           if (mode == 'Constant')
             inspectorField('Constant value', draft, update, decimal: true),
-          if (range) ...[
+          if (brokenRange) ...[
+            hint('A range needs two values.'),
+            tool('Reset range', () => update(<dynamic>[0, 1])),
+          ] else if (range) ...[
             inspectorField(
               'Minimum value',
               draft[minKey] ?? 0,
@@ -191,7 +283,7 @@ extension _Curves on _Studio {
           ],
           if (points != null) ...[
             hint(
-              'Click the graph to add a point or adjust its value. Positions run from 0 to 1.',
+              'Drag a point to move it. Click the graph to add a point. Positions run from 0 to 1.',
             ),
             if (!invalidKeys)
               for (final (i, p) in points.indexed)

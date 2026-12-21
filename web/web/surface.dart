@@ -28,7 +28,28 @@ class BrowserSurface extends StatefulComponent {
 }
 
 class _SurfaceState extends State<BrowserSurface> {
-  double? startX, startY;
+  int? pointer;
+  double startX = 0, startY = 0, localX = 0, localY = 0;
+  bool dragging = false;
+
+  void cancel(web.Event e) {
+    if ((e as web.PointerEvent).pointerId != pointer) return;
+    pointer = null;
+    if (dragging) component.surface.dragEnd?.call(true);
+    dragging = false;
+  }
+
+  void move(web.PointerEvent event) {
+    final s = component.surface;
+    final point = _Coordinates(event);
+    if (!dragging &&
+        (point.clientX - startX).abs() + (point.clientY - startY).abs() >= 4) {
+      dragging = true;
+      s.dragStart?.call(localX, localY);
+    }
+    if (dragging) s.dragUpdate?.call(point.offsetX, point.offsetY);
+  }
+
   @override
   Component build(BuildContext context) {
     final s = component.surface;
@@ -56,6 +77,10 @@ class _SurfaceState extends State<BrowserSurface> {
         'pointerdown': (e) {
           final event = e as web.PointerEvent;
           final point = _Coordinates(event);
+          if (pointer != null || event.button != 0) return;
+          pointer = event.pointerId;
+          localX = point.offsetX;
+          localY = point.offsetY;
           (event.currentTarget as web.Element).setPointerCapture(
             event.pointerId,
           );
@@ -65,28 +90,30 @@ class _SurfaceState extends State<BrowserSurface> {
         'pointermove': (e) {
           final event = e as web.PointerEvent;
           final point = _Coordinates(event);
-          if (startX != null && s.resize != null) {
-            s.resize!(point.clientX - startX!);
+          if (pointer != null && pointer != event.pointerId) return;
+          if (pointer != null && s.resize != null) {
+            s.resize!(point.clientX - startX);
             startX = point.clientX;
+          } else if (pointer != null && s.dragStart != null) {
+            move(event);
           } else {
             s.hover?.call(point.offsetX, point.offsetY);
           }
         },
-        'pointercancel': (_) {
-          startX = null;
-          startY = null;
-        },
+        'pointercancel': cancel,
+        'lostpointercapture': cancel,
         'pointerup': (e) {
-          if (startX == null) return;
           final event = e as web.PointerEvent;
+          if (pointer != event.pointerId) return;
           final point = _Coordinates(event);
-          final dx = point.clientX - startX!, dy = point.clientY - startY!;
-          startX = null;
-          startY = null;
-          if (dx.abs() + dy.abs() < 4) {
-            s.pick?.call(point.offsetX, point.offsetY);
+          move(event);
+          pointer = null;
+          if (dragging) {
+            dragging = false;
+            s.drag?.call(point.clientX - startX, point.clientY - startY);
+            s.dragEnd?.call(false);
           } else {
-            s.drag?.call(dx, dy);
+            s.pick?.call(point.offsetX, point.offsetY);
           }
         },
         'wheel': (e) {

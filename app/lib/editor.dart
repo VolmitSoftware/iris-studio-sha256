@@ -215,9 +215,14 @@ extension _Editor on _Studio {
           ].contains(fileType))
         'Design',
       if (!isJson) 'File',
+      if (path.endsWith('.json')) 'Source',
       'References',
     ];
-    final current = sections.contains(pane) ? pane : sections.first;
+    final current = pane == 'Selection' && sections.contains('Source')
+        ? 'Source'
+        : sections.contains(pane)
+        ? pane
+        : sections.first;
     final actions = Row(
       mainAxisSize: MainAxisSize.min,
       children: [
@@ -282,6 +287,72 @@ extension _Editor on _Studio {
           ),
         ),
       ((double height) {
+        if (current == 'Source') {
+          final steps = validTrail(doc, crumbs);
+          dynamic branch = doc;
+          for (final step in steps) {
+            branch = branch[step];
+          }
+          final key = branch is List ? int.tryParse(selectedKey) : selectedKey;
+          if (selectedKey.isNotEmpty &&
+              (branch is Map && branch.containsKey(key) ||
+                  branch is List &&
+                      key is int &&
+                      key >= 0 &&
+                      key < branch.length)) {
+            steps.add(key);
+            branch = branch[key];
+          }
+          final selected = pane == 'Selection' && steps.isNotEmpty;
+          final pointer = settingPointer(steps);
+          final source = selected
+              ? const JsonEncoder.withIndent('  ').convert(branch)
+              : utf8.decode(bytes, allowMalformed: true);
+          return scroll(
+            inset(
+              stack([
+                bar([
+                  if (steps.isNotEmpty) ...[
+                    tool(
+                      'Full file',
+                      () => setState(() => pane = 'Source'),
+                      active: !selected,
+                    ),
+                    tool(
+                      'Selection',
+                      () => setState(() => pane = 'Selection'),
+                      active: selected,
+                    ),
+                  ],
+                  hint(
+                    selected
+                        ? 'Read only   ·   Formatted selection'
+                        : 'Read only   ·   ${bytes.length} bytes',
+                  ),
+                ]),
+                if (steps.isNotEmpty)
+                  label(
+                    pointer,
+                    mono: true,
+                    selectable: true,
+                    wrap: true,
+                    size: 12,
+                  ),
+                if (parseError != null) hint('Cannot read JSON. $parseError'),
+                TextArea(
+                  key: ValueKey('$path/$pane/$pointer'),
+                  name: 'JSON source',
+                  value: source,
+                  rows: math.max(6, ((height - 108) / 23).floor()),
+                  readOnly: true,
+                  resize: TextAreaResize.none,
+                ),
+              ], gap: 6),
+            ),
+            height,
+            id: 'source/$path/$pane',
+          );
+        }
         if (current == 'References') return references(w, height);
         if (current == 'Design' && doc is Json) return design(w, height, doc);
         if (isJson) return properties(w, height, doc);

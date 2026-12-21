@@ -1,7 +1,12 @@
 part of 'studio.dart';
 
 const _toolTypes = {
-  'Palettes': ['biomes', 'blocks', 'snippet/biome-palette', 'snippet/palette'],
+  'Palettes': [
+    'biomes',
+    'dimensions',
+    'snippet/biome-palette',
+    'snippet/palette',
+  ],
   'Objects': ['objects'],
   'Procedural': ['procedural'],
   'Noise': ['generators', 'expressions'],
@@ -101,6 +106,7 @@ const _designGroups = <String, List<String>>{
 
 extension _Design on _Studio {
   void openTool(String name) {
+    final previous = path;
     setState(() {
       tab = 'Tool';
       view = name;
@@ -108,62 +114,62 @@ extension _Design on _Studio {
       sideViews = true;
       mobileMenu = false;
     });
+    final files = toolFiles;
+    if (files.isNotEmpty) {
+      final sameType =
+          files.contains(previous) &&
+          !(name == 'Palettes' && previous == pack.dimension);
+      selectToolFile(sameType ? previous : files.first);
+    }
   }
 
   Widget specialist(double w, double h) {
     final types = _toolTypes[view]!;
-    final files = [for (final type in types) ...?index.byType[type]]
-        .where((k) => k.toLowerCase().contains(query.toLowerCase()))
-        .toList();
-    return inset(
-      stack([
-        bar([
-          art(_views.firstWhere((v) => v.name == view).icon),
-          heading(view),
-          hint('${files.length} resources'),
-        ]),
-        searchBox('Search $view', query, (s) => setState(() => query = s)),
-        bar([
-          for (final type in types.where((e) => !e.contains('/')))
-            action(
-              type == 'objects'
-                  ? 'Import .iob'
-                  : type == 'images'
-                  ? 'Import .png'
-                  : 'New $type',
-              () => newResource(type: type),
-            ),
-        ]),
-        if (files.isEmpty)
-          hint(
-            query.isEmpty
-                ? 'Add a resource to start designing.'
-                : 'Clear the search to see the rest of the pack.',
-          )
-        else
-          ListView.builder(
-            itemExtent: 34,
-            itemCount: files.length,
-            height: math.max(32, h - 170),
-            itemBuilder: (_, i) {
-              final dest = files[i];
-              return rowItem(
-                dest,
-                () => openResource(dest, section: 'Design'),
-                height: 34,
-                leading: fileIcon(dest),
-                trailing: label(
-                  '${index.usedBy[dest]?.length ?? 0} links',
-                  muted: true,
-                  size: 11,
+    final files = toolFiles;
+    if (files.isEmpty || !files.contains(path)) {
+      return scroll(
+        inset(
+          stack([
+            heading(view),
+            if (files.isEmpty) hint('Choose a resource to start designing.'),
+            bar([
+              for (final type in types.where((t) => !t.contains('/')))
+                action(
+                  type == 'objects'
+                      ? 'Import .iob'
+                      : type == 'images'
+                      ? 'Import .png'
+                      : 'New $type',
+                  () => newResource(type: type),
                 ),
-              );
-            },
-          ),
-      ]),
-      x: 14,
-      y: 12,
-    );
+              if (files.isNotEmpty)
+                action(
+                  'Select resource',
+                  () => selectAsset(view, files, '', selectToolFile),
+                ),
+            ]),
+          ]),
+        ),
+        h,
+      );
+    }
+    Widget body() {
+      final height = math.max(1.0, h - 38);
+      if (!path.endsWith('.json')) return resource(w, height);
+      try {
+        final doc = pack.read(path);
+        return switch (view) {
+          'Palettes' => paletteView(w, height, doc),
+          _ => design(w, height, doc),
+        };
+      } on FormatException catch (error) {
+        return inset(
+          stack([heading('Cannot read $path'), hint(error.message)]),
+        );
+      }
+    }
+
+    return stack([toolPicker(w), body()], gap: 0);
   }
 
   Widget design(double w, double h, Json doc) {
@@ -175,6 +181,14 @@ extension _Design on _Studio {
       inset(
         stack([
           if (fileType == 'procedural') lab(recipe: doc),
+          if (fileType == 'biomes' || fileType == 'dimensions')
+            bar([
+              action('Edit material layers', () {
+                final current = path;
+                openTool('Palettes');
+                selectToolFile(current);
+              }, primary: true),
+            ]),
           if (doc['layers'] is List) ...[
             heading('Surface layers'),
             for (final (i, layer) in (doc['layers'] as List).indexed)
@@ -200,6 +214,7 @@ extension _Design on _Studio {
             rowItem(
               key,
               () {
+                if (tab == 'Tool') openResource(path);
                 if (doc[key] is List || doc[key] is Json) {
                   jump([key]);
                 } else if (!doc.containsKey(key)) {
@@ -235,6 +250,10 @@ extension _Design on _Studio {
   }
 
   void jump(List<dynamic> trail) {
+    if (tab == 'Tool') {
+      openResource(path, trail: trail);
+      return;
+    }
     setState(() {
       crumbs
         ..clear()

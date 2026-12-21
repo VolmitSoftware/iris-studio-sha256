@@ -252,7 +252,7 @@ extension _Shell on _Studio {
         ? 'New dimension'
         : !project
         ? 'Iris Studio'
-        : isMap
+        : isMap || tab == 'Tool'
         ? view
         : pack.key;
     return Container(

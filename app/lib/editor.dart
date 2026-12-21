@@ -515,7 +515,11 @@ extension _Editor on _Studio {
           linked(next, referenceKey(type!, dest));
         } else {
           change(() => history!.edit(next));
-          openResource(dest);
+          if (tab == 'Tool' && toolFiles.contains(dest)) {
+            selectToolFile(dest);
+          } else {
+            openResource(dest);
+          }
         }
       }
 

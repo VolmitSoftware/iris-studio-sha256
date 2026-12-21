@@ -44,61 +44,66 @@ const _tiles = {
 };
 
 extension _World on _Studio {
-  Widget sidebar(double w, double h) => stack([
-    Row(
-      spacing: 1,
-      children: [
-        tool(
-          'Views',
-          () => setState(() => sideViews = true),
-          active: sideViews,
-          tab: true,
-        ),
-        tool(
-          'Pack',
-          () => setState(() => sideViews = false),
-          active: !sideViews,
-          tab: true,
-        ),
-        const Spacer(),
-        if (w >= 210)
+  Widget sidebar(double w, double h) {
+    final split = sideViews && tab == 'Tool' && h > 345;
+    final bottom = split ? (h * .48).floorToDouble() : 0.0;
+    return stack([
+      Row(
+        spacing: 1,
+        children: [
           tool(
-            'Dimension overview',
-            () => navigate('Overview'),
-            icon: ArcaneIcon.folderOpen,
+            'Views',
+            () => setState(() => sideViews = true),
+            active: sideViews,
+            tab: true,
           ),
-        tool('New resource', () => newResource(), icon: ArcaneIcon.plus),
-      ],
-    ),
-    rule(),
-    if (sideViews)
-      scroll(
-        inset(
-          stack([
-            for (final (i, item) in _views.indexed) ...[
-              if (i == 0 || _views[i - 1].group != item.group)
-                group(item.group),
-              rowItem(
-                item.name,
-                () => showView(item.name),
-                leading: art(item.icon),
-                trailing: keycap(item.key),
-                active:
-                    item.name == view &&
-                    ['Maps', 'References', 'Tool'].contains(tab),
-              ),
-            ],
-          ], gap: 0),
-          x: 6,
-          y: 4,
-        ),
-        h - 29,
-        id: 'views',
-        name: 'Studio views',
-      )
-    else
-      browser(w, h - 29),
-  ], gap: 0);
+          tool(
+            'Pack',
+            () => setState(() => sideViews = false),
+            active: !sideViews,
+            tab: true,
+          ),
+          const Spacer(),
+          if (w >= 210)
+            tool(
+              'Dimension overview',
+              () => navigate('Overview'),
+              icon: ArcaneIcon.folderOpen,
+            ),
+          tool('New resource', () => newResource(), icon: ArcaneIcon.plus),
+        ],
+      ),
+      rule(),
+      if (sideViews)
+        scroll(
+          inset(
+            stack([
+              for (final (i, item) in _views.indexed) ...[
+                if (i == 0 || _views[i - 1].group != item.group)
+                  group(item.group),
+                rowItem(
+                  item.name,
+                  () => showView(item.name),
+                  leading: art(item.icon),
+                  trailing: keycap(item.key),
+                  active:
+                      item.name == view &&
+                      ['Maps', 'References', 'Tool'].contains(tab),
+                ),
+              ],
+            ], gap: 0),
+            x: 6,
+            y: 4,
+          ),
+          h - 29 - bottom,
+          id: 'views',
+          name: 'Studio views',
+        )
+      else
+        browser(w, h - 29),
+      if (split) toolBrowser(w, bottom),
+    ], gap: 0);
+  }
 
   void showView(String name) {
     if (name == 'Pack references') {

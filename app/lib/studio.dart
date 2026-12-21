@@ -12,6 +12,7 @@ import 'components.dart';
 import 'host.dart';
 import 'pack.dart';
 import 'navigation.dart';
+import 'materials.dart';
 import 'preview.dart';
 import 'schema.dart';
 import 'resources.dart';
@@ -34,6 +35,8 @@ part 'lab.dart';
 part 'assistants.dart';
 part 'editor.dart';
 part 'design.dart';
+part 'inspector.dart';
+part 'palettes.dart';
 
 class Studio extends StatefulWidget {
   final Atlas atlas;
@@ -65,6 +68,7 @@ class _Studio extends State<Studio> {
   int templateIndex = 1;
   String customState = '', customValue = '';
   var busy = false, advanced = false;
+  var paletteUI = _PaletteState();
   var placementQuery = '';
   var tab = 'Overview', path = '', resourceType = 'biomes', newKey = '';
   final crumbs = <dynamic>[];
@@ -238,6 +242,7 @@ class _Studio extends State<Studio> {
     draft = null;
     host.closeStudio();
     windowPack = null;
+    paletteUI = _PaletteState();
     history = History(input);
     draftId = id ?? 'pack-${DateTime.now().microsecondsSinceEpoch}';
     cancelGeneration();

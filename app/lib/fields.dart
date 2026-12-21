@@ -262,9 +262,7 @@ class _Fields {
     bool data = false,
   }) {
     final id = '${get(key, fallback)}';
-    final props = data && get('data') is Json
-        ? {for (final e in (get('data') as Json).entries) e.key: '${e.value}'}
-        : app.inlineStates(id);
+    final props = blockStates(id, data ? get('data') : null);
     return app.rowItem(
       'Choose ${name(key)}',
       () => app.browse(

@@ -66,6 +66,7 @@ part 'recipe_controls.dart';
 part 'assistants.dart';
 part 'editor.dart';
 part 'export_editor.dart';
+part 'shared_editor.dart';
 part 'design.dart';
 part 'inspector.dart';
 part 'palettes.dart';
@@ -98,7 +99,7 @@ class _Studio extends State<Studio> {
       query = '',
       blockQuery = '',
       selectedBlock = 'grass_block';
-  bool editState = false, inspecting = false;
+  bool editState = false, inspecting = false, packBlocksOnly = false;
   int templateIndex = Foundation.standard.index;
   String customState = '', customValue = '';
   var busy = false, advanced = false;
@@ -417,12 +418,13 @@ class _Studio extends State<Studio> {
     setState(() {
       editState = data != null || draft == null && history == null;
       choose = done;
-      selectedBlock = normalizeBlock(block);
+      selectedBlock = browserKey(block);
       if (selectedBlock.isEmpty) selectedBlock = 'grass_block';
       inspecting = false;
       customState = customValue = '';
       dialog = null;
       drawer = '';
+      packBlocksOnly = false;
       blockQuery = '';
       page = 0;
       state

@@ -170,20 +170,27 @@ extension _Library on _Studio {
 
   String normalizeBlock(String value) =>
       value.split('[').first.replaceFirst('minecraft:', '');
-  Map<String, String> inlineStates(String key) {
-    if (!key.contains('[')) return {};
-    return {
-      for (final pair in key.split('[').last.replaceAll(']', '').split(','))
-        if (pair.contains('=')) pair.split('=').first: pair.split('=').last,
-    };
+  BlockAppearance appearance(String key, [Map<String, String>? data]) =>
+      resolveBlock(history == null ? null : pack, key, data);
+
+  // Give the vanilla entry its full name when a local resource shadows it.
+  String browserKey(String key) {
+    final id = normalizeBlock(key);
+    if (history != null &&
+        key.startsWith('minecraft:') &&
+        pack.files.containsKey('blocks/$id.json')) {
+      return 'minecraft:$id';
+    }
+    return id;
   }
 
   String stateSuffix(Map<String, String> properties) => properties.isEmpty
       ? ''
       : '[${properties.entries.map((p) => "${p.key}=${p.value}").join(",")}]';
   Widget blockIcon(String key, double size, [Map<String, String>? data]) {
-    final id = normalizeBlock(key);
-    if (!widget.atlas.blocks.contains(id)) {
+    final model = appearance(key, data);
+    final id = normalizeBlock(model.id);
+    if (model.cyclic || !widget.atlas.blocks.contains(id)) {
       return SizedBox(
         width: size,
         height: size,
@@ -191,7 +198,7 @@ extension _Library on _Studio {
       );
     }
     return Image.memory(
-      widget.atlas.icon(id, data ?? inlineStates(key)),
+      widget.atlas.icon(id, model.states),
       alt: id,
       width: size,
       height: size,
@@ -206,21 +213,35 @@ extension _Library on _Studio {
   }
 
   Widget blocks(double w, double h) {
+    final local = history == null
+        ? <String>{}
+        : index.targets('blocks').map(loadKey).toSet();
     final catalog = <String>{
       ...widget.atlas.blocks,
       ...?widget.schemas.registry['blocks']?.keys.cast<String>(),
-      if (history != null)
-        for (final path in index.targets('blocks')) loadKey(path),
+      ...local,
+      for (final id in local)
+        if (widget.schemas.registry['blocks']?[id] != null) 'minecraft:$id',
       selectedBlock,
     }.toList()..sort();
     final search = blockQuery
         .toLowerCase()
         .replaceAll(' ', '_')
         .replaceFirst('minecraft:', '');
-    final matches = catalog
-        .where((s) => s.toLowerCase().contains(search))
-        .toList();
-    final props = widget.schemas.states(selectedBlock, widget.atlas);
+    final matches = [
+      for (final id in catalog)
+        if ((!packBlocksOnly || local.contains(id)) &&
+            id.toLowerCase().contains(search))
+          id,
+    ];
+    final exact =
+        blockQuery.startsWith('minecraft:') &&
+            matches.contains('minecraft:$search')
+        ? 'minecraft:$search'
+        : search;
+    if (matches.remove(exact)) matches.insert(0, exact);
+    final model = appearance(selectedBlock);
+    final props = widget.schemas.states(model.id, widget.atlas);
     final browseOnly = inspecting || draft == null && history == null;
     void back() => setState(() {
       inspecting = false;
@@ -261,7 +282,15 @@ extension _Library on _Studio {
           if (state.isNotEmpty)
             action('Reset states', () => setState(state.clear)),
         ]),
-      if (!widget.atlas.blocks.contains(selectedBlock))
+      if (model.cyclic)
+        hint(
+          'Circular block reference. Choose a base block in Blocks and mods.',
+        )
+      else if (history != null &&
+          pack.files.containsKey('blocks/$selectedBlock.json'))
+        label('Inherits ${model.key}', wrap: true, muted: true),
+      if (!model.cyclic &&
+          !widget.atlas.blocks.contains(normalizeBlock(model.id)))
         hint('No visible model in VolmitAtlas for this block.'),
       if (editState) ...[
         group('Block states'),
@@ -324,6 +353,15 @@ extension _Library on _Studio {
       tool('Back', back),
       heading('VolmitAtlas'),
       label('${matches.length} blocks', size: 12, muted: true),
+      if (local.isNotEmpty)
+        tool(
+          'Pack blocks (${local.length})',
+          () => setState(() {
+            packBlocksOnly = !packBlocksOnly;
+            page = 0;
+          }),
+          active: packBlocksOnly,
+        ),
     ]);
     final results = stack([
       top,
@@ -337,7 +375,12 @@ extension _Library on _Studio {
           page = 0;
         }),
       ),
-      if (matches.isEmpty) hint('No bundled block matches this search.'),
+      if (matches.isEmpty)
+        hint(
+          packBlocksOnly
+              ? 'No pack blocks match. Turn off Pack blocks to search the full catalog.'
+              : 'No block matches this search.',
+        ),
       if (history != null &&
           !browseOnly &&
           RegExp(r'^[a-z0-9_.-]+:[a-z0-9_./-]+$').hasMatch(blockQuery) &&

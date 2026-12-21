@@ -26,6 +26,9 @@ The self-check launches the app, draws a frame, generates a chunk and loads an o
 ```sh
 node tool/browser.cjs
 tool/verify-export.sh
+python3 tool/hosting.py
+node tool/health.cjs
+node tool/geography.cjs && node tool/shared.cjs
 node tool/properties.cjs && python3 tool/check-properties.py
 (cd app && dart run tool/images.dart ../build)
 node tool/design.cjs && python3 tool/check-design.py
@@ -35,7 +38,7 @@ node tool/design.cjs && python3 tool/check-design.py
 
 ## Local development
 
-Use `tool/develop.sh` from a Mac development checkout to run Flutter in debug mode with the bundled runtime in the app's sandbox cache. Press `r` in its terminal after a Dart change. The debugger uses a dynamically assigned loopback port. The DevTools and DDS servers are disabled.
+Use `tool/develop.sh` from a Mac development checkout to run Flutter in debug mode with the runtime embedded in the signed app bundle. Press `r` in its terminal after a Dart change. The debugger uses a dynamically assigned loopback port. The DevTools and DDS servers are disabled.
 
 Run `tool/web.sh && python3 tool/preview.py` after a successful web change. Open `build/preview/index.html` directly. This separate development copy checks a local build stamp and reloads when input, the current wizard and draft writes finish. An open project resumes its saved resource, tool and map position from IndexedDB. Use `node tool/check-preview.cjs` to exercise refresh in an isolated offline Chromium tab. The public client under `build/hosting` has no refresh script or build stamp.
 

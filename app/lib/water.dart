@@ -481,11 +481,7 @@ Model waterSection(
       if (n >= 0) continue;
       final parsed = resolveMaterial(pack, item);
       if (parsed == null) break;
-      final reference = 'blocks/${parsed["block"]}.json';
-      if (pack.files.containsKey(reference)) {
-        return blockWithState(pack.read(reference));
-      }
-      return blockWithState(parsed);
+      return resolveBlock(pack, blockWithState(parsed)).key;
     }
     return fallback;
   }

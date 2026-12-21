@@ -23,7 +23,7 @@ class _WizardState {
     version = key;
     exact = null;
     final report = app.inspector.index(pack!);
-    issues = {...pack!.health.errors, ...report.errors}.toList();
+    issues = report.exportErrors.toList();
   }
 
   void draw(_Studio app, Creation d, int step) {

@@ -202,6 +202,8 @@ extension _Editor on _Studio {
             'loot',
             'spawners',
             'markers',
+            'blocks',
+            'mods',
             'image-maps',
             'expressions',
           ].contains(fileType))
@@ -495,10 +497,11 @@ extension _Editor on _Studio {
   void newResource({
     String? type,
     Json? initial,
+    String suggestedKey = '',
     void Function(Pack next, String key)? linked,
   }) {
     var folder = type ?? resourceType;
-    var name = '';
+    var name = suggestedKey;
     bool defaults = true;
     final types = [
       ...widget.schemas.types,
@@ -513,8 +516,30 @@ extension _Editor on _Studio {
           name.split('/').every(identifier.hasMatch) &&
           (folder != 'dimensions' || identifier.hasMatch(name)) &&
           !pack.files.containsKey(dest);
+      // Starter resources refer to the first available dependency. When a
+      // whole branch is missing, create its defaults in this same revision.
+      final dependencies = <String, String>{};
+      if (defaults && initial == null) {
+        var owner = folder;
+        for (final (parent, child, key) in [
+          ('dimensions', 'regions', 'starter'),
+          ('regions', 'biomes', 'starter'),
+          ('biomes', 'generators', 'terrain'),
+        ]) {
+          if (parent == owner && index.firstKey(child) == null) {
+            dependencies[child] = key;
+            owner = child;
+          }
+        }
+      }
       void add(Object data) {
-        final next = pack.write(dest, data);
+        var next = pack.write(dest, data);
+        for (final entry in dependencies.entries) {
+          next = next.write(
+            '${entry.key}/${entry.value}.json',
+            starterResource(entry.key, entry.value),
+          );
+        }
         closePanel();
         if (linked != null) {
           linked(next, referenceKey(type!, dest));
@@ -570,6 +595,8 @@ extension _Editor on _Studio {
             onChanged: (s) => setState(() => name = s),
           ),
           label(dest, mono: true, size: 12, muted: true),
+          for (final entry in dependencies.entries)
+            hint('Also creates ${entry.key}/${entry.value}.json'),
           if (!valid && name.isNotEmpty)
             hint(
               pack.files.containsKey(dest) ? 'A file already uses this key.' : 'Use lowercase letters, digits, underscores, hyphens and / between folders.',
@@ -821,8 +848,8 @@ extension _Editor on _Studio {
 
   Widget overview(double w, double h, {bool export = false}) {
     final health = pack.health;
-    final errors = {...health.errors, ...index.errors};
-    final notes = {...health.notes, ...index.notes};
+    final errors = index.exportErrors;
+    final notes = {...health.designNotes, ...index.notes};
     final ready = errors.isEmpty;
     final unused = index.files
         .where(
@@ -912,18 +939,41 @@ extension _Editor on _Studio {
               color: TextColor.success,
             ),
           if (errors.isNotEmpty) ...[
-            for (final error in errors) Text(error, color: TextColor.error),
-            bar([action('Inspect references', navigateReferences)]),
+            Text(
+              errors.length == 1
+                  ? 'Resolve one issue before export'
+                  : '${errors.length} issues to resolve before export',
+              color: TextColor.error,
+            ),
+            for (final error in errors.take(4)) healthRow(error),
+            bar([
+              action(
+                'Review issues',
+                () => reviewHealth('Project issues', errors),
+              ),
+              action('Inspect references', navigateReferences),
+            ]),
           ],
           if (notes.isNotEmpty)
             rowItem(
               'Design observations (${notes.length})',
-              () => panel(
-                'Design observations',
-                (w, h) =>
-                    scroll(stack([for (final note in notes) hint(note)]), h),
-              ),
+              () => reviewHealth('Design observations', notes),
               leading: ArcaneIcon.info(size: IconSize.sm),
+            ),
+          if (index.compatibility.isNotEmpty)
+            rowItem(
+              'Block compatibility (${index.compatibility.length})',
+              () => reviewHealth('Block compatibility', index.compatibility),
+              leading: art('palettes'),
+            ),
+          if (index.unrecognized.isNotEmpty)
+            rowItem(
+              'Files with unlisted keys (${index.unrecognized.length})',
+              () => reviewHealth('Unlisted keys', [
+                for (final e in index.unrecognized.entries)
+                  '${e.key}   ${e.value.map((s) => s.split("/").last).toSet().join(", ")}',
+              ]),
+              leading: art('file'),
             ),
           if (unused.isNotEmpty)
             rowItem('Outside the dimension graph (${unused.length})', () {

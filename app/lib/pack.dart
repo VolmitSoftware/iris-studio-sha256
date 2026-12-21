@@ -154,6 +154,9 @@ class History {
 
 class Health {
   final errors = <String>[], notes = <String>[];
+  // These checks do not depend on inferred references. The editor uses its
+  // schema index for link checks, including snippets and weighted entries.
+  final configurationErrors = <String>[], designNotes = <String>[];
   final links = <String, Set<String>>{};
   final counts = <String, int>{};
   static const refs = {
@@ -220,6 +223,8 @@ class Health {
         }
       }
     }
+    configurationErrors.addAll(errors);
+    designNotes.addAll(notes);
     final reachable = <String>{};
     void walk(String path) {
       if (!reachable.add(path)) return;

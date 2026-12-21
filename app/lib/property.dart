@@ -30,7 +30,9 @@ class _Cursor {
         parent is Json &&
         parent['block'] is String) {
       for (final state
-          in schemas.states(parent['block'], app.widget.atlas).entries) {
+          in schemas
+              .states(app.appearance(parent['block']).id, app.widget.atlas)
+              .entries) {
         available[state.key] = <String, dynamic>{
           'type': 'string',
           'enum': state.value.toList(),

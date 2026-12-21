@@ -166,7 +166,10 @@ extension _Inspector on _Studio {
               file,
               () => selectToolFile(file),
               active: path == file,
-              text: view == 'Entities and loot' || view == 'Geography'
+              text:
+                  view == 'Entities and loot' ||
+                      view == 'Geography' ||
+                      view == 'Blocks and mods'
                   ? file.substring(0, file.length - 5)
                   : view == 'Image maps'
                   ? '${loadKey(file)}.${file.split(".").last}'

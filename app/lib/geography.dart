@@ -265,7 +265,12 @@ Model biomeSketch(Pack pack, Json doc, int seed) {
           if (rng.nextDouble() >= chance) continue;
           final pick = palette[rng.nextInt(palette.length)];
           if (pick is Json && pick['block'] is String) {
-            ground.voxels.add((x: x, y: 1, z: z, block: blockWithState(pick)));
+            ground.voxels.add((
+              x: x,
+              y: 1,
+              z: z,
+              block: resolveBlock(pack, blockWithState(pick)).key,
+            ));
           }
         }
       }

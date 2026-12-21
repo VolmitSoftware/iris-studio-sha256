@@ -59,13 +59,63 @@ int weightOf(dynamic item) => item is Map && item['weight'] is int
     ? (item['weight'] as int).clamp(1, 1000)
     : 1;
 
+Map<String, String> inlineStates(String key) {
+  if (!key.contains('[')) return {};
+  return {
+    for (final pair in key.split('[').last.replaceAll(']', '').split(','))
+      if (pair.contains('='))
+        pair.split('=').first.trim(): pair.split('=').last.trim(),
+  };
+}
+
+Map<String, String> blockStates(String id, dynamic data) => {
+  ...inlineStates(id),
+  if (data is Map)
+    for (final e in data.entries) '${e.key}': '${e.value}',
+};
+
 String blockWithState(Json item) {
   final name = item['block'] is String
       ? item['block'] as String
       : 'minecraft:stone';
-  final data = item['data'];
-  if (data is! Map || data.isEmpty) return name;
+  if (item['data'] is! Map || item['data'].isEmpty) return name;
+  final data = blockStates(name, item['data']);
   return '${name.split("[").first}[${data.entries.map((e) => "${e.key}=${e.value}").join(",")}]';
+}
+
+/// Iris merges the placement's state overrides on top of each linked block.
+/// Keep the original key in the document and only resolve for display.
+class BlockAppearance {
+  final String id;
+  final Map<String, String> states;
+  final bool cyclic;
+  BlockAppearance(this.id, this.states, {this.cyclic = false});
+  String get key => blockWithState({'block': id, 'data': states});
+}
+
+BlockAppearance resolveBlock(
+  Pack? pack,
+  String key, [
+  Map<String, String>? overrides,
+]) {
+  var id = key.split('[').first;
+  var states = <String, String>{...inlineStates(key), ...?overrides};
+  final seen = <String>{};
+  while (pack != null &&
+      !id.contains(':') &&
+      pack.files.containsKey('blocks/$id.json')) {
+    if (!seen.add(id)) return BlockAppearance(id, states, cyclic: true);
+    try {
+      final doc = pack.read('blocks/$id.json');
+      final base = doc['block'];
+      if (base is! String) break;
+      states = {...blockStates(base, doc['data']), ...states};
+      id = base.split('[').first;
+    } on FormatException {
+      break; // The document inspector reports the invalid definition.
+    }
+  }
+  return BlockAppearance(id, states);
 }
 
 Json? resolveMaterial(Pack pack, dynamic item) {
@@ -112,19 +162,10 @@ class PaletteSample {
           unresolved.add('$raw');
           continue;
         }
-        final ref = item['block'];
-        Json? resolved;
-        if (ref is String &&
-            !ref.contains(':') &&
-            pack.files.containsKey('blocks/$ref.json')) {
-          try {
-            resolved = pack.read('blocks/$ref.json');
-          } on FormatException {
-            unresolved.add(ref);
-          }
-        }
+        final resolved = resolveBlock(pack, blockWithState(item));
+        if (resolved.cyclic) unresolved.add(resolved.id);
         total += weightOf(item);
-        blocks.add((total, blockWithState(resolved ?? item)));
+        blocks.add((total, resolved.key));
       }
       if (blocks.isNotEmpty) {
         prepared.add((min: min, max: math.max(min, max), blocks: blocks));

@@ -3,6 +3,7 @@ import 'dart:typed_data';
 
 import 'atlas.dart';
 import 'pack.dart';
+import 'materials.dart' show blockStates;
 import 'population.dart';
 import 'schema.dart';
 import 'image_map.dart';
@@ -69,10 +70,14 @@ class Link {
   }
 }
 
+typedef SettingLocation = ({String file, List<dynamic> trail});
+
 class ResourceFacts {
+  final locations = <String, SettingLocation>{};
   final links = <Link>[];
   final issues = <String>[];
   final observations = <String>[];
+  final compatibility = <String>[];
   final blocks = <String>{};
   final unrecognized = <String>{};
 }
@@ -122,6 +127,36 @@ class PackInspector {
       final node = schemas.resolve(type, raw, value);
       final target = node['x-target'] as String?;
       if (value is Json) {
+        final block = value['block'], catalog = schemas.registry['blocks'];
+        if (block is String &&
+            catalog is Json &&
+            block.startsWith('minecraft:')) {
+          void warn(String text, List<dynamic> steps) {
+            final detail = '${location()}   $text';
+            facts.compatibility.add(detail);
+            facts.locations[detail] = (file: path, trail: [...trace, ...steps]);
+          }
+
+          final id = block.split('[').first.substring(10);
+          final states = catalog[id];
+          if (states is! Json) {
+            warn('$block is outside the block catalog', ['block']);
+          } else {
+            final data = value['data'];
+            final properties = blockStates(block, data);
+            for (final e in properties.entries) {
+              final valid = states[e.key];
+              if (valid is! List || !valid.contains(e.value)) {
+                warn(
+                  '$id has no listed state ${e.key}=${e.value}',
+                  data is Json && data.containsKey(e.key)
+                      ? ['data', e.key]
+                      : ['block'],
+                );
+              }
+            }
+          }
+        }
         for (final entry in value.entries) {
           trace.add(entry.key);
           final child = schemas.property(node, entry.key);
@@ -193,7 +228,10 @@ class ResourceIndex {
   final Map<String, List<String>> byType = {};
   final Map<String, List<Link>> uses = {}, usedBy = {};
   final Map<String, Set<String>> blocks = {};
-  final List<String> errors = [], notes = [];
+  final List<String> errors = [], notes = [], compatibility = [];
+  final Map<String, Link> broken = {};
+  final locations = <String, SettingLocation>{};
+  late final exportErrors = {...pack.health.configurationErrors, ...errors};
   final reachable = <String>{};
   final unrecognized = <String, Set<String>>{};
   final List<String> files;
@@ -241,6 +279,8 @@ class ResourceIndex {
       final facts = inspector.inspect(path, pack.files[path]!);
       errors.addAll(facts.issues);
       notes.addAll(facts.observations);
+      compatibility.addAll(facts.compatibility);
+      locations.addAll(facts.locations);
       if (facts.unrecognized.isNotEmpty) {
         unrecognized[path] = facts.unrecognized;
       }
@@ -253,15 +293,26 @@ class ResourceIndex {
         usedBy.putIfAbsent(link.to, () => []).add(link);
       }
     }
+    final visiting = <String>{};
     void visit(String path) {
       if (!reachable.add(path)) return;
+      visiting.add(path);
       for (final link in uses[path] ?? const <Link>[]) {
-        if (!pack.files.containsKey(link.to)) {
-          errors.add('$path  /  ${link.trail.join(" › ")} needs ${link.to}');
+        if (link.type == 'blocks' && visiting.contains(link.to)) {
+          final detail =
+              '$path  /  ${link.trail.join(" › ")} creates a circular block reference to ${link.to}';
+          errors.add(detail);
+          locations[detail] = (file: path, trail: link.trail);
+        } else if (!pack.files.containsKey(link.to)) {
+          final message =
+              '$path  /  ${link.trail.join(" › ")} needs ${link.to}';
+          broken[message] = link;
+          errors.add(message);
         } else {
           visit(link.to);
         }
       }
+      visiting.remove(path);
     }
 
     _imageBindings();
@@ -340,6 +391,31 @@ class ResourceIndex {
 
     add(path);
     return paths;
+  }
+
+  // Only repair references reached by an active dimension. Detached templates
+  // can intentionally point at keys in a different project.
+  List<Link> matchingIssues(Link source) => [
+    for (final link in broken.values)
+      if (link.to == source.to && link.type == source.type) link,
+  ];
+
+  Pack repair(Link source, String dest, {bool all = false}) {
+    if (!broken.containsValue(source) || !targets(source.type).contains(dest)) {
+      throw StateError('Choose an existing ${source.type} resource.');
+    }
+    final changes = <String, Json>{};
+    for (final link in all ? matchingIssues(source) : [source]) {
+      final document = changes.putIfAbsent(
+        link.from,
+        () => pack.read(link.from),
+      );
+      link.retarget(document, dest);
+    }
+    return Pack(pack.key, {
+      ...pack.files,
+      for (final e in changes.entries) e.key: encodeDocument(e.value),
+    });
   }
 
   Pack rename(String path, String dest, {bool duplicate = false}) {

@@ -161,7 +161,9 @@ extension _Picks on _Studio {
   Widget _picks(WorldMap map, double height) {
     final sections = map.picks;
     final samples = sections.fold(0, (n, section) => n + section.samples);
-    final headerH = map.exact ? 91.0 : 51.0;
+    // Insets, toolbar, caption gap and the 12 px label at 1.25 line height.
+    const base = 12.0 + 24 + 4 + 15;
+    final headerH = base + (map.exact ? 36 : 0);
     return stack([
       Container(
         height: headerH,

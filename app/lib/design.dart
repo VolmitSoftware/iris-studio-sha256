@@ -9,6 +9,7 @@ const _toolTypes = {
     'snippet/palette',
   ],
   'Objects': ['objects'],
+  'Blocks and mods': ['blocks', 'mods'],
   'Procedural': ['procedural'],
   'Noise': ['generators', 'expressions'],
   'Entities and loot': ['spawners', 'entities', 'loot', 'markers'],
@@ -133,6 +134,8 @@ extension _Design on _Studio {
   }
 
   Widget design(double w, double h, Json doc) {
+    if (fileType == 'blocks') return blockDesigner(w, h, doc);
+    if (fileType == 'mods') return modDesigner(w, h, doc);
     if (_toolTypes['Geography']!.contains(fileType)) {
       return geographyDesigner(w, h, doc);
     }

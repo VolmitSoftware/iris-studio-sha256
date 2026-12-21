@@ -1,6 +1,153 @@
 part of 'studio.dart';
 
 extension _ExportEditor on _Studio {
+  Widget healthRow(String detail) {
+    final link = index.broken[detail];
+    final location = index.locations[detail];
+    final end = detail.indexOf('.json');
+    final path =
+        link?.from ??
+        location?.file ??
+        (end < 0
+            ? ''
+            : detail.substring(0, end + 5).replaceFirst('Cannot read ', ''));
+    final exists = pack.files.containsKey(path);
+    final trail = link?.trail ?? location?.trail ?? [];
+    final row = rowItem(
+      detail,
+      exists
+          ? () {
+              closePanel();
+              openResource(
+                path,
+                trail: trail.isEmpty
+                    ? []
+                    : trail.take(trail.length - 1).toList(),
+              );
+              if (trail.lastOrNull is String) {
+                setState(() => filter = trail.last);
+              }
+            }
+          : () => panel(
+              'Issue',
+              (w, h) => scroll(label(detail, wrap: true, selectable: true), h),
+            ),
+      leading: exists ? fileIcon(path) : ArcaneIcon.info(size: IconSize.sm),
+      tip: detail,
+      trailing: exists ? ArcaneIcon.externalLink(size: IconSize.xs) : null,
+    );
+    if (link == null) return row;
+    return Row(
+      children: [
+        Expanded(child: row),
+        tool('Repair', () => repairReference(link), tip: 'Repair ${link.to}'),
+      ],
+    );
+  }
+
+  void repairReference(Link issue) {
+    final source = index;
+    final matches = source.matchingIssues(issue);
+    final targets = source.targets(issue.type).toList();
+    final folder = Schemas.forPath(issue.to);
+    final key = loadKey(issue.to).replaceFirst(RegExp('^snippet/[^/]+/'), '');
+    var all = false;
+    String? replacement;
+    void review() => panel('Repair reference', (w, h) {
+      final edits = all ? matches : [issue];
+      return scroll(
+        stack([
+          heading('Missing resource'),
+          label(issue.to, mono: true, wrap: true),
+          if (matches.length > 1)
+            Checkbox(
+              label: 'Update all ${matches.length} matching references',
+              value: all,
+              onChanged: (v) => setState(() => all = v),
+            ),
+          group('Used by'),
+          for (final e in edits.take(12))
+            label(
+              '${e.from}   /   ${e.trail.map((s) => s is int ? "#${s + 1}" : s).join(" › ")}',
+              wrap: true,
+            ),
+          if (edits.length > 12)
+            hint('And ${edits.length - 12} more references'),
+          rule(),
+          if (replacement != null) ...[
+            group('Replacement'),
+            label(replacement!, mono: true, wrap: true),
+            hint('Undo restores the original references in one step.'),
+          ],
+          bar([
+            if (replacement != null)
+              action('Apply replacement', () {
+                closePanel();
+                if (pack != source.pack) {
+                  setState(
+                    () => message =
+                        'The draft changed. Review the current issues.',
+                  );
+                  return;
+                }
+                final next = source.repair(issue, replacement!, all: all);
+                change(() => history!.edit(next));
+              }, primary: true),
+            if (targets.isNotEmpty)
+              action(
+                'Choose replacement',
+                () => selectAsset(
+                  'Replacement resource',
+                  targets,
+                  replacement ?? '',
+                  (file) {
+                    replacement = file;
+                    review();
+                  },
+                ),
+                primary: replacement == null,
+              ),
+            action(
+              'Create missing resource',
+              () => newResource(type: folder, suggestedKey: key),
+            ),
+            action('Cancel', closePanel),
+          ]),
+          hint(
+            'Creating the missing file at its original key restores every reference to that key.',
+          ),
+        ], gap: 9),
+        h,
+      );
+    });
+    review();
+  }
+
+  void reviewHealth(String title, Iterable<String> entries) {
+    String term = '';
+    panel(title, (w, h) {
+      final matches = entries
+          .where((s) => s.toLowerCase().contains(term.toLowerCase()))
+          .toList();
+      return stack([
+        searchBox('Filter results', term, (s) => setState(() => term = s)),
+        hint(
+          matches.isEmpty
+              ? 'No matches. Clear the filter to see every issue.'
+              : '${matches.length} results. Select a file to inspect its settings.',
+        ),
+        if (matches.isNotEmpty)
+          ListView.builder(
+            key: ValueKey('health-$term'),
+            height: math.max(32, h - 103),
+            itemCount: matches.length,
+            itemExtent: 30,
+            itemBuilder: (_, i) => healthRow(matches[i]),
+          ),
+      ]);
+    });
+  }
+
   void gitExport() {
     final source = pack;
     panel(

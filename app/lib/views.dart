@@ -18,6 +18,7 @@ const _views = [
   _View('Blocks', 'Palettes', 'palettes', 'P'),
   _View('Blocks', 'Objects', 'objects', 'O'),
   _View('Blocks', 'Procedural', 'procedural', 'T'),
+  _View('Blocks', 'Blocks and mods', 'palettes', 'U'),
   _View('Generators', 'Noise', 'noise', 'N'),
   _View('Generators', 'Image maps', 'image-maps', 'I'),
   _View('Generators', 'Hydrology', 'rivers', 'H'),
@@ -641,7 +642,7 @@ extension _World on _Studio {
           'Open this draft in Iris Studio desktop for exact block generation.',
         ),
         bar([
-          action('Export dimension ZIP', () => saveZip()),
+          action('Export dimension ZIP', () => navigate('Export dimension')),
           action('View biome sketch', () => showView('Biomes')),
         ]),
       ] else ...[

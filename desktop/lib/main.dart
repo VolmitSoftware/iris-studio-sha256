@@ -411,6 +411,9 @@ class _CheckedDesktop extends Desktop {
     onKey!('F5', false, false);
     await saveFrame('references');
     for (final view in const {
+      '9': 'geography',
+      'U': 'blocks-and-mods',
+      'E': 'entities-and-loot',
       'P': 'palette',
       'O': 'object',
       'D': 'designer',

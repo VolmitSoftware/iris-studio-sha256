@@ -185,6 +185,8 @@ abstract class StudioHost {
   String? Function()? onCheckpoint;
   String? takeCheckpoint() => null;
   bool get systemDark => true;
+  Future<(int, String)> direct(Uri uri, {String? body, String? bearer}) =>
+      throw UnsupportedError('Direct connections unavailable');
   Future<Pack?> open({bool folder = false});
   Future<Uint8List?> pick(String extension);
   Future<bool> save(String name, Uint8List data);

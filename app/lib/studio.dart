@@ -13,6 +13,7 @@ import 'components.dart';
 import 'host.dart';
 import 'pack.dart';
 import 'distribution.dart';
+import 'direct.dart';
 import 'revisions.dart';
 import 'templates.dart';
 import 'population.dart';
@@ -40,6 +41,7 @@ part 'chrome.dart';
 part 'resume.dart';
 part 'history_editor.dart';
 part 'companion.dart';
+part 'connection.dart';
 part 'shell.dart';
 part 'views.dart';
 part 'picks.dart';
@@ -207,6 +209,8 @@ class _Studio extends State<Studio> {
     super.dispose();
   }
 
+  DirectSession? session;
+  ServerCopy? serverCopy;
   Pack get pack => history!.current;
   void Function(String)? choose;
   Future<void> saving = Future.value();
@@ -333,6 +337,8 @@ class _Studio extends State<Studio> {
   }
 
   void load(Pack input, [String? id, String? savedHistory]) {
+    session = null;
+    serverCopy = null;
     invalid.clear();
     numbers.clear();
     placementQuery = '';

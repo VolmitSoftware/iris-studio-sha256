@@ -52,6 +52,57 @@ extension _HistoryEditor on _Studio {
     });
   }
 
+  Iterable<String> fileDifference(
+    String selected,
+    Uint8List? a,
+    Uint8List? b,
+  ) sync* {
+    if (a == null) {
+      yield 'Added   ·   ${b!.length} bytes';
+      return;
+    }
+    if (b == null) {
+      yield 'Removed   ·   ${a.length} bytes';
+      return;
+    }
+    if (selected.endsWith('.json')) {
+      try {
+        final left = jsonDecode(utf8.decode(a)),
+            right = jsonDecode(utf8.decode(b));
+        final rows = compare(left, right, '');
+        if (rows.isEmpty) {
+          yield 'Formatting or key order changed.';
+          return;
+        }
+        yield* rows;
+        return;
+      } on FormatException {
+        /* A malformed document is still recoverable. */
+      }
+    }
+    yield '${a.length} → ${b.length} bytes';
+  }
+
+  List<Widget> comparisonDetails(
+    String file,
+    Uint8List? from,
+    Uint8List? to,
+    int shown,
+    void Function() expand,
+  ) {
+    final changes = fileDifference(file, from, to).take(shown + 1).toList();
+    return [
+      label(file, bold: true, wrap: true),
+      for (final line in changes.take(shown))
+        label(line, mono: true, size: 12, wrap: true),
+      if (changes.length > shown) action('Show more changes', expand),
+      if (file.endsWith('.iob') || file.endsWith('.png'))
+        bar([
+          for (final data in [from, to].nonNulls) revisionImage(file, data),
+        ]),
+    ];
+  }
+
   void versionDetails(Pack version, String title) {
     final latest = pack;
     final same = latest == version;
@@ -61,41 +112,11 @@ extension _HistoryEditor on _Studio {
     String selected = paths.firstOrNull ?? '';
     String query = '';
     var shown = 60;
-    Iterable<String> difference(Uint8List? a, Uint8List? b) sync* {
-      if (a == null) {
-        yield 'Added   ·   ${b!.length} bytes';
-        return;
-      }
-      if (b == null) {
-        yield 'Removed   ·   ${a.length} bytes';
-        return;
-      }
-      if (selected.endsWith('.json')) {
-        try {
-          final left = jsonDecode(utf8.decode(a)),
-              right = jsonDecode(utf8.decode(b));
-          final rows = compare(left, right, '');
-          if (rows.isEmpty) {
-            yield 'Formatting or key order changed.';
-            return;
-          }
-          yield* rows;
-          return;
-        } on FormatException {
-          /* A malformed document is still recoverable. */
-        }
-      }
-      yield '${a.length} → ${b.length} bytes';
-    }
-
     panel(title, (w, h) {
       final matching = paths
           .where((s) => s.toLowerCase().contains(query.trim().toLowerCase()))
           .toList();
       final from = before.files[selected], to = version.files[selected];
-      final changes = selected.isEmpty
-          ? const <String>[]
-          : difference(from, to).toList();
       return scroll(
         stack([
           hint(
@@ -141,19 +162,13 @@ extension _HistoryEditor on _Studio {
             ),
           if (selected.isNotEmpty) ...[
             rule(),
-            label(selected, bold: true, wrap: true),
-            for (final line in changes.take(shown))
-              label(line, mono: true, size: 12, wrap: true),
-            if (changes.length > shown)
-              action(
-                'Show more changes (${changes.length - shown} left)',
-                () => setState(() => shown += 60),
-              ),
-            if (selected.endsWith('.iob') || selected.endsWith('.png'))
-              bar([
-                for (final data in [from, to].nonNulls)
-                  revisionImage(selected, data),
-              ]),
+            ...comparisonDetails(
+              selected,
+              from,
+              to,
+              shown,
+              () => setState(() => shown += 60),
+            ),
           ],
           rule(),
           bar([

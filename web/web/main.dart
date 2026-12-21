@@ -7,6 +7,7 @@ import 'package:arcane_ui_jaspr/arcane_ui_jaspr.dart';
 import 'package:iris_studio/atlas.dart';
 import 'package:iris_studio/landscapes.dart';
 import 'package:iris_studio/host.dart';
+import 'package:iris_studio/direct.dart';
 import 'package:iris_studio/pack.dart';
 import 'package:iris_studio/schema.dart';
 import 'package:iris_studio/studio.dart';
@@ -85,6 +86,40 @@ class Browser extends StudioHost {
         event.preventDefault();
     });
   }
+  @override
+  Future<(int, String)> direct(Uri uri, {String? body, String? bearer}) async {
+    final headers = web.Headers();
+    if (body != null) headers.set('Content-Type', 'application/json');
+    if (bearer != null) headers.set('Authorization', 'Bearer $bearer');
+    final stop = web.AbortController();
+    final timer = Timer(const Duration(seconds: 95), () => stop.abort());
+    try {
+      final response = await web.window
+          .fetch(
+            uri.toString().toJS,
+            web.RequestInit(
+              method: body == null ? 'GET' : 'POST',
+              headers: headers,
+              body: body?.toJS,
+              credentials: 'omit',
+              redirect: 'error',
+              cache: 'no-store',
+              referrerPolicy: 'no-referrer',
+              signal: stop.signal,
+            ),
+          )
+          .toDart;
+      final size = int.tryParse(response.headers.get('Content-Length') ?? '');
+      if (size == null || size < 0 || size > directResponseLimit(uri)) {
+        stop.abort();
+        throw const FormatException('Unexpected Studio response size.');
+      }
+      return (response.status, (await response.text().toDart).toDart);
+    } finally {
+      timer.cancel();
+    }
+  }
+
   Future<List<web.File>> files(String extension, {bool folder = false}) {
     final result = Completer<List<web.File>>();
     final input = web.HTMLInputElement()

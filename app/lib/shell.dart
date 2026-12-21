@@ -215,6 +215,7 @@ extension _Shell on _Studio {
               'Menu' => scroll(
                 stack([
                   for (final name in [
+                    if (session != null) 'Server snapshot',
                     'Overview',
                     'Resources',
                     'Views',
@@ -390,6 +391,7 @@ extension _Shell on _Studio {
           if (generating)
             tool('Cancel', () => setState(cancelGeneration), height: 22),
         ] else if (project) ...[
+          if (session != null) tool('Server snapshot', serverPanel, height: 22),
           if (hover.isNotEmpty && tab == 'Maps' && w > 560)
             Expanded(flex: 2, child: label(hover, size: 11)),
           if (w > 760)
@@ -425,6 +427,10 @@ extension _Shell on _Studio {
   });
 
   void navigate(String name) {
+    if (name == 'Server snapshot') {
+      serverPanel();
+      return;
+    }
     if (name == studioLabel) {
       launchStudio();
       return;
@@ -453,6 +459,8 @@ extension _Shell on _Studio {
         cancelGeneration();
         host.closeStudio();
         windowPack = null;
+        session = null;
+        serverCopy = null;
         history = null;
         world = null;
         draft = null;

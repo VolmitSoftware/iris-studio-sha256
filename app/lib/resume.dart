@@ -7,6 +7,7 @@ extension _Resume on _Studio {
     if (!mounted ||
         busy ||
         generating ||
+        session != null ||
         dirty ||
         invalid.isNotEmpty ||
         dialog != null ||

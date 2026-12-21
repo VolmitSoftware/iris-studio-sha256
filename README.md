@@ -44,6 +44,18 @@ Use `tool/develop.sh` from a Mac development checkout to run Flutter in debug mo
 
 Run `tool/web.sh && python3 tool/preview.py` after a successful web change. Open `build/preview/index.html` directly. This separate development copy checks a local build stamp and reloads when input, the current wizard and draft writes finish. An open project resumes its saved resource, tool and map position from IndexedDB. Use `node tool/check-preview.cjs` to exercise refresh in an isolated offline Chromium tab. The public client under `build/hosting` has no refresh script or build stamp.
 
+## Test a local server connection
+
+Use a disposable Bukkit instance with an installed authoring pack. Run `iris studio editor pack=standard` in the server console for the Standard Overworld fixture. Use the reported file once per check.
+
+```sh
+IRIS_PAIR_FILE=/path/to/one-use.pair node tool/pairing.cjs
+app=$(cat build/app-path)
+IRIS_STUDIO_CHECK=pair "$app/Contents/MacOS/iris_studio_desktop" < /path/to/another.pair
+```
+
+The browser check opens the local build and exercises pairing, snapshot refresh, draft persistence and export. The native check generates a chunk from the received pack. Close the listener with `iris studio editor stop=true`. A connected browser draft suspends development refresh until disconnected.
+
 ## Rebuild the template library
 
 The bundled `app/lib/assets/landscapes.zip` adapts public-domain resources from [IrisDimensions Overworld](https://github.com/IrisDimensions/overworld/tree/1996704905bd6d7fc358ccd14e0b31558ac159be) and [IrisDimensions Underworld](https://github.com/IrisDimensions/underworld/tree/8f5e40023a7138311e63e920e85895ccd447df61). Both packs provide the [same public-domain dedication](IrisDimensions-license.md). Normal builds use the checked-in archive and need neither source pack.

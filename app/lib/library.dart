@@ -27,6 +27,11 @@ extension _Library on _Studio {
         tip: 'Open an Iris pack ZIP or compiled .iris file',
       ),
       rowItem(
+        'Connect to server',
+        busy ? null : connect,
+        leading: ArcaneIcon.link(size: IconSize.sm),
+      ),
+      rowItem(
         'My templates',
         () => templateLibrary(),
         leading: ArcaneIcon.copy(size: IconSize.sm),

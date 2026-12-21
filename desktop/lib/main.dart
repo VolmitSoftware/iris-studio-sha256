@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'dart:convert';
 import 'dart:io';
 import 'dart:ui' show ImageByteFormat;
 
@@ -22,6 +23,7 @@ import 'package:iris_studio/creation.dart';
 import 'package:iris_studio/host.dart';
 import 'package:iris_studio/pack.dart';
 import 'package:iris_studio/distribution.dart';
+import 'package:iris_studio/direct.dart';
 import 'package:iris_studio/preview.dart';
 import 'package:iris_studio/caves.dart';
 import 'package:iris_studio/schema.dart';
@@ -42,7 +44,7 @@ Future<void> main() async {
     await bytes('registry.zip'),
   );
   final check = Platform.environment['IRIS_STUDIO_CHECK'];
-  final checking = const ['1', 'ui', 'pack', 'window'].contains(check);
+  final checking = const ['1', 'ui', 'pack', 'window', 'pair'].contains(check);
   final host = checking
       ? _CheckedDesktop(await Directory.systemTemp.createTemp('studio-check-'))
       : Desktop(await getApplicationSupportDirectory());
@@ -106,6 +108,20 @@ Future<void> main() async {
   if (checking) {
     await WidgetsBinding.instance.endOfFrame;
     try {
+      if (check == 'pair') {
+        final code = StudioCode.parse(
+          await stdin.transform(utf8.decoder).join(),
+        );
+        final client = await code.exchange(host.direct);
+        final copy = await client.fetch();
+        final chunk = await host.generate(copy.source, 1337, 0, 0);
+        stdout.writeln(
+          'Paired ${client.key}, ${copy.source.files.length} files, ${chunk.height} levels',
+        );
+        await host.engine.close();
+        await host.support.delete(recursive: true);
+        exit(0);
+      }
       if (check == 'window') {
         await (host as _CheckedDesktop).window(initial!);
         await host.engine.close();
@@ -142,6 +158,42 @@ class Desktop extends StudioHost with WidgetsBindingObserver {
   @override
   void didChangeAppLifecycleState(AppLifecycleState state) {
     if (state == AppLifecycleState.detached) unawaited(engine.close());
+  }
+
+  @override
+  Future<(int, String)> direct(Uri uri, {String? body, String? bearer}) async {
+    final client = HttpClient()
+      ..autoUncompress = false
+      ..findProxy = (_) => 'DIRECT';
+    final timer = Timer(
+      const Duration(seconds: 95),
+      () => client.close(force: true),
+    );
+    try {
+      final request = await client.openUrl(body == null ? 'GET' : 'POST', uri);
+      request.followRedirects = false;
+      if (bearer != null) {
+        request.headers.set('Authorization', 'Bearer $bearer');
+      }
+      if (body != null) {
+        final bytes = utf8.encode(body);
+        request.headers.contentType = ContentType.json;
+        request.contentLength = bytes.length;
+        request.add(bytes);
+      }
+      final response = await request.close();
+      if (response.contentLength < 0 ||
+          response.contentLength > directResponseLimit(uri)) {
+        throw const FormatException('Unexpected Studio response size.');
+      }
+      return (
+        response.statusCode,
+        await response.transform(utf8.decoder).join(),
+      );
+    } finally {
+      timer.cancel();
+      client.close(force: true);
+    }
   }
 
   final Directory support;

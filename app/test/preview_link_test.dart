@@ -21,6 +21,25 @@ void main() {
   final raw = Uint8List.sublistView(chunk.data);
   final secret = 'a' * 43, token = 'b' * 43;
   final code = 'IRP1.41555.$secret';
+  test(
+    'pairing identifies a ZIP by its contents independent of file order',
+    () {
+      final reversed = Pack(
+        source.key,
+        Map.fromEntries(source.files.entries.toList().reversed),
+      );
+      final desktop = Pack.unzip(reversed.zip());
+      expect(
+        TerrainSamples.fingerprint(desktop),
+        TerrainSamples.fingerprint(source),
+      );
+      final edited = desktop.write('README.txt', utf8.encode('Author notes'));
+      expect(
+        TerrainSamples.fingerprint(edited),
+        isNot(TerrainSamples.fingerprint(source)),
+      );
+    },
+  );
   test('only accepts local preview codes before any request', () async {
     for (final bad in [
       'IRP1.443.$secret',

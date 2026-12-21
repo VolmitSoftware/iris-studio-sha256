@@ -14,6 +14,44 @@ class Engine {
   Engine(this.home);
   bool get installed => File('$home/runtime/bin/java').existsSync();
   _Session? _session;
+  _Session? _window;
+  int _windowId = 0;
+
+  Future<void> closeStudio() async {
+    _windowId++;
+    final session = _window;
+    _window = null;
+    if (session != null) {
+      session.cancel();
+      await session.finished;
+    }
+  }
+
+  Future<void> openStudio(Pack pack, int seed, StudioWindow options) async {
+    final last = closeStudio();
+    final id = _windowId;
+    await last;
+    final dir = await Directory.systemTemp.createTemp('iris-window-');
+    if (id != _windowId) {
+      await dir.delete();
+      throw const PreviewCancelled();
+    }
+    final window = _window = _Session(home, dir, pack, seed, window: options);
+    try {
+      await window.openWindow().timeout(const Duration(minutes: 5));
+    } catch (_) {
+      if (id == _windowId) await closeStudio();
+      rethrow;
+    }
+    unawaited(
+      window.finished.then((_) {
+        if (id != _windowId) return;
+        _window = null;
+        options.closed();
+      }),
+    );
+  }
+
   int _generation = 0;
   bool _running = false;
   Timer? _idle;
@@ -28,6 +66,10 @@ class Engine {
   }
 
   Future<void> close() async {
+    await Future.wait([closeStudio(), _closePreview()]);
+  }
+
+  Future<void> _closePreview() async {
     final session = _session;
     cancel();
     await session?.finished;
@@ -139,14 +181,14 @@ class Engine {
       final result = await decode(session.dir.path, data);
       if (_generation != operation) throw const PreviewCancelled();
       if (seed == null) {
-        await close();
+        await _closePreview();
       } else {
         _idle = Timer(const Duration(minutes: 3), cancel);
       }
       return result;
     } catch (error) {
       if (_generation != operation) throw const PreviewCancelled();
-      await close();
+      await _closePreview();
       rethrow;
     } finally {
       if (operation == _generation) _running = false;
@@ -166,12 +208,34 @@ class _Session {
   Report? status;
   Process? _java;
   Completer<void>? _response;
-  _Session(this.home, this.dir, this.pack, this.seed);
+  final StudioWindow? window;
+  _Session(this.home, this.dir, this.pack, this.seed, {this.window});
+
+  Future<void> openWindow() async {
+    final ready = _response = Completer<void>();
+    await _prepare('');
+    await ready.future;
+    _check();
+  }
 
   void cancel() {
     if (_cancelled) return;
     _cancelled = true;
-    _java?.kill(ProcessSignal.sigkill);
+    final process = _java;
+    if (window != null && process != null && !_preparing) {
+      unawaited(process.stdin.close().catchError((Object _) {}));
+      unawaited(
+        process.exitCode.timeout(
+          const Duration(seconds: 8),
+          onTimeout: () {
+            process.kill(ProcessSignal.sigkill);
+            return -1;
+          },
+        ),
+      );
+    } else {
+      process?.kill(ProcessSignal.sigkill);
+    }
     if (!_preparing) unawaited(_dispose());
   }
 
@@ -190,9 +254,45 @@ class _Session {
     if (_cancelled) throw const PreviewCancelled();
   }
 
+  Future<void> _windowEvent(String line) async {
+    final callback = window!;
+    try {
+      if (line.startsWith('STUDIO_EDIT ')) {
+        final name = utf8.decode(base64Decode(line.substring(12)));
+        if (pack.files.containsKey(name) && !_cancelled) callback.edit(name);
+      } else if (line == 'STUDIO_CAPTURE' && callback.capture != null) {
+        final image = await File('${dir.path}/window.png').readAsBytes();
+        if (!_cancelled) callback.capture!(image);
+      } else if (RegExp(r'^STUDIO_REVIEW review-\d+\.zip$').hasMatch(line)) {
+        final file = File('${dir.path}/${line.substring(14)}');
+        final files = Pack.readArchive(await file.readAsBytes());
+        await file.delete();
+        for (final entry in files.entries) {
+          if (!RegExp(
+            r'^(?:(?:dimensions|image-maps|procedural)/.+\.json|images/.+\.png)$',
+          ).hasMatch(entry.key)) {
+            throw FormatException('Unsupported snapshot file ${entry.key}');
+          }
+          if (entry.key.endsWith('.json') &&
+              jsonDecode(utf8.decode(entry.value)) is! Map) {
+            throw FormatException('Invalid snapshot file ${entry.key}');
+          }
+        }
+        if (!_cancelled) callback.review(files);
+      }
+    } catch (error) {
+      if (!_cancelled) callback.error(error.toString());
+    }
+  }
+
   void _line(String line) {
     if (_cancelled) return;
-    if (line.startsWith('STUDIO_PROGRESS ')) {
+    if (Platform.environment['IRIS_STUDIO_TRACE'] == '1') stderr.writeln(line);
+    if (window != null &&
+        line.startsWith('STUDIO_') &&
+        line != 'STUDIO_READY') {
+      unawaited(_windowEvent(line));
+    } else if (line.startsWith('STUDIO_PROGRESS ')) {
       status?.call(line.substring(16));
     } else if (line == 'STUDIO_READY') {
       _complete();
@@ -222,6 +322,19 @@ class _Session {
         .forEach(_line);
     await Future.wait([drain(java.stdout), drain(java.stderr)]);
     final code = await java.exitCode;
+    if (window != null && !_cancelled) {
+      final error = diagnostics.isEmpty
+          ? 'Studio closed with code $code'
+          : diagnostics.join('\n');
+      if (_response?.isCompleted != true) {
+        _complete(StateError(error));
+      } else if (code != 0) {
+        window!.error(error);
+      }
+      _cancelled = true;
+      if (!_preparing) await _dispose();
+      return;
+    }
     if (_cancelled) {
       _complete(const PreviewCancelled());
     } else if (code != 0 || seed != null) {
@@ -263,11 +376,14 @@ class _Session {
         '--add-modules',
         'jdk.incubator.vector',
         '--enable-native-access=ALL-UNNAMED',
-        '-Djava.awt.headless=true',
+        '-Djava.awt.headless=${window == null}',
+        if (window != null && Platform.isMacOS) '-Xdock:name=Iris Studio',
         if (Platform.isMacOS && Directory('$home/native').existsSync()) ...[
           '-Djava.library.path=$home/native',
+          '-Dflatlaf.nativeLibraryPath=$home/native',
           '-Dvolmlib.native.library=$home/native/libvolmlib_noise.dylib',
         ],
+        '-Duser.home=${dir.path}',
         '-Djava.io.tmpdir=${dir.path}',
         '-cp',
         '$home/lib/*',
@@ -280,6 +396,14 @@ class _Session {
           'art.arcane.iris.probe.StudioPreview',
           pack.key,
           '$seed',
+          if (window != null) ...[
+            'window',
+            '${window!.x}',
+            '${window!.z}',
+            window!.view,
+            '${window!.dark}',
+            if (window!.capture != null) 'check',
+          ],
         ],
       ], workingDirectory: dir.path);
       unawaited(_monitor(java).catchError((Object e) => _complete(e)));

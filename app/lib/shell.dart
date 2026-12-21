@@ -218,6 +218,7 @@ extension _Shell on _Studio {
                     'Overview',
                     'Resources',
                     'Views',
+                    if (host.hasStudioWindow) studioLabel,
                     'New resource',
                     'History',
                     'Export dimension',
@@ -308,6 +309,12 @@ extension _Shell on _Studio {
           ],
           const Spacer(),
           if (project) ...[
+            if (host.hasStudioWindow && w >= 1210)
+              tool(
+                studioLabel,
+                busy ? null : launchStudio,
+                tip: 'Open the original Iris Studio inspectors on a temporary copy of this draft',
+              ),
             if (isMap && w >= 1050)
               tool('World settings', () => openResource(pack.dimension)),
             tool(
@@ -418,6 +425,10 @@ extension _Shell on _Studio {
   });
 
   void navigate(String name) {
+    if (name == studioLabel) {
+      launchStudio();
+      return;
+    }
     if (name == 'Views') {
       showView(view);
       return;
@@ -440,6 +451,8 @@ extension _Shell on _Studio {
       sideViews = false;
       if (name == 'Projects') {
         cancelGeneration();
+        host.closeStudio();
+        windowPack = null;
         history = null;
         world = null;
         draft = null;

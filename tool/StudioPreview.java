@@ -51,7 +51,7 @@ public final class StudioPreview {
         int code = 0;
         ImageIO.setUseCache(false);
         try {
-            run(args[0], Long.parseLong(args[1]));
+            run(args[0], Long.parseLong(args[1]), args);
         } catch (Throwable error) {
             error.printStackTrace();
             code = 1;
@@ -59,12 +59,18 @@ public final class StudioPreview {
         System.exit(code);
     }
 
-    private static void run(String dimension, long seed) throws Exception {
+    private static void run(String dimension, long seed, String[] args) throws Exception {
         progress("Validating the draft with Iris");
         try (var workspace = RealPackProbeSupport.openWorkspace(new File("input"), dimension, "[studio]")) {
             progress("Loading " + dimension + " and its generators");
             try (var session = workspace.openEngine(seed, false, "studio");
                  var reader = new BufferedReader(new InputStreamReader(System.in, StandardCharsets.UTF_8))) {
+                if (args.length > 2 && args[2].equals("window")) {
+                    new art.arcane.iris.studio.map.StudioWindow(session.engine(), dimension, workspace.pack().toPath())
+                            .show(Integer.parseInt(args[3]), Integer.parseInt(args[4]), args[5],
+                                    Boolean.parseBoolean(args[6]), args.length > 7 && args[7].equals("check"));
+                    return;
+                }
                 var preview = new StudioPreview(session.engine(), dimension, seed);
                 RealPackProbeSupport.drainReported();
                 for (String line; (line = reader.readLine()) != null;) {

@@ -20,6 +20,24 @@ extension Components on Pack {
     final biome = template.read('biomes/starter.json');
     final link = biome['generators'].first as Json;
     final source = template.read('generators/${link["generator"]}.json');
+    // Iris groups identical generators by value. Keep each new biome's
+    // generator distinct even when the same preset is used repeatedly.
+    final used = <int>{};
+    for (final file in files.keys.where(
+      (file) => file.startsWith('generators/') && file.endsWith('.json'),
+    )) {
+      try {
+        final value = read(file)['seed'];
+        if (value is int) used.add(value);
+      } on FormatException {
+        // An unrelated invalid resource is reported by the pack inspector.
+      }
+    }
+    var seed = source['seed'] as int;
+    while (used.contains(seed)) {
+      seed++;
+    }
+    source['seed'] = seed;
     link['generator'] = 'terrain/$id';
     biome['name'] = id.replaceAll('_', ' ');
     final parent = read(region);

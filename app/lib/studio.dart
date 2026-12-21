@@ -20,6 +20,7 @@ import 'surface.dart';
 import 'sketch.dart';
 
 part 'chrome.dart';
+part 'companion.dart';
 part 'shell.dart';
 part 'views.dart';
 part 'picks.dart';
@@ -76,6 +77,7 @@ class _Studio extends State<Studio> {
   String region = '', biome = '';
   Foundation biomePreset = Foundation.overworld;
   History? history;
+  Pack? windowPack;
   List<Model> models = [];
   String galleryPath = '';
   Uint8List? objectImage;
@@ -142,6 +144,7 @@ class _Studio extends State<Studio> {
     host.onAppearance = null;
     replay?.cancel();
     host.cancelPreview();
+    host.closeStudio();
     super.dispose();
   }
 
@@ -233,6 +236,8 @@ class _Studio extends State<Studio> {
     placementQuery = '';
     newKey = '';
     draft = null;
+    host.closeStudio();
+    windowPack = null;
     history = History(input);
     draftId = id ?? 'pack-${DateTime.now().microsecondsSinceEpoch}';
     cancelGeneration();

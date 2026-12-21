@@ -40,7 +40,7 @@ class _Paint {
   Color get border => Color(dark ? 0xff4e5157 : 0xffc9ccd6);
   Color get inset => Color(dark ? 0xff36383a : 0xfff7f8fa);
   Color get divider => Color(dark ? 0xff393b40 : 0xffebecf0);
-  Color get selected => Color(dark ? 0xff2e436e : 0xffd4e2ff);
+  Color get selected => Color(dark ? 0xff424549 : 0xffd4e2ff);
   Color get pressed => Color(dark ? 0xff43454a : 0xffdfe1e5);
   Color get hover => Color(dark ? 0xff393b40 : 0xffdfe1e5);
   Color get link => Color(dark ? 0xff80aaff : 0xff315fbd);

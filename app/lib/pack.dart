@@ -67,7 +67,9 @@ class Pack {
         if (e.key.startsWith(prefix)) e.key.substring(prefix.length): e.value,
     });
   }
-  factory Pack.unzip(Uint8List bytes) {
+  factory Pack.unzip(Uint8List bytes) => Pack.open(readArchive(bytes));
+
+  static Map<String, Uint8List> readArchive(Uint8List bytes) {
     final entries = <String, Uint8List>{};
     var total = 0;
     ZipDecoder().decodeBytes(
@@ -89,8 +91,9 @@ class Pack {
         entries[file.name] = file.content;
       },
     );
-    return Pack.open(entries);
+    return entries;
   }
+
   String get dimension => 'dimensions/$key.json';
   Json read(String path) {
     final data = jsonDecode(utf8.decode(files[path]!));

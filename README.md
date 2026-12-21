@@ -4,7 +4,7 @@ Iris Studio edits local Iris packs in a shared Arcane UI application. The Jaspr 
 
 ## Build from a checkout
 
-Use Dart 3.13, Flutter 3.47.9 and a Java 25 JDK. The engine build uses sibling Iris and VolmLib checkouts and their existing Gradle cache. Set `IRIS_DIR` to select another Iris checkout. The tested engine is Iris 4.3.9. Dependencies are locked per host.
+Use Dart 3.13, Flutter 3.47.9 and a Java 25 JDK. For the Mac bundle, use a standalone Temurin 25 JDK. The engine script selects a cached Gradle Temurin toolchain when available, or accepts an explicit path to its `jlink` via `IRIS_JLINK`. The engine build uses sibling Iris and VolmLib checkouts and their existing Gradle cache. Set `IRIS_DIR` to select another Iris checkout. The tested engine is Iris 4.3.9. Dependencies are locked per host.
 
 ```sh
 (cd app && dart pub get --enforce-lockfile && dart analyze && dart test)
@@ -21,7 +21,7 @@ app=$(cat build/app-path)
 IRIS_STUDIO_CHECK=1 "$app/Contents/MacOS/iris_studio_desktop"
 ```
 
-The self-check launches the app, draws a frame, generates a chunk and loads an object gallery. Set `IRIS_STUDIO_CHECK=ui` for a disposable visual check, or `IRIS_STUDIO_CHECK=pack` with a pack ZIP on stdin. The app prints the temporary folder containing its captured frames. The web check uses Node with Playwright and Chromium installed. Set `BROWSER` to a Chromium executable if Playwright has no matching installation. It opens the file URL offline and creates a test ZIP.
+The self-check launches the app, draws a frame, generates a chunk and loads an object gallery. Set `IRIS_STUDIO_CHECK=ui` for a disposable visual check, or `IRIS_STUDIO_CHECK=pack` with a pack ZIP on stdin. The app prints the temporary folder containing its captured frames. Use `IRIS_STUDIO_CHECK=window` with a pack ZIP on stdin to verify the original Studio window and resource selection at a nonzero position. Set `IRIS_STUDIO_VIEW` to a Studio view label for this check. The web check uses Node with Playwright and Chromium installed. Set `BROWSER` to a Chromium executable if Playwright has no matching installation. It opens the file URL offline and creates a test ZIP.
 
 ```sh
 node tool/browser.cjs

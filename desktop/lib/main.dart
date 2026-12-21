@@ -38,7 +38,7 @@ Future<void> main() async {
     await bytes('registry.zip'),
   );
   final check = Platform.environment['IRIS_STUDIO_CHECK'];
-  final checking = const ['1', 'ui', 'pack'].contains(check);
+  final checking = const ['1', 'ui', 'pack', 'window'].contains(check);
   final host = checking
       ? _CheckedDesktop(await Directory.systemTemp.createTemp('studio-check-'))
       : Desktop(await getApplicationSupportDirectory());
@@ -77,7 +77,7 @@ Future<void> main() async {
               ..trees = true)
             .build()
       : null;
-  final initial = check == 'pack'
+  final initial = check == 'pack' || check == 'window'
       ? Pack.unzip(
           (await stdin.fold(
             BytesBuilder(copy: false),
@@ -89,12 +89,17 @@ Future<void> main() async {
       : null;
   final app = ArcaneApp(
     slots: slots,
-    child: Studio(atlas, schemas, host, initialPack: initial),
+    child: Studio(atlas, schemas, host, initialPack: visual ? initial : null),
   );
   runApp(visual ? RepaintBoundary(key: capture, child: app) : app);
   if (checking) {
     await WidgetsBinding.instance.endOfFrame;
     try {
+      if (check == 'window') {
+        await (host as _CheckedDesktop).window(initial!);
+        await host.engine.close();
+        exit(0);
+      }
       if (visual) {
         await (host as _CheckedDesktop).frames(capture);
         await host.engine.close();
@@ -125,7 +130,7 @@ class Desktop extends StudioHost with WidgetsBindingObserver {
   void didChangePlatformBrightness() => onAppearance?.call();
   @override
   void didChangeAppLifecycleState(AppLifecycleState state) {
-    if (state == AppLifecycleState.detached) engine.cancel();
+    if (state == AppLifecycleState.detached) unawaited(engine.close());
   }
 
   final Directory support;
@@ -136,6 +141,13 @@ class Desktop extends StudioHost with WidgetsBindingObserver {
   );
   @override
   bool get hasEngine => engine.installed;
+  @override
+  bool get hasStudioWindow => hasEngine;
+  @override
+  Future<void> openStudio(Pack pack, int seed, StudioWindow options) =>
+      engine.openStudio(pack, seed, options);
+  @override
+  void closeStudio() => unawaited(engine.closeStudio());
   @override
   Future<List<Model>> models(Pack pack, String key, {Report? report}) =>
       engine.models(pack, key, report: report);
@@ -275,6 +287,50 @@ class _CheckedDesktop extends Desktop {
       if (!ready.isCompleted) ready.completeError(e, stack);
       rethrow;
     }
+  }
+
+  Future<void> window(Pack project) async {
+    stdout.writeln('Frames in ${support.path}');
+    final selected = <String>{};
+    final ready = Completer<void>();
+    Uint8List? frame;
+    void check() {
+      if (!ready.isCompleted && selected.length >= 2 && frame != null)
+        ready.complete();
+    }
+
+    final options = StudioWindow(
+      x: 256,
+      z: -288,
+      view: Platform.environment['IRIS_STUDIO_VIEW'] ?? 'Biomes',
+      dark: true,
+      edit: (name) {
+        if (!project.files.containsKey(name)) throw StateError('Missing $name');
+        stdout.writeln('Selected $name');
+        selected.add(name);
+        check();
+      },
+      review: (_) {},
+      closed: () {
+        if (!ready.isCompleted)
+          ready.completeError(StateError('Window closed'));
+      },
+      error: (message) {
+        if (!ready.isCompleted) ready.completeError(StateError(message));
+      },
+      capture: (image) {
+        frame = image;
+        check();
+      },
+    );
+    await openStudio(project, 1337, options);
+    await ready.future.timeout(const Duration(minutes: 2));
+    await File('${support.path}/studio.png').writeAsBytes(frame!);
+    if (selected.where((s) => s.startsWith('biomes/')).isEmpty ||
+        selected.where((s) => s.startsWith('regions/')).isEmpty) {
+      throw StateError('Unexpected resource selection');
+    }
+    stdout.writeln('Iris Studio window and resource selection passed');
   }
 
   Future<void> frames(GlobalKey capture) async {

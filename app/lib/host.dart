@@ -139,6 +139,28 @@ class WorldMap {
   }
 }
 
+class StudioWindow {
+  final int x, z;
+  final String view;
+  final bool dark;
+  final void Function(String path) edit;
+  final void Function(Map<String, Uint8List> files) review;
+  final void Function(String error) error;
+  final void Function() closed;
+  final void Function(Uint8List image)? capture;
+  const StudioWindow({
+    required this.x,
+    required this.z,
+    required this.view,
+    required this.dark,
+    required this.edit,
+    required this.review,
+    required this.error,
+    required this.closed,
+    this.capture,
+  });
+}
+
 abstract class StudioHost {
   bool Function(String key, bool command, bool shift)? onKey;
   void Function()? onAppearance;
@@ -162,6 +184,10 @@ abstract class StudioHost {
   Future<bool> exportFolder(Pack pack) =>
       throw UnsupportedError('Requires desktop');
   bool get hasEngine => false;
+  bool get hasStudioWindow => false;
+  Future<void> openStudio(Pack pack, int seed, StudioWindow options) =>
+      throw UnsupportedError('Requires desktop');
+  void closeStudio() {}
   void cancelPreview() {}
   Future<List<Model>> models(Pack pack, String key, {Report? report}) =>
       throw UnsupportedError('Requires desktop');

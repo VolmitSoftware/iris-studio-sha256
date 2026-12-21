@@ -75,45 +75,63 @@ class Landscape {
     return im.encodePng(canvas);
   }
 
-  Uint8List surface(Chunk chunk, {int? cut}) {
+  Uint8List surface(Chunk chunk, {int? cut, int angle = 0}) {
     final levels = List.generate(256, (i) => chunk.surface(i, cut));
+    // Keep a continuous cut base. Drawing only the top few blocks of each
+    // column leaves holes beneath tree crowns, bridges and cliff edges.
+    final base = math.max(0, levels.reduce(math.min) - 3);
     final top = levels.reduce(math.max);
-    final relief = top - levels.reduce(math.min);
-    final pitch = relief > 40 ? 640 / relief : 16.0;
-    final canvas = im.Image(
-      width: 544,
-      height: 342 + (relief * pitch).ceil(),
-      numChannels: 4,
-    );
-    for (var z = 0; z < 16; z++) {
-      for (var x = 0; x < 16; x++) {
-        final col = x * 16 + z, y = levels[col];
-        for (var depth = 3; depth >= 0; depth--) {
-          if (y - depth < 0) continue;
-          final block = chunk.block(col, y - depth);
-          if (!block.endsWith('air')) {
-            _place(
-              canvas,
-              block,
-              272 + (x - z) * 16,
-              26 + (x + z) * 8 + ((top - y) * pitch).round() + depth * 16,
-            );
-          }
+    final model = Model();
+    for (var column = 0; column < 256; column++) {
+      final x = column ~/ 16, z = column % 16;
+      for (var y = base; y <= levels[column]; y++) {
+        final block = chunk.block(column, y);
+        if (isAir(block)) continue;
+        if (x > 0 &&
+            x < 15 &&
+            z > 0 &&
+            z < 15 &&
+            y < top &&
+            [
+              column - 1,
+              column + 1,
+              column - 16,
+              column + 16,
+            ].every((i) => y < levels[i] && !isAir(chunk.block(i, y))) &&
+            !isAir(chunk.block(column, y + 1))) {
+          continue;
         }
+        model.voxels.add((x: x, y: y - base, z: z, block: block));
       }
     }
-    return im.encodePng(canvas);
+    return model.render(atlas, angle: angle);
   }
 }
 
+bool isAir(String id) => const {
+  'air',
+  'minecraft:air',
+  'minecraft:cave_air',
+  'minecraft:void_air',
+}.contains(id);
+
 class Chunk {
-  final int minY, height;
+  final int minY, height, x, z;
   final List<String> palette;
   final ByteData data;
   final int start;
-  Chunk._(this.minY, this.height, this.palette, this.data, this.start);
+  Chunk._(
+    this.minY,
+    this.height,
+    this.x,
+    this.z,
+    this.palette,
+    this.data,
+    this.start,
+  );
 
   factory Chunk.read(Uint8List dump) {
+    if (dump.length < 36) throw const FormatException('Incomplete Iris dump');
     final data = ByteData.sublistView(dump);
     var pos = 0;
     int integer() {
@@ -138,7 +156,7 @@ class Chunk {
     pos += 8;
     final minY = integer(), height = integer();
     if (dump[pos++] != 1) throw const FormatException('No chunk generated');
-    pos += 8;
+    final x = integer(), z = integer();
     final count = integer();
     if (count <= 0 || count > 65535 || height < 1 || height > 4064) {
       throw const FormatException('Invalid volume');
@@ -147,7 +165,7 @@ class Chunk {
     if (pos + height * 256 * (count > 256 ? 2 : 1) > dump.length) {
       throw const FormatException('Incomplete chunk');
     }
-    return Chunk._(minY, height, palette, data, pos);
+    return Chunk._(minY, height, x, z, palette, data, pos);
   }
   String block(int column, int y) {
     final index = column * height + y;
@@ -158,7 +176,7 @@ class Chunk {
 
   int surface(int column, int? cut) {
     var y = cut == null ? height - 1 : (cut - minY).clamp(0, height - 1);
-    while (y > 0 && block(column, y).endsWith('air')) {
+    while (y > 0 && isAir(block(column, y))) {
       y--;
     }
     return y;

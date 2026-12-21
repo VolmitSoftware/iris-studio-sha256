@@ -103,6 +103,9 @@ class Pack {
     path: data is Uint8List ? data : encodeDocument(data),
   });
   Pack remove(String path) => Pack(key, {...files}..remove(path));
+  String asDraft() => base64Encode(zip());
+  factory Pack.fromDraft(String value) => Pack.unzip(base64Decode(value));
+
   Uint8List zip() {
     final result = Archive();
     for (final e in files.entries) {

@@ -7,6 +7,8 @@ cp web/index.html build/
 {
   printf 'window.volmitAtlas="'
   base64 < ../app/lib/assets/VolmitAtlas.zip | tr -d '\r\n'
+  printf '";window.irisRegistry="'
+  base64 < ../app/lib/assets/registry.zip | tr -d '\r\n'
   printf '";window.irisSchemas="'
   base64 < ../app/lib/assets/schemas.zip | tr -d '\r\n'
   printf '";\n'

@@ -113,6 +113,7 @@ class _Studio extends State<Studio> {
   @override
   void dispose() {
     replay?.cancel();
+    host.cancelPreview();
     super.dispose();
   }
 
@@ -161,7 +162,7 @@ class _Studio extends State<Studio> {
     final snapshot = pack, id = draftId;
     saving = saving
         .then((_) async {
-          await host.write(id, base64Encode(snapshot.zip()));
+          await host.saveDraft(id, snapshot);
           recent.remove(id);
           final label =
               '${snapshot.key}  ·  ${DateTime.now().toLocal().toString().substring(0, 16)}';
@@ -311,16 +312,14 @@ class _Studio extends State<Studio> {
             entry.value,
             () => run(() async {
               await saving;
-              final bytes = await host.read(entry.key);
-              if (bytes == null) throw StateError('Draft is missing');
-              load(Pack.unzip(base64Decode(bytes)), entry.key);
+              load(await host.loadDraft(entry.key), entry.key);
             }),
           ),
           action(
             'Duplicate',
             () => run(() async {
               await saving;
-              load(Pack.unzip(base64Decode((await host.read(entry.key))!)));
+              load(await host.loadDraft(entry.key));
             }),
             quiet: true,
           ),

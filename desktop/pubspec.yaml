@@ -18,3 +18,4 @@ flutter:
   assets:
     - packages/iris_studio/assets/VolmitAtlas.zip
     - packages/iris_studio/assets/schemas.zip
+    - packages/iris_studio/assets/registry.zip

@@ -37,4 +37,5 @@ Future<void> main(List<String> args) async {
     File('../build/${type.name}.png').writeAsBytesSync(scene.surface(chunk));
     stdout.writeln('${type.name} ${chunk.palette}');
   }
+  await engine.close();
 }

@@ -1,0 +1,291 @@
+import 'dart:convert';
+import 'dart:typed_data';
+
+import 'atlas.dart';
+import 'pack.dart';
+import 'schema.dart';
+
+/// Iris load keys omit the folder and extension. A procedural object or a
+/// snippet keeps its prefix. The optional permutation suffix is not a file.
+String extensionFor(String type) => switch (type) {
+  'objects' => 'iob',
+  'images' => 'png',
+  _ => 'json',
+};
+
+String loadKey(String file) {
+  final type = Schemas.forPath(file);
+  final end = file.lastIndexOf('.');
+  return file.substring(type.startsWith('snippet/') ? 0 : type.length + 1, end);
+}
+
+String? targetPath(String type, String value) {
+  if (value.trim().isEmpty || value.startsWith('#')) return null;
+  final key = value.split('#').first;
+  if (type.startsWith('snippet/')) {
+    if (!key.startsWith('$type/')) return null;
+    return key.endsWith('.json') ? key : '$key.json';
+  }
+  if (type == 'objects' && key.startsWith('procedural/')) return '$key.json';
+  if (type == 'blocks') {
+    final block = key.split('[').first;
+    if (block.contains(':')) return null;
+    return 'blocks/$block.json';
+  }
+  if (value.contains(':')) return null;
+  return '$type/$key.${extensionFor(type)}';
+}
+
+String referenceKey(String type, String file) {
+  final name = loadKey(file);
+  return type == 'objects' && file.startsWith('procedural/')
+      ? 'procedural/$name'
+      : name;
+}
+
+class Link {
+  final String from, to, type, key;
+  final List<dynamic> trail;
+  const Link(this.from, this.to, this.type, this.key, this.trail);
+
+  void retarget(dynamic root, String newFile) {
+    dynamic parent = root;
+    for (final step in trail.take(trail.length - 1)) {
+      parent = parent[step];
+    }
+    final extra = key.contains('#')
+        ? key.substring(key.indexOf('#'))
+        : key.endsWith('.json')
+        ? '.json'
+        : key.contains('[')
+        ? key.substring(key.indexOf('['))
+        : '';
+    parent[trail.last] = '${referenceKey(type, newFile)}$extra';
+  }
+}
+
+class ResourceFacts {
+  final links = <Link>[];
+  final issues = <String>[];
+  final observations = <String>[];
+  final blocks = <String>{};
+  final unrecognized = <String>{};
+}
+
+/// Keeps the index incremental even for a pack containing thousands of files.
+/// An edit assigns new bytes to the changed document alone.
+class PackInspector {
+  final Schemas schemas;
+  final _facts = Expando<Map<String, ResourceFacts>>();
+  Pack? _last;
+  ResourceIndex? _index;
+  PackInspector(this.schemas);
+
+  ResourceIndex index(Pack pack) {
+    if (!identical(pack, _last)) {
+      _index = ResourceIndex(pack, this);
+      _last = pack;
+    }
+    return _index!;
+  }
+
+  ResourceFacts inspect(String path, Uint8List bytes) {
+    final cached = _facts[bytes] ??= {};
+    if (cached.containsKey(path)) return cached[path]!;
+    final facts = ResourceFacts();
+    final type = Schemas.forPath(path);
+    final schema = schemas.root(type);
+    final trace = <dynamic>[];
+    String location() => '$path  /  ${trace.join(" › ")}';
+    void scan(dynamic value, Json raw) {
+      if (raw.isEmpty) {
+        if (value is Map) {
+          for (final entry in value.entries) {
+            trace.add(entry.key);
+            scan(entry.value, const {});
+            trace.removeLast();
+          }
+        } else if (value is List) {
+          for (final (i, item) in value.indexed) {
+            trace.add(i);
+            scan(item, const {});
+            trace.removeLast();
+          }
+        }
+        return;
+      }
+      final node = schemas.resolve(type, raw, value);
+      final target = node['x-target'] as String?;
+      if (value is Json) {
+        for (final entry in value.entries) {
+          trace.add(entry.key);
+          final child = schemas.property(node, entry.key);
+          if (child.isEmpty &&
+              node['properties'] != null &&
+              entry.key != r'$schema') {
+            facts.unrecognized.add(
+              '${node["x-definition"]?.split("-").last}/${entry.key}',
+            );
+          }
+          scan(entry.value, child);
+          trace.removeLast();
+        }
+      } else if (value is List) {
+        final item = schemas.property(node, 0);
+        for (final (i, entry) in value.indexed) {
+          trace.add(i);
+          scan(entry, item);
+          trace.removeLast();
+        }
+      } else if (value is String) {
+        if (node['x-block'] == true) {
+          facts.blocks.add(value);
+          final file = targetPath('blocks', value);
+          if (file != null && trace.isNotEmpty) {
+            facts.links.add(Link(path, file, 'blocks', value, List.of(trace)));
+          }
+        }
+        if (target != null) {
+          final file = targetPath(target, value);
+          if (file != null && trace.isNotEmpty) {
+            facts.links.add(Link(path, file, target, value, List.of(trace)));
+          }
+        }
+        if (node['enum'] case final List options
+            when options.isNotEmpty && !options.contains(value)) {
+          facts.observations.add(
+            '${location()} has an unlisted value “$value”',
+          );
+        }
+      } else if (value is num &&
+          (value < (node['minimum'] ?? -double.infinity) ||
+              value > (node['maximum'] ?? double.infinity))) {
+        facts.observations.add('${location()} is outside the suggested range');
+      }
+    }
+
+    try {
+      final doc = jsonDecode(utf8.decode(bytes));
+      if (doc is! Json && schema.isNotEmpty) {
+        facts.issues.add('$path must contain a JSON object');
+      }
+      scan(doc, schema);
+    } on FormatException catch (error) {
+      facts.issues.add('$path  •  ${error.message}');
+    }
+    cached[path] = facts;
+    return facts;
+  }
+}
+
+class ResourceIndex {
+  final Pack pack;
+  final Map<String, List<String>> byType = {};
+  final Map<String, List<Link>> uses = {}, usedBy = {};
+  final Map<String, Set<String>> blocks = {};
+  final List<String> errors = [], notes = [];
+  final reachable = <String>{};
+  final unrecognized = <String, Set<String>>{};
+  final List<String> files;
+  ResourceIndex(this.pack, PackInspector inspector)
+    : files = pack.files.keys.toList()..sort() {
+    for (final path in files) {
+      final type = Schemas.forPath(path);
+      if (!path.contains('/') ||
+          path.startsWith('.') ||
+          !path.endsWith('.${extensionFor(type)}')) {
+        continue;
+      }
+      byType.putIfAbsent(type, () => []).add(path);
+      if (!path.endsWith('.json') || inspector.schemas.root(type).isEmpty) {
+        continue;
+      }
+      final facts = inspector.inspect(path, pack.files[path]!);
+      errors.addAll(facts.issues);
+      notes.addAll(facts.observations);
+      if (facts.unrecognized.isNotEmpty) {
+        unrecognized[path] = facts.unrecognized;
+      }
+      for (final block in facts.blocks) {
+        blocks.putIfAbsent(block, () => {}).add(path);
+      }
+      for (final link in facts.links) {
+        if (link.type == 'blocks' && !pack.files.containsKey(link.to)) continue;
+        uses.putIfAbsent(path, () => []).add(link);
+        usedBy.putIfAbsent(link.to, () => []).add(link);
+      }
+    }
+    void visit(String path) {
+      if (!reachable.add(path)) return;
+      for (final link in uses[path] ?? const <Link>[]) {
+        if (!pack.files.containsKey(link.to)) {
+          errors.add('$path  /  ${link.trail.join(" › ")} needs ${link.to}');
+        } else {
+          visit(link.to);
+        }
+      }
+    }
+
+    for (final path in byType['dimensions'] ?? const <String>[]) {
+      visit(path);
+    }
+    for (final path in usedBy.keys.where((p) => !pack.files.containsKey(p))) {
+      if (usedBy[path]!.every((e) => !reachable.contains(e.from))) {
+        notes.add('Unused resources refer to $path');
+      }
+    }
+  }
+
+  Iterable<String> targets(String type) sync* {
+    yield* byType[type] ?? const [];
+    if (type == 'objects') yield* byType['procedural'] ?? const [];
+  }
+
+  String? firstKey(String type) {
+    final file = targets(type).firstOrNull;
+    return file == null ? null : referenceKey(type, file);
+  }
+
+  Set<String> dependencies(String path) {
+    final paths = <String>{};
+    void add(String file) {
+      if (!paths.add(file)) return;
+      for (final link in uses[file] ?? const <Link>[]) {
+        add(link.to);
+      }
+    }
+
+    add(path);
+    return paths;
+  }
+
+  Pack rename(String path, String dest, {bool duplicate = false}) {
+    if (!pack.files.containsKey(path) || pack.files.containsKey(dest)) {
+      throw StateError('Choose an unused resource key.');
+    }
+    if (Schemas.forPath(path) != Schemas.forPath(dest)) {
+      throw StateError('Keep the resource type.');
+    }
+    checkPath(dest);
+    final changes = <String, Json>{};
+    if (!duplicate) {
+      for (final link in usedBy[path] ?? const <Link>[]) {
+        final document = changes.putIfAbsent(
+          link.from,
+          () => pack.read(link.from),
+        );
+        link.retarget(document, dest);
+      }
+    }
+    final next = <String, Uint8List>{
+      ...pack.files,
+      for (final edit in changes.entries) edit.key: encodeDocument(edit.value),
+    };
+    next[dest] = next[path]!;
+    if (!duplicate) next.remove(path);
+    return Pack(
+      !duplicate && path == pack.dimension ? loadKey(dest) : pack.key,
+      next,
+    );
+  }
+}

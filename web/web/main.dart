@@ -14,6 +14,8 @@ import 'package:web/web.dart' as web;
 
 @JS('volmitAtlas')
 external String get atlasData;
+@JS('irisRegistry')
+external String get registryData;
 @JS('irisSchemas')
 external String get schemaData;
 
@@ -23,7 +25,7 @@ void main() {
     ArcaneApp(
       child: Studio(
         Atlas(base64Decode(atlasData)),
-        Schemas(base64Decode(schemaData)),
+        Schemas(base64Decode(schemaData), base64Decode(registryData)),
         Browser(),
       ),
     ),

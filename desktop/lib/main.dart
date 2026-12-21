@@ -1,4 +1,5 @@
 import 'dart:io';
+import 'dart:isolate';
 import 'dart:typed_data';
 
 import 'package:arcane_ui_flutter/arcane_ui_flutter.dart';
@@ -22,7 +23,10 @@ Future<void> main() async {
     await rootBundle.load('packages/iris_studio/assets/$file'),
   );
   final atlas = Atlas(await bytes('VolmitAtlas.zip'));
-  final schemas = Schemas(await bytes('schemas.zip'));
+  final schemas = Schemas(
+    await bytes('schemas.zip'),
+    await bytes('registry.zip'),
+  );
   final host = Desktop(await getApplicationSupportDirectory());
   final checking = Platform.environment['IRIS_STUDIO_CHECK'] == '1';
   if (checking) {
@@ -46,6 +50,7 @@ Future<void> main() async {
       stdout.writeln(
         'Iris Studio: ${atlas.blocks.length} blocks, ${schemas.types.length} schemas, ${models.length} variants, ${chunk.height} levels',
       );
+      await host.engine.close();
       exit(0);
     } catch (e) {
       stderr.writeln(e);
@@ -64,10 +69,37 @@ class Desktop extends StudioHost {
   @override
   bool get hasEngine => engine.installed;
   @override
-  Future<List<Model>> models(Pack pack, String key) => engine.models(pack, key);
+  Future<List<Model>> models(Pack pack, String key, {Report? report}) =>
+      engine.models(pack, key, report: report);
   @override
-  Future<Chunk> generate(Pack pack, int seed, int x, int z) =>
-      engine.generate(pack, seed, x, z);
+  void cancelPreview() => engine.cancel();
+  @override
+  Future<WorldMap> map(
+    Pack pack,
+    int seed,
+    MapRequest request, {
+    Report? report,
+  }) => engine.map(pack, seed, request, report: report);
+  @override
+  Future<void> saveDraft(String key, Pack pack) async {
+    final temp = File('${support.path}/$key.tmp');
+    await temp.writeAsBytes(await Isolate.run(pack.zip), flush: true);
+    await temp.rename('${support.path}/$key');
+  }
+
+  @override
+  Future<Pack> loadDraft(String key) async {
+    final bytes = await File('${support.path}/$key').readAsBytes();
+    return Isolate.run(
+      () => bytes.first == 0x50
+          ? Pack.unzip(bytes)
+          : Pack.fromDraft(String.fromCharCodes(bytes)),
+    );
+  }
+
+  @override
+  Future<Chunk> generate(Pack pack, int seed, int x, int z, {Report? report}) =>
+      engine.generate(pack, seed, x, z, report: report);
   @override
   Future<Uint8List?> pick(String extension) async {
     final file = await openFile(
@@ -82,7 +114,7 @@ class Desktop extends StudioHost {
   Future<Pack?> open({bool folder = false}) async {
     if (!folder) {
       final bytes = await pick('zip');
-      return bytes == null ? null : Pack.unzip(bytes);
+      return bytes == null ? null : Isolate.run(() => Pack.unzip(bytes));
     }
     final path = await getDirectoryPath();
     if (path == null) return null;

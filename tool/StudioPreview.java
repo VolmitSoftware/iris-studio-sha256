@@ -1,0 +1,126 @@
+package art.arcane.iris.probe;
+
+import art.arcane.iris.generation.runtime.Engine;
+import art.arcane.iris.studio.map.components.MapLabels;
+import art.arcane.iris.studio.map.components.MapLayer;
+import art.arcane.iris.studio.map.components.MapStyle;
+import art.arcane.iris.studio.map.components.MapTile;
+import art.arcane.iris.studio.map.components.MapTileRenderer;
+import art.arcane.iris.studio.map.components.PickDisplay;
+import art.arcane.iris.studio.map.components.TileType;
+import com.google.gson.Gson;
+
+import javax.imageio.ImageIO;
+import java.awt.image.BufferedImage;
+import java.io.BufferedReader;
+import java.io.DataOutputStream;
+import java.io.File;
+import java.io.InputStreamReader;
+import java.nio.charset.StandardCharsets;
+import java.nio.file.Files;
+import java.nio.file.Path;
+import java.util.LinkedHashMap;
+import java.util.Map;
+
+/** One isolated, immutable pack and seed. No server, socket, or active world. */
+public final class StudioPreview {
+    private static final Gson JSON = new Gson();
+    private static final Path RESULT = Path.of("preview.bin");
+    private final String dimension;
+    private final long seed;
+    private final Engine engine;
+    private final MapTileRenderer renderer;
+
+    private StudioPreview(Engine engine, String dimension, long seed) {
+        this.dimension = dimension;
+        this.seed = seed;
+        this.engine = engine;
+        this.renderer = new MapTileRenderer(engine);
+    }
+
+    public static void main(String[] args) {
+        int code = 0;
+        ImageIO.setUseCache(false);
+        try {
+            run(args[0], Long.parseLong(args[1]));
+        } catch (Throwable error) {
+            error.printStackTrace();
+            code = 1;
+        }
+        System.exit(code);
+    }
+
+    private static void run(String dimension, long seed) throws Exception {
+        progress("Validating the draft with Iris");
+        try (var workspace = RealPackProbeSupport.openWorkspace(new File("input"), dimension, "[studio]")) {
+            progress("Loading " + dimension + " and its generators");
+            try (var session = workspace.openEngine(seed, false, "studio");
+                 var reader = new BufferedReader(new InputStreamReader(System.in, StandardCharsets.UTF_8))) {
+                var preview = new StudioPreview(session.engine(), dimension, seed);
+                RealPackProbeSupport.drainReported();
+                for (String line; (line = reader.readLine()) != null;) {
+                    if (line.equals("quit")) break;
+                    String[] request = line.split(" ");
+                    int x = Integer.parseInt(request[1]);
+                    int z = Integer.parseInt(request[2]);
+                    switch (request[0]) {
+                        case "chunk" -> preview.chunk(x, z);
+                        case "map" -> preview.map(x, z, request);
+                        default -> throw new IllegalArgumentException("Unknown preview operation");
+                    }
+                    for (var issue : RealPackProbeSupport.drainReported()) {
+                        System.err.println("Iris reported " + issue);
+                    }
+                    System.out.println("STUDIO_READY");
+                }
+            }
+        }
+    }
+
+    private static void progress(String message) {
+        System.out.println("STUDIO_PROGRESS " + message);
+    }
+
+    private void chunk(int x, int z) throws Exception {
+        progress("Generating chunk " + x + ", " + z);
+        var chunk = RealPackProbeSupport.generateChunk(engine, x, z);
+        progress("Reading " + chunk.height() + " levels");
+        var header = new ChunkDump.Header(dimension, seed, engine.getMinHeight(), chunk.height());
+        try (var writer = new ChunkDump.Writer(RESULT, header)) {
+            writer.write(ChunkDump.capture(x, z, chunk.blocks(), chunk.biomes(), chunk.height()));
+        }
+    }
+
+    private record Subject(short id, String kind, String key, String name, int color) {}
+
+    private void map(int x, int z, String[] args) throws Exception {
+        TileType type = TileType.valueOf(args[3]);
+        double step = Double.parseDouble(args[4]);
+        int size = Integer.parseInt(args[5]);
+        if (size < 1 || size > 2048) throw new IllegalArgumentException("Invalid map dimensions");
+        boolean shade = Boolean.parseBoolean(args[6]);
+        var layer = new MapLayer(type, null, PickDisplay.valueOf(args[9]), Boolean.parseBoolean(args[8]));
+        var style = new MapStyle(shade, Boolean.parseBoolean(args[7]), null, renderer.defaultHeightRange());
+        progress("Sampling " + size + " × " + size + " map");
+        MapTile tile = renderer.renderTile(x - size * step / 2, z - size * step / 2,
+                step, size, layer, shade, () -> false);
+        progress("Drawing " + type.name().toLowerCase().replace('_', ' '));
+        BufferedImage image = tile.image(style);
+        Map<Short, Subject> labels = new LinkedHashMap<>();
+        try (var out = new DataOutputStream(new java.io.BufferedOutputStream(Files.newOutputStream(Path.of("labels.bin"))))) {
+            for (int j = 0; j < size; j++) {
+                for (int i = 0; i < size; i++) {
+                    short id = tile.subjectAt(i, j);
+                    out.writeShort(id);
+                    if (id != MapLabels.NONE && !labels.containsKey(id)) {
+                        var label = tile.labels().label(id);
+                        labels.put(id, new Subject(id, label.kind().name(), label.key(), label.name(),
+                                renderer.legendColor(label, type) & 0xffffff));
+                    }
+                }
+            }
+        }
+        Files.writeString(Path.of("labels.json"), JSON.toJson(labels.values()));
+        ImageIO.write(image, "png", RESULT.toFile());
+    }
+}

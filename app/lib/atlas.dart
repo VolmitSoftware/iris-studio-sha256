@@ -93,6 +93,43 @@ class Atlas {
     return _icons.putIfAbsent(key, () => im.encodePng(render(block, state)));
   }
 
+  // Match the map's default biome colours and MinecraftBlockTints. Fluid
+  // models use their own tint even when the model omits the face tint index.
+  static int _tint(String block, Map<String, String> state, int? index) {
+    if (block == 'water' || block == 'bubble_column') return 0x3f76e4;
+    if (block == 'pink_petals' || block == 'wildflowers') {
+      return index == 1 ? 0x91bd59 : 0xffffff;
+    }
+    if (index != 0) return 0xffffff;
+    if (block == 'melon_stem' || block == 'pumpkin_stem') {
+      final age = (int.tryParse(state['age'] ?? '') ?? 0).clamp(0, 7);
+      return (age * 32 << 16) | ((255 - age * 8) << 8) | (age * 4);
+    }
+    return switch (block) {
+      'grass_block' ||
+      'short_grass' ||
+      'fern' ||
+      'potted_fern' ||
+      'bush' ||
+      'tall_grass' ||
+      'large_fern' ||
+      'sugar_cane' => 0x91bd59,
+      'oak_leaves' ||
+      'jungle_leaves' ||
+      'acacia_leaves' ||
+      'dark_oak_leaves' ||
+      'vine' ||
+      'mangrove_leaves' => 0x77ab2f,
+      'spruce_leaves' => 0x619961,
+      'birch_leaves' => 0x80a755,
+      'lily_pad' => 0x208030,
+      'water_cauldron' => 0x3f76e4,
+      'attached_melon_stem' || 'attached_pumpkin_stem' => 0xe0c71c,
+      'leaf_litter' => 0x5c3c32,
+      _ => 0xffffff,
+    };
+  }
+
   /// Orthographic block view. Each face's basis rotates with the model so
   /// partial elements, crossed foliage and directional grain keep their UVs.
   im.Image render(String block, [Map<String, String> state = const {}]) {
@@ -138,7 +175,7 @@ class Atlas {
             transform(right),
             transform(bottom),
             texture(face.value['texture']),
-            face.value['tintindex'] != null,
+            _tint(block, state, face.value['tintindex']),
             element['shade'] != false,
           );
           if (plane.det > 0.00001) surfaces.add(plane);
@@ -174,7 +211,8 @@ class _Point {
 class _Surface {
   final _Point a, b, c;
   final im.Image texture;
-  final bool tint, shade;
+  final int tint;
+  final bool shade;
   _Surface(this.a, this.b, this.c, this.texture, this.tint, this.shade);
   double get depth => (b.depth + c.depth) / 2;
   double get det => (b.u - a.u) * (c.v - a.v) - (c.u - a.u) * (b.v - a.v);
@@ -187,6 +225,9 @@ class _Surface {
         ? .70
         : .86;
     final d = det;
+    final red = (tint >> 16) / 255,
+        green = ((tint >> 8) & 255) / 255,
+        blue = (tint & 255) / 255;
     for (final pixel in target) {
       final x = pixel.x + 0.5 - a.u, y = pixel.y + 0.5 - a.v;
       final u = (x * (c.v - a.v) - y * (c.u - a.u)) / d;
@@ -202,9 +243,9 @@ class _Surface {
       num blend(num front, num base, double color) =>
           (front * light * alpha * color + base * back) / out;
       pixel.setRgba(
-        blend(p.r, pixel.r, tint ? 0.54 : 1),
-        blend(p.g, pixel.g, tint ? 0.85 : 1),
-        blend(p.b, pixel.b, tint ? 0.39 : 1),
+        blend(p.r, pixel.r, red),
+        blend(p.g, pixel.g, green),
+        blend(p.b, pixel.b, blue),
         255 * out,
       );
     }

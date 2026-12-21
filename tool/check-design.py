@@ -63,6 +63,26 @@ with ZipFile(Path(__file__).resolve().parent.parent / 'build/tools.zip') as arch
     dimension = read('dimensions/river-fields')
     assert dimension['caves'] == ['pools'] and dimension['caveMode'] == 'ADD'
     assert dimension['carvingEnabled'] is True
+    water = dimension['hydrology']
+    assert water['enabled'] and water['density'] == .63
+    stream, river, major = water['tiers']
+    assert stream['minCatchment'] == 1260 and stream['halfWidth'] == [.7, 3.5]
+    assert stream['bankStyle'] == 'TERRACED'
+    assert stream['decorators'][0]['chance'] == .24
+    assert stream['decorators'][0]['palette'] == [{'block': 'minecraft:sugar_cane'}]
+    assert river['name'] == 'river'
+    assert major['delta'] == {'channels': 4, 'length': 90, 'spreadDegrees': 47}
+    assert water['ponds']['materials']['bed']['palette'] == [{'block': 'minecraft:clay'}]
+    assert water['ponds']['seeded']['density'] == 7.5
+    assert water['ponds']['natural']['maxArea'] == water['lakes']['minArea'] == 49000
+    assert water['fluids'][1]['seam'] == 'crust'
+    pool = water['underground']['cavePools']
+    assert pool['deepFluid'] == 'lava' and pool['deepFluidMaxY'] == -40
+    assert pool['streamChance'] == .7
+    policy = read('regions/starter')['hydrologyPolicy']
+    assert policy['rainfall'] == 1.85 and policy['shoreBiomes'] == ['starter']
+    assert biome['hydrologyPolicy'] == {'wetness': {'min': .45}, 'decorators': []}
+    print('Verified water features, materials, shore biomes, explicit empty plants and inherited policy.')
     print('Verified water level, variable pillars and cave assignment.')
     print('Verified PNG data, height encoding, transform and dimension bindings.')
     print('Verified layered noise, fracture controls, terrain band and expression.')

@@ -191,6 +191,32 @@ extension _Properties on _Studio {
     final caption = key is int ? 'Item ${key + 1}' : words('$key');
     final type = schema['x-target'] as String?;
     final options = schema['enum'] as List? ?? [];
+    if (schema['x-fluid-profile'] == true) {
+      final dimension = c.type == 'dimensions'
+          ? c.document
+          : pack.read(pack.dimension);
+      final hydro = objectOrEmpty(dimension['hydrology']);
+      final ids = activeFluids(hydro);
+      pickValue(
+        key == 'seam' ? 'Seam profile' : 'Fluid profile',
+        existing is String ? existing : '',
+        [
+          for (final item in waterRows(hydro, 'fluids'))
+            if (item['name'] is String &&
+                (key == 'seam'
+                    ? item['seam'] == null &&
+                          (c.value is! Json || item['name'] != c.value['name'])
+                    : ids.contains(item['name'])))
+              _Option(
+                item['name'],
+                item['seam'] == null ? '' : 'Seam · ${item["seam"]}',
+              ),
+        ],
+        (s) => c.put(key, s),
+        custom: true,
+      );
+      return;
+    }
     if (schema['x-mask-binding'] == true) {
       pickValue(
         'Mask binding',
@@ -628,6 +654,7 @@ extension _Properties on _Studio {
     final pick =
         block ||
         schema['x-mask-binding'] == true ||
+        schema['x-fluid-profile'] == true ||
         schema['x-color'] == true ||
         (c.type == 'procedural' &&
             ['role', 'rootRole', 'canopyRole'].contains(key) &&

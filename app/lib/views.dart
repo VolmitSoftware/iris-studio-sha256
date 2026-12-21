@@ -19,6 +19,7 @@ const _views = [
   _View('Blocks', 'Procedural', 'procedural', 'T'),
   _View('Generators', 'Noise', 'noise', 'N'),
   _View('Generators', 'Image maps', 'image-maps', 'I'),
+  _View('Generators', 'Hydrology', 'rivers', 'H'),
   _View('Inspect', 'Cave explorer', 'cave-biomes', 'F1'),
   _View('Inspect', 'Compare objects', 'objects', 'F2'),
   _View('Inspect', 'Object designer', 'procedural', 'D'),
@@ -398,7 +399,9 @@ extension _World on _Studio {
               '$view map',
               pick: (x, y) {
                 final pick = at(x, y);
-                if (pick != null && pack.files.containsKey(pick.path)) {
+                if (pick != null && pick.path.startsWith('water/')) {
+                  highlight(pick.path);
+                } else if (pick != null && pack.files.containsKey(pick.path)) {
                   openResource(pick.path);
                 }
               },

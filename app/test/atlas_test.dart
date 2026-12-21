@@ -13,6 +13,18 @@ void main() {
       throwsFormatException,
     );
   });
+  test(
+    'the Studio fluid renderer tints unmarked faces and preserves transparency',
+    () {
+      final water = atlas.render('water');
+      final p = water.getPixel(34, 15);
+      expect(p.b, greaterThan(p.g));
+      expect(p.g, greaterThan(p.r));
+      expect(p.a, inExclusiveRange(0, 255));
+      final lava = atlas.render('lava').getPixel(34, 15);
+      expect(lava.r, greaterThan(lava.b));
+    },
+  );
   test('resolves and renders every bundled default state', () {
     expect(atlas.blocks, hasLength(1307));
     for (final block in atlas.blocks) {

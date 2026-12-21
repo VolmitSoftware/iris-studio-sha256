@@ -392,6 +392,7 @@ class _CheckedDesktop extends Desktop {
       'N': 'noise',
       'I': 'images',
       'F1': 'cave',
+      'H': 'hydrology',
     }.entries) {
       onKey!(view.key, false, false);
       await saveFrame(view.value);

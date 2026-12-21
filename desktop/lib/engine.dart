@@ -132,10 +132,17 @@ class Engine {
             label['id']: MapSubject(
               label['id'],
               label['color'],
-              '${label["kind"] == "REGION" ? "regions" : "biomes"}/${label["key"]}.json',
+              label["kind"] == "WATER"
+                  ? 'water/${label["key"]}'
+                  : '${label["kind"] == "REGION" ? "regions" : "biomes"}/${label["key"]}.json',
               label['name'] ?? label['key'],
             ),
         },
+        complete:
+            jsonDecode(
+              await File('$dir/coverage.json').readAsString(),
+            )['complete'] ==
+            true,
         picks: [for (final section in picks) PickSection.from(section)],
       );
     });

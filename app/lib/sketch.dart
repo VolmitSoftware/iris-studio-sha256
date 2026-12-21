@@ -7,6 +7,7 @@ import 'atlas.dart';
 import 'host.dart';
 import 'pack.dart';
 import 'resources.dart';
+import 'water.dart';
 
 /// Offline assignment sketch. Uses the draft's linked regions, weights,
 /// biome colours, generator ranges and layer counts. It does not execute Iris.
@@ -91,9 +92,21 @@ WorldMap sketch(Pack pack, MapRequest r, int seed) {
   double number(dynamic value, double fallback) =>
       value is num ? value.toDouble() : fallback;
   final zoom = number(dimension['continentZoom'], 1).clamp(.1, 30.0);
-  final rainfall = dimension['hydrology'] is Json
-      ? dimension['hydrology']['enabled'] == true
-      : false;
+  final hydro = objectOrEmpty(dimension['hydrology']);
+  final waterDensity = numberOr(hydro['density'], 1).clamp(0, 1);
+  final rainfall = hydro['enabled'] == true && waterDensity > 0;
+  final climate = objectOrEmpty(hydro['climate']);
+  final dry = numberOr(climate['dryness'], .5);
+  final dryRain = numberOr(climate['dryRainfall'], 0);
+  final style = objectOrEmpty(climate['style']);
+  final scale = numberOr(style['zoom'], 24).clamp(.1, 200);
+  final scopes = <(int, int), Json>{};
+  const features = <int, MapSubject>{
+    1: MapSubject(1, 0x60a6d6, 'water/stream', 'Stream'),
+    2: MapSubject(2, 0x3070be, 'water/river', 'River'),
+    3: MapSubject(3, 0x408caa, 'water/pond', 'Pond'),
+    4: MapSubject(4, 0x28608c, 'water/lake', 'Lake'),
+  };
   final threshold = number(dimension['landChance'], .68);
   int length(dynamic v) => v is List ? v.length : 0;
   final heights = <int, (double, double)>{};
@@ -154,7 +167,54 @@ WorldMap sketch(Pack pack, MapRequest r, int seed) {
       ids.setInt16(2 * (j * n + i), biome);
       final (min, max) = heights[biome]!;
       final altitude = min + (max - min) * noise(u * 2, v * 2, 9);
-      final river = rainfall && (noise(u * .9, v * .9, 13) - .5).abs() < .022;
+      var feature = -1;
+      if (rainfall &&
+          (r.layer == 'RIVER' || r.layer == 'BIOME' && r.water) &&
+          r.scale <= 16 &&
+          !ocean) {
+        final scope = scopes.putIfAbsent(
+          (region, biome),
+          () => <String, dynamic>{
+            ...objectOrEmpty(dimension['hydrologyPolicy']),
+            ...objectOrEmpty(read(labels[region]!.path)['hydrologyPolicy']),
+            ...objectOrEmpty(read(labels[biome]!.path)['hydrologyPolicy']),
+          },
+        );
+        final limits = objectOrEmpty(scope['wetness']);
+        final min = numberOr(limits['min'], 0).clamp(0, 1),
+            max = numberOr(limits['max'], 1).clamp(min, 1);
+        final wet = climate['enabled'] != true || scope['climateZones'] == false
+            ? 1.0
+            : (noise(x * 18 / scale, z * 18 / scale, 29) < dry ? dryRain : 1.0)
+                  .clamp(min, max);
+        final band = (noise(u * 1.22, v * 1.22, 13) - .5).abs();
+        final rain = numberOr(scope['rainfall'], 1) * wet;
+        if (scope['streams'] != 'BLOCK' &&
+            band < (.021 * rain).clamp(0, .10) &&
+            noise(x * 1.8, z * 1.8, 39) < waterDensity) {
+          feature = detail > .55 ? 2 : 1;
+        }
+        final basin = noise(u * 4, v * 4, 57);
+        if (feature < 0 &&
+            scope['ponds'] != 'BLOCK' &&
+            noise(x * 2, z * 2, 33) < waterDensity) {
+          if (basin > .92 &&
+              objectOrEmpty(hydro['lakes'])['enabled'] != false) {
+            feature = 4;
+          } else if (basin <
+                  (.11 * numberOr(scope['pondDensity'], 1) * wet).clamp(
+                    0,
+                    .4,
+                  ) &&
+              objectOrEmpty(
+                    objectOrEmpty(hydro['ponds'])['seeded'],
+                  )['enabled'] !=
+                  false) {
+            feature = 3;
+          }
+        }
+      }
+      final river = feature > 0;
       int color = labels[biome]!.color;
       if (r.layer == 'HEIGHT') {
         color = ocean
@@ -174,11 +234,8 @@ WorldMap sketch(Pack pack, MapRequest r, int seed) {
             ? 0xc2954b
             : 0xc64b50;
       } else if (r.layer == 'RIVER') {
-        color = river
-            ? 0x78ceff
-            : ocean
-            ? 0x255282
-            : 0x485444;
+        ids.setInt16(2 * (j * n + i), feature);
+        color = features[feature]?.color ?? 0x1c1f26;
       } else if (r.water && r.layer == 'BIOME' && (ocean || river)) {
         color = river ? 0x4a91ba : 0x346899;
       }
@@ -194,6 +251,7 @@ WorldMap sketch(Pack pack, MapRequest r, int seed) {
           : 1.0;
       final emphasis =
           r.highlight == null ||
+              r.layer == 'RIVER' && features[feature]?.path == r.highlight ||
               labels[biome]!.path == r.highlight ||
               labels[region]!.path == r.highlight
           ? 1
@@ -203,5 +261,11 @@ WorldMap sketch(Pack pack, MapRequest r, int seed) {
       result.setPixelRgb(i, j, channel(16), channel(8), channel(0));
     }
   }
-  return WorldMap(r, im.encodePng(result, level: 1), ids, labels, exact: false);
+  return WorldMap(
+    r,
+    im.encodePng(result, level: 1),
+    ids,
+    r.layer == 'RIVER' ? features : labels,
+    exact: false,
+  );
 }

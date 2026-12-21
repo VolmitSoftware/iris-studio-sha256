@@ -10,6 +10,7 @@ const _toolTypes = {
   'Objects': ['objects'],
   'Procedural': ['procedural'],
   'Noise': ['generators', 'expressions'],
+  'Hydrology': ['dimensions', 'regions', 'biomes'],
   'Image maps': ['image-maps', 'images'],
   'Cave explorer': [
     'caves',
@@ -166,6 +167,7 @@ extension _Design on _Studio {
         final doc = pack.read(path);
         return switch (view) {
           'Palettes' => paletteView(w, height, doc),
+          'Hydrology' => waterDesigner(w, height, doc),
           _ => design(w, height, doc),
         };
       } on FormatException catch (error) {
@@ -194,6 +196,8 @@ extension _Design on _Studio {
     return scroll(
       inset(
         stack([
+          if (['biomes', 'regions', 'dimensions'].contains(fileType))
+            bar([action('Edit hydrology', () => openTool('Hydrology'))]),
           if (fileType == 'biomes' || fileType == 'dimensions')
             bar([
               action('Edit material layers', () {

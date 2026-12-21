@@ -132,7 +132,10 @@ class Schemas {
     final result = <String, dynamic>{...node};
     final tag = node['x-target'];
     if (node['type'] == 'string') {
-      if (fancy == 'Block Type' ||
+      if (['fluid', 'deepFluid', 'seam'].contains(field) &&
+          description(node).contains('fluid profile')) {
+        result['x-fluid-profile'] = true;
+      } else if (fancy == 'Block Type' ||
           field == 'block' ||
           field == 'finalState' ||
           ([

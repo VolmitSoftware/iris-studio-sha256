@@ -108,7 +108,7 @@ class WorldMap {
   final Uint8List image;
   final ByteData labels;
   final Map<int, MapSubject> subjects;
-  final bool exact;
+  final bool exact, complete;
   final List<PickSection> picks;
   late final shares = _measure();
 
@@ -143,6 +143,7 @@ class WorldMap {
     this.labels,
     this.subjects, {
     this.exact = true,
+    this.complete = true,
     this.picks = const [],
   });
 

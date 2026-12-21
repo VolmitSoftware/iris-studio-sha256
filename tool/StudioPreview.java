@@ -6,6 +6,7 @@ import art.arcane.iris.generation.noise.IrisGeneratorStyle;
 import art.arcane.volmlib.util.math.RNG;
 import java.util.function.DoubleBinaryOperator;
 import art.arcane.iris.studio.map.StudioPicks;
+import art.arcane.iris.studio.render.IrisRenderer;
 import art.arcane.iris.studio.map.components.MapLabels;
 import art.arcane.iris.studio.map.components.MapLayer;
 import art.arcane.iris.studio.map.components.MapStyle;
@@ -40,6 +41,8 @@ public final class StudioPreview {
     private TileKey last;
     private MapTile cached;
     private String measurements;
+    private boolean complete;
+    private long waterRevision;
     private static String value(String token) {
         return token.equals("-") ? null : new String(java.util.Base64.getUrlDecoder().decode(token), StandardCharsets.UTF_8);
     }
@@ -187,16 +190,29 @@ public final class StudioPreview {
                 ? new MapLayer(type, null, PickDisplay.valueOf(args[9]), Boolean.parseBoolean(args[8]))
                 : MapLayer.regionPreview(region, PickDisplay.valueOf(args[9]));
         var style = new MapStyle(shade, Boolean.parseBoolean(args[7]), null, renderer.defaultHeightRange());
-        if (highlight != null) {
+        if (highlight != null && type != TileType.RIVER) {
             String key = highlight.substring(highlight.indexOf('/') + 1, highlight.lastIndexOf('.'));
             var kind = highlight.startsWith("regions/") ? MapLabels.Kind.REGION : MapLabels.Kind.BIOME;
             style = style.withHighlight(new MapStyle.Highlight(kind, key, key));
         }
         var query = new TileKey(x, z, step, size, layer);
-        if (!query.equals(last) || cached == null || (shade && !cached.hasHeights())) {
+        long revision = renderer.previewRevision() + renderer.riverRevision();
+        boolean water = type == TileType.RIVER || layer.waterOverlay();
+        if (!query.equals(last) || cached == null || (shade && !cached.hasHeights())
+                || (water && (!complete || revision != waterRevision))) {
             progress("Sampling " + size + " × " + size + " map");
-            cached = renderer.renderTile(x - size * step / 2, z - size * step / 2,
-                    step, size, layer, true, () -> false);
+            var job = renderer.prepareTile(x - size * step / 2, z - size * step / 2, step, size, layer, true);
+            cached = job.render(() -> false);
+            if (type == TileType.RIVER && !job.complete()) {
+                progress("Planning surface water");
+                long started = System.nanoTime();
+                while (!job.complete() && System.nanoTime() - started < 30_000_000_000L) {
+                    Thread.sleep(100);
+                    cached = job.render(() -> false);
+                }
+            }
+            complete = job.complete();
+            waterRevision = revision;
             last = query;
             measurements = null;
         }
@@ -210,11 +226,34 @@ public final class StudioPreview {
             measurements = area;
         }
         progress("Drawing " + type.name().toLowerCase().replace('_', ' '));
+        Files.writeString(Path.of("coverage.json"), JSON.toJson(Map.of("complete", complete)));
+        // The Rivers layer reports water types, including dry cells, independently
+        // of shading and borders. Use the renderer's own unshaded palette.
+        BufferedImage plain = type == TileType.RIVER ? tile.image(MapStyle.PLAIN) : null;
         BufferedImage image = tile.image(style);
         Map<Short, Subject> labels = new LinkedHashMap<>();
+        Map<Integer, Short> waterIds = new LinkedHashMap<>();
+        if (plain != null) {
+            for (var feature : IrisRenderer.mapWaterTypes()) {
+                int color = IrisRenderer.hydrologyFeatureColor(feature) & 0xffffff;
+                short id = (short) feature.code();
+                String key = feature.key();
+                labels.put(id, new Subject(id, "WATER", key,
+                        Character.toUpperCase(key.charAt(0)) + key.substring(1).replace('_', ' '), color));
+                waterIds.put(color, id);
+            }
+        }
         try (var out = new DataOutputStream(new java.io.BufferedOutputStream(Files.newOutputStream(Path.of("labels.bin"))))) {
             for (int j = 0; j < size; j++) {
                 for (int i = 0; i < size; i++) {
+                    if (plain != null) {
+                        short waterId = waterIds.getOrDefault(plain.getRGB(i, j) & 0xffffff, (short) -1);
+                        out.writeShort(waterId);
+                        if (highlight != null && (waterId < 0 || !highlight.equals("water/" + labels.get(waterId).key()))) {
+                            image.setRGB(i, j, (image.getRGB(i, j) & 0xfcfcfc) >>> 2);
+                        }
+                        continue;
+                    }
                     short id = tile.subjectAt(i, j);
                     out.writeShort(id);
                     if (id != MapLabels.NONE && !labels.containsKey(id)) {

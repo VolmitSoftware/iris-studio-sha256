@@ -265,6 +265,60 @@ extension _Picks on _Studio {
 
   Widget mapInspector(WorldMap map, double height) {
     final shares = map.shares;
+    if (view == 'Rivers') {
+      final fractions = {
+        for (final row in shares) row.subject.path: row.fraction,
+      };
+      return Container(
+        color: paint.panel,
+        height: height,
+        child: scroll(
+          inset(
+            stack([
+              Row(
+                children: [
+                  Expanded(child: group('Water features')),
+                  tool(
+                    'Hide legend',
+                    () => setState(() => legend = false),
+                    icon: ArcaneIcon.x,
+                  ),
+                ],
+              ),
+              for (final subject in map.subjects.values)
+                rowItem(
+                  subject.name,
+                  () => highlight(subject.path),
+                  leading: swatch(subject.color),
+                  height: 26,
+                  active: highlighted == subject.path,
+                  trailing: label(
+                    _percent(fractions[subject.path] ?? 0),
+                    size: 11,
+                    muted: true,
+                  ),
+                ),
+              if (!map.complete)
+                hint(
+                  'Coverage is still loading. Refresh to pick up new plans.',
+                ),
+              if (map.request.scale > 16)
+                hint('Zoom to 16 blocks per pixel or closer to see water.'),
+              if (!map.exact) hint('Approximate water sketch.'),
+              rule(),
+              bar([
+                action('Edit hydrology', () {
+                  closePanel();
+                  editWaterAt(pack.dimension);
+                }),
+                tool('Refresh water', renderMap, icon: ArcaneIcon.rotateCw),
+              ]),
+            ], gap: 4),
+          ),
+          height,
+        ),
+      );
+    }
     final summaryHeight = !pickView || height < 312
         ? 0.0
         : (height * .53).roundToDouble();

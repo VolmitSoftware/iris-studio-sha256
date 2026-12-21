@@ -8,17 +8,20 @@ class _Fields {
   final String file;
   final List<dynamic> trail;
   final String prefix;
+  final void Function(Json)? initialize;
   _Fields(
     this.app,
     this.doc, {
     this.trail = const [],
     String? file,
     this.prefix = '',
+    this.initialize,
   }) : file = file ?? app.path;
   _Fields child(dynamic key, {String? prefix}) => _Fields(
     app,
     doc,
     file: file,
+    initialize: initialize,
     trail: [...trail, key],
     prefix: prefix ?? this.prefix,
   );
@@ -44,6 +47,7 @@ class _Fields {
   String name(String field) => prefix.isEmpty ? field : '$prefix $field';
   void update(void Function(Json) write) {
     app.mutate((d) {
+      initialize?.call(d);
       dynamic v = d;
       for (final key in trail) {
         if (v is Json) {
@@ -155,6 +159,7 @@ class _Fields {
                 type: type,
                 linked: (next, keyValue) {
                   dynamic root = next.read(file);
+                  initialize?.call(root);
                   dynamic holder = root;
                   for (final k in trail) {
                     if (holder is Json) {
@@ -190,7 +195,12 @@ class _Fields {
     );
   }
 
-  Widget style(String key, {String? title, String fallback = 'SIMPLEX'}) {
+  Widget style(
+    String key, {
+    String? title,
+    String fallback = 'SIMPLEX',
+    num zoom = 1,
+  }) {
     final raw = get(key);
     if (raw is String) {
       return app.rowItem(raw, () => app.openResource('$raw.json'), text: raw);
@@ -204,7 +214,13 @@ class _Fields {
           Expanded(
             child: app.rowItem(
               'Choose ${name(key)}',
-              () => app.chooseNoise(id, (value) => linked.set('style', value)),
+              () => app.chooseNoise(
+                id,
+                (value) => linked.update((d) {
+                  d['style'] = value;
+                  if (raw == null && zoom != 1) d['zoom'] = zoom;
+                }),
+              ),
               text: id,
               height: 39,
               tip: title ?? words(key),
@@ -230,10 +246,12 @@ class _Fields {
         ],
       ),
       if (raw is Json)
-        child(
-          key,
-          prefix: name(key),
-        ).number('zoom', 1, min: .00001, title: '${title ?? words(key)} zoom'),
+        child(key, prefix: name(key)).number(
+          'zoom',
+          zoom,
+          min: .00001,
+          title: '${title ?? words(key)} zoom',
+        ),
     ], gap: 4);
   }
 
@@ -277,5 +295,231 @@ class _Fields {
       tip: id,
       trailing: ArcaneIcon.pencil(size: IconSize.xs),
     );
+  }
+}
+
+extension _FieldGroups on _Fields {
+  Json schema(String field) {
+    final s = app.widget.schemas;
+    final type = Schemas.forPath(file);
+    Json node = s.root(type);
+    dynamic current = doc;
+    for (final step in [...trail, field]) {
+      node = s.property(s.resolve(type, node, current), step);
+      current = current is Map
+          ? current[step]
+          : current is List && step is int && step >= 0 && step < current.length
+          ? current[step]
+          : null;
+    }
+    return s.resolve(type, node, current);
+  }
+
+  Widget numeric(
+    String key,
+    num fallback, {
+    String? title,
+    double width = 125,
+  }) {
+    final spec = schema(key);
+    return number(
+      key,
+      fallback,
+      title: title,
+      min: spec['minimum'],
+      max: spec['maximum'],
+      decimal: spec['type'] != 'integer',
+      width: width,
+    );
+  }
+
+  Widget pair(
+    String key,
+    List<num> fallback, {
+    num? min,
+    num? max,
+    bool decimal = false,
+    String? title,
+  }) {
+    final raw = get(key);
+    final value = raw is List && raw.length == 2 && raw.every((v) => v is num)
+        ? raw
+        : fallback;
+    Widget half(int i) => app.inspectorField(
+      name('$key ${i == 0 ? "min" : "max"}'),
+      value[i],
+      (v) => update((d) {
+        final old = d[key];
+        final next = <dynamic>[
+          ...(old is List && old.length == 2 ? old : fallback),
+        ];
+        next[i] = v;
+        d[key] = next;
+      }),
+      min: min,
+      max: max,
+      decimal: decimal,
+      title: i == 0 ? 'Min' : 'Max',
+      width: 31,
+    );
+    return stack([
+      label(title ?? words(key), size: 12, muted: true),
+      Row(
+        spacing: 7,
+        children: [
+          Expanded(child: half(0)),
+          Expanded(child: half(1)),
+        ],
+      ),
+      if (value[0] > value[1]) hint('Minimum exceeds maximum.'),
+    ], gap: 3);
+  }
+
+  /// Add an item from an existing registry or create it alongside its owner.
+  void addReference(
+    String key,
+    String type, {
+    String? title,
+    bool unique = true,
+    Object Function(String)? wrap,
+  }) {
+    void add(Json d, String s) {
+      final list = d.putIfAbsent(key, () => <dynamic>[]);
+      if (list is! List) throw FormatException('Expected a list at $key.');
+      if (!unique || !list.contains(s)) list.add(wrap?.call(s) ?? s);
+    }
+
+    app.pickValue(
+      title ?? words(key),
+      '',
+      [
+        for (final path in app.index.targets(type))
+          _Option(referenceKey(type, path), path, path),
+      ],
+      (s) => update((d) => add(d, s)),
+      type: type,
+      custom: true,
+      create: () => app.newResource(
+        type: type,
+        linked: (next, s) {
+          final root = next.read(file);
+          initialize?.call(root);
+          dynamic target = root;
+          for (final step in trail) {
+            if (target is Json) {
+              target.putIfAbsent(step, () => <String, dynamic>{});
+            }
+            target = target[step];
+          }
+          add(target, s);
+          app.change(() => app.history!.edit(next.write(file, root)));
+        },
+      ),
+    );
+  }
+
+  Widget references(
+    String key,
+    String type, {
+    String? title,
+    bool allowEmpty = false,
+    String? single,
+  }) {
+    final values = get(key);
+    return stack([
+      Row(
+        children: [
+          Expanded(child: app.group(title ?? words(key))),
+          tool(
+            'Add ${name(key)}',
+            () => addReference(key, type, title: title),
+            icon: ArcaneIcon.plus,
+          ),
+          if (allowEmpty)
+            tool(
+              'Clear ${name(key)}',
+              () => set(key, <String>[]),
+              icon: ArcaneIcon.x,
+            ),
+        ],
+      ),
+      if (values is List)
+        for (final (i, v) in values.indexed)
+          Row(
+            children: [
+              Expanded(
+                child: app.rowItem(
+                  'Edit ${name(key)} ${i + 1}',
+                  () => open(key),
+                  text: '$v',
+                ),
+              ),
+              if (v is String &&
+                  targetPath(type, v) != null &&
+                  app.pack.files.containsKey(targetPath(type, v)))
+                tool(
+                  'Open $v',
+                  () => app.openResource(targetPath(type, v)!),
+                  icon: ArcaneIcon.externalLink,
+                ),
+              tool(
+                'Remove ${name(key)} ${i + 1}',
+                () => allowEmpty && values.length == 1
+                    ? set(key, <String>[])
+                    : removeAt(key, i),
+                icon: ArcaneIcon.x,
+              ),
+            ],
+          ),
+      if (values is! List || values.isEmpty)
+        bar([
+          action(
+            'Choose ${single ?? words(key)}',
+            () => addReference(key, type, title: title),
+          ),
+        ]),
+      if (allowEmpty && values is List && values.isEmpty)
+        hint('This empty list overrides the inherited selection.'),
+    ], gap: 3);
+  }
+
+  Widget blocks({
+    String key = 'palette',
+    String? title,
+    bool required = false,
+  }) {
+    final entries = get(key);
+    void add() => app.pickMaterialBlock(null, (data) => append(key, data));
+    return stack([
+      Row(
+        children: [
+          Expanded(child: app.group(title ?? words(key))),
+          tool('Add ${name(key)} block', add, icon: ArcaneIcon.plus),
+          if (entries is List && entries.isNotEmpty)
+            tool('Edit ${name(key)}', () => open(key), icon: ArcaneIcon.pencil),
+        ],
+      ),
+      if (entries is List)
+        for (final (i, v) in entries.indexed)
+          Row(
+            children: [
+              Expanded(
+                child: v is Json
+                    ? child(key)
+                          .child(i, prefix: '${name(key)} ${i + 1}')
+                          .block('block', 'minecraft:stone', data: true)
+                    : app.rowItem('$v', () => open(key)),
+              ),
+              if (!required || entries.length > 1)
+                tool(
+                  'Remove ${name(key)} block ${i + 1}',
+                  () => removeAt(key, i),
+                  icon: ArcaneIcon.x,
+                ),
+            ],
+          ),
+      if (entries is! List || entries.isEmpty)
+        bar([action('Choose ${title ?? words(key)} block', add)]),
+    ], gap: 3);
   }
 }

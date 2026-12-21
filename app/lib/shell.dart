@@ -138,9 +138,14 @@ extension _Shell on _Studio {
           : 680.0,
     );
     final searching = drawer.isEmpty && dialogName == 'Search everywhere';
+    final draftPanel =
+        drawer.isEmpty &&
+        (dialogName == 'Unsaved draft' || dialogName == 'Saving draft');
     final height = math.min(
       h - 24,
-      small
+      draftPanel
+          ? (dialogName == 'Saving draft' ? 155.0 : 394.0)
+          : small
           ? (drawer == 'Theme' ? 148.0 : 358.0)
           : searching
           ? 166.0 + 46 * searchRows.clamp(1, 10)
@@ -431,7 +436,9 @@ extension _Shell on _Studio {
           if (session != null) tool('Server snapshot', serverPanel, height: 22),
           if (hover.isNotEmpty && tab == 'Maps' && w > 560)
             Expanded(flex: 2, child: label(hover, size: 11)),
-          if (w > 760)
+          if (draftFailure != null)
+            tool('Unsaved', () => recoverDraft(leaving: false), height: 22)
+          else if (w > 760)
             label(
               dirty ? 'Saving draft…' : 'Draft saved',
               muted: true,
@@ -493,23 +500,14 @@ extension _Shell on _Studio {
       setState(() => drawer = name);
       return;
     }
+    if (name == 'Projects') {
+      returnToProjects();
+      return;
+    }
     setState(() {
       mobileMenu = false;
       message = '';
       sideViews = false;
-      if (name == 'Projects') {
-        cancelGeneration();
-        stopSharing();
-        host.closeStudio();
-        windowPack = null;
-        session = null;
-        serverCopy = null;
-        history = null;
-        world = null;
-        draft = null;
-        replay?.cancel();
-        return;
-      }
       tab = name == 'Export dimension' ? 'Export' : name;
     });
   }

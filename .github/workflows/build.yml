@@ -41,6 +41,7 @@ jobs:
           node tool/setting-guide.cjs
           node tool/curves.cjs
           node tool/world-height.cjs
+          node tool/recovery.cjs
           node tool/geography.cjs
           node tool/shared.cjs
           (cd build/hosting && zip -r ../../iris-studio-web.zip index.html main.js assets.js packages)

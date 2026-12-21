@@ -46,6 +46,7 @@ import 'sketch.dart';
 
 part 'chrome.dart';
 part 'resume.dart';
+part 'draft_recovery.dart';
 part 'history_editor.dart';
 part 'companion.dart';
 part 'connection.dart';
@@ -268,6 +269,7 @@ class _Studio extends State<Studio> {
   Pack get pack => history!.current;
   void Function(String)? choose;
   Future<void> saving = Future.value();
+  String? draftFailure;
   final invalid = <String>{};
   final numbers = <String, String>{};
 
@@ -363,6 +365,7 @@ class _Studio extends State<Studio> {
     store.date(snapshot);
     final revision = ++_writeRevision;
     dirty = true;
+    draftFailure = null;
     saving = saving
         .then((_) async {
           if (timeline.current != snapshot ||
@@ -391,7 +394,7 @@ class _Studio extends State<Studio> {
           }
           if (mounted) {
             setState(() {
-              if (revision == _writeRevision) {
+              if (history == timeline && revision == _writeRevision) {
                 dirty = false;
                 historyWarning = warning;
                 if (warning.isNotEmpty) message = warning;
@@ -400,11 +403,11 @@ class _Studio extends State<Studio> {
           }
         })
         .catchError((Object e) {
-          if (mounted) {
-            setState(
-              () => message =
-                  'Draft save failed. Export a ZIP to keep your work. $e',
-            );
+          if (mounted && history == timeline && revision == _writeRevision) {
+            setState(() {
+              draftFailure = e.toString();
+              message = 'Draft save failed. Select Unsaved to retry or save a recovery ZIP.';
+            });
           }
         });
   }
@@ -432,6 +435,7 @@ class _Studio extends State<Studio> {
     journal = RevisionJournal();
     historyWarning = '';
     dirty = false;
+    draftFailure = null;
     try {
       history = journal.restore(input, savedHistory);
     } catch (_) {

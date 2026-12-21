@@ -159,6 +159,7 @@ extension _Design on _Studio {
     Widget body() {
       final height = math.max(1.0, h - 38);
       if (path.endsWith('.iob')) return fixedView(w, height);
+      if (path.endsWith('.png')) return imageEditor(w, height, null);
       if (!path.endsWith('.json')) return resource(w, height);
       try {
         final doc = pack.read(path);
@@ -177,6 +178,7 @@ extension _Design on _Studio {
   }
 
   Widget design(double w, double h, Json doc) {
+    if (fileType == 'image-maps') return imageEditor(w, h, doc);
     if (fileType == 'procedural') return recipeDesigner(w, h, doc);
     if (fileType == 'generators' || fileType == 'expressions') {
       return noiseDesigner(w, h, doc);
@@ -212,10 +214,6 @@ extension _Design on _Studio {
                       ),
                 ]),
           ],
-          if (fileType == 'image-maps')
-            if (pack.files['images/${doc["source"]}.png']
-                case final Uint8List image)
-              Image.memory(image, alt: 'Source image', height: 240),
           heading('${words(fileType)} settings'),
           for (final key in keys)
             rowItem(

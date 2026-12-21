@@ -27,7 +27,9 @@ The self-check launches the app, draws a frame, generates a chunk and loads an o
 node tool/browser.cjs
 tool/verify-export.sh
 node tool/properties.cjs && python3 tool/check-properties.py
+(cd app && dart run tool/images.dart ../build)
 node tool/design.cjs && python3 tool/check-design.py
+(cd desktop && dart run check_images.dart)
 (cd app && dart run tool/check_pack.dart /path/to/pack)
 ```
 

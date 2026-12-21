@@ -42,5 +42,20 @@ with ZipFile(Path(__file__).resolve().parent.parent / 'build/tools.zip') as arch
     assert (fracture['octaves'], fracture['opacity']) == (3, 0.68)
     assert second['style']['expression'] == 'island'
     assert read('expressions/island')['variables'] == [{'name': 'radius', 'staticValue': 240}]
+    mapped = read('image-maps/coast')
+    assert mapped['blocksPerPixel'] == 4 and mapped['rotation'] == 'DEG_90'
+    assert mapped['minimumHeight'] == 67 and mapped['maximumHeight'] == 124
+    assert archive.read('river-fields/images/coast.png')[24:26] == bytes([16, 0])
+    bindings = read('dimensions/river-fields')['imageMaps']
+    assert bindings[0]['application'] == 'TERRAIN_HEIGHT'
+    if 'river-fields/images/shore.png' in archive.namelist():
+        folder = Path(__file__).resolve().parent.parent / 'build'
+        assert archive.read('river-fields/images/shore.png') == (folder / 'wide.png').read_bytes()
+        assert archive.read('river-fields/images/ground.png') == (folder / 'color.png').read_bytes()
+        assert bindings[0]['masks'] == [{'map': 'inlet', 'operation': 'SUBTRACT', 'falloff': .24}]
+        assert bindings[1] == {'key': 'inlet', 'map': 'shore', 'application': 'MASK'}
+        assert bindings[2]['application'] == 'SURFACE_BLOCK'
+        assert read('image-maps/ground')['colors'] == {'#3FA24B': 'minecraft:moss_block', '#1859C2': 'minecraft:blue_terracotta'}
+    print('Verified PNG data, height encoding, transform and dimension bindings.')
     print('Verified layered noise, fracture controls, terrain band and expression.')
     print('Verified palette weights, states, object placement, curves, locks, roles and variants.')

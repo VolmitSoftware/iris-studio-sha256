@@ -246,6 +246,8 @@ extension _NoiseEditor on _Studio {
             tip: 'Stretch the sampled range for display only',
           ),
           tool('Reset view', () => setState(ui.reset)),
+          if (data != null && data.invalid == 0)
+            tool('Create heightmap', imageFromNoise),
           if (png != null)
             tool(
               'Save noise image',

@@ -277,6 +277,9 @@ extension _Editor on _Studio {
         if (current == 'Design' && doc is Json) return design(w, height, doc);
         if (isJson) return properties(w, height, doc);
         if (isModel) return fixedView(w, height);
+        if (fileType == 'images' && path.endsWith('.png')) {
+          return imageEditor(w, height, null);
+        }
         return scroll(
           inset(
             stack([

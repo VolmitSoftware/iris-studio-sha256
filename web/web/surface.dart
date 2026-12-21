@@ -1,9 +1,19 @@
 import 'dart:convert';
+import 'dart:js_interop';
 
 import 'package:iris_studio/surface.dart';
 import 'package:jaspr/client.dart';
 import 'package:jaspr/dom.dart' as dom;
 import 'package:web/web.dart' as web;
+
+// Pointer events may carry fractional CSS pixels (for example on a scaled
+// canvas). Reading those coordinates through integer getters fails in JS.
+extension type _Coordinates(JSObject _) implements JSObject {
+  external double get clientX;
+  external double get clientY;
+  external double get offsetX;
+  external double get offsetY;
+}
 
 final _sources = Expando<String>();
 
@@ -42,19 +52,21 @@ class _SurfaceState extends State<BrowserSurface> {
       events: {
         'pointerdown': (e) {
           final event = e as web.PointerEvent;
+          final point = _Coordinates(event);
           (event.currentTarget as web.Element).setPointerCapture(
             event.pointerId,
           );
-          startX = event.clientX.toDouble();
-          startY = event.clientY.toDouble();
+          startX = point.clientX;
+          startY = point.clientY;
         },
         'pointermove': (e) {
           final event = e as web.PointerEvent;
+          final point = _Coordinates(event);
           if (startX != null && s.resize != null) {
-            s.resize!(event.clientX - startX!);
-            startX = event.clientX.toDouble();
+            s.resize!(point.clientX - startX!);
+            startX = point.clientX;
           } else {
-            s.hover?.call(event.offsetX.toDouble(), event.offsetY.toDouble());
+            s.hover?.call(point.offsetX, point.offsetY);
           }
         },
         'pointercancel': (_) {
@@ -64,11 +76,12 @@ class _SurfaceState extends State<BrowserSurface> {
         'pointerup': (e) {
           if (startX == null) return;
           final event = e as web.PointerEvent;
-          final dx = event.clientX - startX!, dy = event.clientY - startY!;
+          final point = _Coordinates(event);
+          final dx = point.clientX - startX!, dy = point.clientY - startY!;
           startX = null;
           startY = null;
           if (dx.abs() + dy.abs() < 4) {
-            s.pick?.call(event.offsetX.toDouble(), event.offsetY.toDouble());
+            s.pick?.call(point.offsetX, point.offsetY);
           } else {
             s.drag?.call(dx, dy);
           }

@@ -121,7 +121,12 @@ public final class StudioPreview {
         var data = engine.getData();
         var runtime = data.standalonePackRuntime();
         DoubleBinaryOperator sample;
-        if (args[6].equals("expression")) {
+        if (args[6].equals("image")) {
+            var definition = data.getImageMapLoader().load(key);
+            var image = data.getImageLoader().load(definition.getSource());
+            var compiled = art.arcane.iris.generation.image.CompiledIrisImageMap.compile(definition, image);
+            sample = compiled::sampleNormalized;
+        } else if (args[6].equals("expression")) {
             if (data.getExpressionLoader().load(key) == null) throw new IllegalArgumentException("Missing " + key);
             var style = new IrisGeneratorStyle().setExpression(key).create(seed, runtime);
             sample = (a, b) -> style.noise(a, b);

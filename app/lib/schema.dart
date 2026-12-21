@@ -155,7 +155,7 @@ class Schemas {
       if (field == 'sound') result['x-registry'] = 'sound_event';
       if (field == 'forDimension') result['x-target'] = 'dimensions';
       if (field == 'map' && fancy == 'Text' && tag == null) {
-        result['x-target'] = 'image-maps';
+        result['x-mask-binding'] = true;
       }
       if (field == 'color' || field.endsWith('Color') && field != 'dyeColor') {
         result['x-color'] = true;

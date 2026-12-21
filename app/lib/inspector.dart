@@ -166,7 +166,9 @@ extension _Inspector on _Studio {
               file,
               () => selectToolFile(file),
               active: path == file,
-              text: loadKey(file),
+              text: view == 'Image maps'
+                  ? '${loadKey(file)}.${file.split(".").last}'
+                  : loadKey(file),
               leading: fileIcon(file),
               tip: file,
             );

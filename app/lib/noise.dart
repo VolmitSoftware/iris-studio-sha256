@@ -7,6 +7,7 @@ import 'package:image/image.dart' as im;
 import 'atlas.dart';
 import 'expression.dart';
 import 'host.dart';
+import 'image_map.dart';
 import 'pack.dart';
 import 'schema.dart';
 
@@ -256,9 +257,13 @@ class NoiseSketch {
       }
       base = _formula(pack.read('expressions/$expr.json'));
     } else if (style['imageMap'] != null) {
-      throw const FormatException(
-        'Inspect the source in Image maps or use Iris to sample the complete generator.',
-      );
+      final image = ImageField.load(pack, '${style['imageMap']}');
+      if (image.categorical || image.bounds == 'ERROR') {
+        throw const FormatException(
+          'Choose a scalar image map with a safe out-of-bounds mode.',
+        );
+      }
+      base = image.sample;
     } else {
       base = atlas.source('${style["style"] ?? "FLAT"}', seed);
     }

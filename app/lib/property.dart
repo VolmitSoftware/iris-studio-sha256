@@ -191,6 +191,20 @@ extension _Properties on _Studio {
     final caption = key is int ? 'Item ${key + 1}' : words('$key');
     final type = schema['x-target'] as String?;
     final options = schema['enum'] as List? ?? [];
+    if (schema['x-mask-binding'] == true) {
+      pickValue(
+        'Mask binding',
+        existing is String ? existing : '',
+        [
+          for (final m in MapBindings(c.document).items)
+            if (m['application'] == 'MASK' && m['key'] is String)
+              _Option(m['key'], 'image-maps/${m['map']}.json'),
+        ],
+        (name) => c.put(key, name),
+        custom: true,
+      );
+      return;
+    }
     final registry = widget.schemas.registryValues(schema);
     final isBlock = schema['x-block'] == true;
     if (schema['x-color'] == true) {
@@ -613,6 +627,7 @@ extension _Properties on _Studio {
         : null;
     final pick =
         block ||
+        schema['x-mask-binding'] == true ||
         schema['x-color'] == true ||
         (c.type == 'procedural' &&
             ['role', 'rootRole', 'canopyRole'].contains(key) &&

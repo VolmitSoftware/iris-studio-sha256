@@ -147,9 +147,11 @@ class Engine {
     Report? report,
   }) {
     final key = base64Url.encode(utf8.encode(loadKey(grid.path)));
-    final type = grid.path.startsWith('expressions/')
-        ? 'expression'
-        : 'generator';
+    final type = switch (grid.path.split('/').first) {
+      'expressions' => 'expression',
+      'image-maps' => 'image',
+      _ => 'generator',
+    };
     final command =
         'noise ${grid.x} ${grid.z} $key ${grid.span / grid.size} ${grid.size} $type';
     return _request(pack, seed, command, report, (_, bytes) async {

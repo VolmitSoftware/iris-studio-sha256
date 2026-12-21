@@ -382,6 +382,7 @@ class _CheckedDesktop extends Desktop {
       'D': 'designer',
       'F2': 'comparison',
       'N': 'noise',
+      'I': 'images',
     }.entries) {
       onKey!(view.key, false, false);
       await saveFrame(view.value);

@@ -4,6 +4,7 @@ import 'dart:typed_data';
 import 'atlas.dart';
 import 'pack.dart';
 import 'schema.dart';
+import 'image_map.dart';
 
 /// Iris load keys omit the folder and extension. A procedural object or a
 /// snippet keeps its prefix. The optional permutation suffix is not a file.
@@ -257,12 +258,57 @@ class ResourceIndex {
       }
     }
 
+    _imageBindings();
     for (final path in byType['dimensions'] ?? const <String>[]) {
       visit(path);
     }
     for (final path in usedBy.keys.where((p) => !pack.files.containsKey(p))) {
       if (usedBy[path]!.every((e) => !reachable.contains(e.from))) {
         notes.add('Unused resources refer to $path');
+      }
+    }
+  }
+
+  void _imageBindings() {
+    final linked = <String>{};
+    for (final path in byType['dimensions'] ?? const <String>[]) {
+      try {
+        final entries = MapBindings(pack.read(path));
+        errors.addAll(entries.errors(pack).map((error) => '$path  /  $error'));
+        for (final item in entries.items) {
+          final type = switch (item['application']) {
+            'REGION' => 'regions',
+            'BIOME' => 'biomes',
+            'SURFACE_BLOCK' => 'blocks',
+            _ => null,
+          };
+          if (type == null) continue;
+          final source = 'image-maps/${item['map']}.json';
+          if (!pack.files.containsKey(source) || !linked.add('$source $type')) {
+            continue;
+          }
+          final doc = pack.read(source);
+          void track(dynamic value, List<dynamic> trail) {
+            if (value is! String || value.isEmpty) return;
+            final dest = targetPath(type, value);
+            if (dest == null ||
+                type == 'blocks' && !pack.files.containsKey(dest)) {
+              return;
+            }
+            final link = Link(source, dest, type, value, trail);
+            uses.putIfAbsent(source, () => []).add(link);
+            usedBy.putIfAbsent(dest, () => []).add(link);
+          }
+
+          if (doc['colors'] is Json) {
+            for (final e in (doc['colors'] as Json).entries) {
+              track(e.value, ['colors', e.key]);
+            }
+          }
+          track(doc['fallbackTarget'], ['fallbackTarget']);
+        }
+      } on FormatException {
+        /* Reported by the document inspector. */
       }
     }
   }

@@ -1,1 +1,43 @@
-# iris-studio
+# Iris Studio
+
+Iris Studio edits local Iris packs in a shared Arcane UI application. The Jaspr client runs from disk. The Flutter desktop host uses an isolated Java 25 process for Iris generation and model previews. See [the Iris manual](https://github.com/VolmitSoftware/docs/blob/master/iris/10-studio-vscode-schemas.md) for authoring and export.
+
+## Build from a checkout
+
+Use Dart 3.13, Flutter 3.47.9 and a Java 25 JDK. The engine build uses sibling Iris and VolmLib checkouts and their existing Gradle cache. Set `IRIS_DIR` to select another Iris checkout. The tested engine is Iris 4.3.9. Dependencies are locked per host.
+
+```sh
+(cd app && dart pub get --enforce-lockfile && dart analyze && dart test)
+(cd web && dart pub get --enforce-lockfile && dart analyze)
+tool/web.sh
+tool/engine.sh
+(cd desktop && flutter pub get --offline --enforce-lockfile && dart analyze && dart run tool_check.dart)
+```
+
+Open `web/build/index.html` with its sibling `assets.js` and `main.js`. No server is needed. On macOS, use Xcode and run `tool/macos.sh`. The script writes the local, ad hoc signed bundle path to `build/app-path`. For Flutter 3.47.9 it marks macOS window FFI structs as VM entry points in a build-only package copy to avoid a compiler snapshot failure. The installed SDK stays unchanged. The Java runtime targets the build machine's architecture. The Linux and Windows runner sources are unverified.
+
+```sh
+app=$(cat build/app-path)
+IRIS_STUDIO_CHECK=1 "$app/Contents/MacOS/iris_studio_desktop"
+```
+
+The self-check launches the app, draws a frame, generates a chunk and loads an object gallery. The web check uses Node with Playwright and Chromium installed. Set `BROWSER` to a Chromium executable if Playwright has no matching installation. It opens the file URL offline and creates a test ZIP.
+
+```sh
+node tool/browser.cjs
+tool/verify-export.sh
+(cd app && dart run tool/check_pack.dart /path/to/pack)
+```
+
+## Updating offline data
+
+The original VolmitAtlas archive includes its credits and GPL license. Its pinned SHA-256 matches the Iris Studio map source. The atlas tests render every default model. To refresh the schema archive after an engine update, use the Java tools with an empty pack and review the changes.
+
+```sh
+engine=$(cat build/engine-path)
+java --add-modules jdk.incubator.vector -cp "$engine/lib/*" tool/Schemas.java build/schemas.zip
+cp build/schemas.zip app/lib/assets/schemas.zip
+(cd app && dart test)
+```
+
+The project model preserves original bytes for untouched files. Editing a JSON resource serializes that document again. The web client uses IndexedDB and browser storage limits apply. Export a ZIP for a portable copy. Local validation checks common references and height settings. Test generation with the target Iris version before using an export in a world.

@@ -117,6 +117,7 @@ extension _Inspector on _Studio {
       if (galleryPath != file) {
         models = [];
         galleryPath = '';
+        objectUI.materialQuery = objectUI.material = '';
       }
     });
   }

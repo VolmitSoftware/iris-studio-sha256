@@ -295,8 +295,9 @@ class _CheckedDesktop extends Desktop {
     final ready = Completer<void>();
     Uint8List? frame;
     void check() {
-      if (!ready.isCompleted && selected.length >= 2 && frame != null)
+      if (!ready.isCompleted && selected.length >= 2 && frame != null) {
         ready.complete();
+      }
     }
 
     final options = StudioWindow(
@@ -312,8 +313,9 @@ class _CheckedDesktop extends Desktop {
       },
       review: (_) {},
       closed: () {
-        if (!ready.isCompleted)
+        if (!ready.isCompleted) {
           ready.completeError(StateError('Window closed'));
+        }
       },
       error: (message) {
         if (!ready.isCompleted) ready.completeError(StateError(message));
@@ -360,5 +362,14 @@ class _CheckedDesktop extends Desktop {
     onKey!('ESCAPE', false, false);
     onKey!('F5', false, false);
     await saveFrame('references');
+    for (final view in const {
+      'P': 'palette',
+      'O': 'object',
+      'D': 'designer',
+      'F2': 'comparison',
+    }.entries) {
+      onKey!(view.key, false, false);
+      await saveFrame(view.value);
+    }
   }
 }

@@ -13,6 +13,8 @@ import 'host.dart';
 import 'pack.dart';
 import 'navigation.dart';
 import 'materials.dart';
+import 'iob.dart';
+import 'recipes.dart';
 import 'preview.dart';
 import 'schema.dart';
 import 'resources.dart';
@@ -32,6 +34,10 @@ part 'library.dart';
 
 part 'wizard.dart';
 part 'lab.dart';
+part 'compare.dart';
+part 'curves.dart';
+part 'designer.dart';
+part 'recipe_controls.dart';
 part 'assistants.dart';
 part 'editor.dart';
 part 'design.dart';
@@ -82,6 +88,9 @@ class _Studio extends State<Studio> {
   Foundation biomePreset = Foundation.overworld;
   History? history;
   Pack? windowPack;
+  final objectUI = _ObjectState();
+  final designer = _DesignerState();
+  var comparison = _Comparison();
   List<Model> models = [];
   String galleryPath = '';
   Uint8List? objectImage;
@@ -175,6 +184,16 @@ class _Studio extends State<Studio> {
           ['Match system', 'Light', 'Dark'].contains(theme)) {
         setState(() => look = theme);
       }
+      final library = await host.read('part-library');
+      if (library != null && mounted) {
+        final data = jsonDecode(library);
+        if (data is Json) {
+          designer.saved.addAll({
+            for (final e in data.entries)
+              if (e.value is Json) e.key: e.value as Json,
+          });
+        }
+      }
       final value = await host.read('recent');
       if (value != null && mounted) {
         final stored = Map<String, String>.from(jsonDecode(value));
@@ -243,6 +262,9 @@ class _Studio extends State<Studio> {
     host.closeStudio();
     windowPack = null;
     paletteUI = _PaletteState();
+    objectUI.clear();
+    comparison = _Comparison();
+    designer.reset("");
     history = History(input);
     draftId = id ?? 'pack-${DateTime.now().microsecondsSinceEpoch}';
     cancelGeneration();

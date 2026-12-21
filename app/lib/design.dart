@@ -142,6 +142,8 @@ extension _Design on _Studio {
                       : 'New $type',
                   () => newResource(type: type),
                 ),
+              if (types.contains('procedural'))
+                action('New template', createRecipe),
               if (files.isNotEmpty)
                 action(
                   'Select resource',
@@ -153,8 +155,10 @@ extension _Design on _Studio {
         h,
       );
     }
+    if (view == 'Compare objects') return objectCompare(w, h);
     Widget body() {
       final height = math.max(1.0, h - 38);
+      if (path.endsWith('.iob')) return fixedView(w, height);
       if (!path.endsWith('.json')) return resource(w, height);
       try {
         final doc = pack.read(path);
@@ -173,6 +177,7 @@ extension _Design on _Studio {
   }
 
   Widget design(double w, double h, Json doc) {
+    if (fileType == 'procedural') return recipeDesigner(w, h, doc);
     final cursor = _Cursor(this, doc);
     final keys = (_designGroups[fileType] ?? []).where(
       cursor.available.containsKey,
@@ -180,7 +185,6 @@ extension _Design on _Studio {
     return scroll(
       inset(
         stack([
-          if (fileType == 'procedural') lab(recipe: doc),
           if (fileType == 'biomes' || fileType == 'dimensions')
             bar([
               action('Edit material layers', () {

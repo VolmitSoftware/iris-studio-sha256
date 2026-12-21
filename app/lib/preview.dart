@@ -205,7 +205,45 @@ class Model {
     return variants;
   }
 
-  Uint8List render(Atlas atlas, {int angle = 0, double fraction = 1}) {
+  Map<String, int> get materials {
+    final entries = <String, int>{};
+    for (final voxel in voxels) {
+      entries[voxel.block] = (entries[voxel.block] ?? 0) + 1;
+    }
+    return entries;
+  }
+
+  ({int width, int height, int depth}) get size {
+    if (voxels.isEmpty) return (width: 0, height: 0, depth: 0);
+    final first = voxels.first;
+    int left = first.x,
+        right = first.x,
+        low = first.y,
+        high = first.y,
+        near = first.z,
+        far = first.z;
+    for (final v in voxels) {
+      left = math.min(left, v.x);
+      right = math.max(right, v.x);
+      low = math.min(low, v.y);
+      high = math.max(high, v.y);
+      near = math.min(near, v.z);
+      far = math.max(far, v.z);
+    }
+    return (
+      width: right - left + 1,
+      height: high - low + 1,
+      depth: far - near + 1,
+    );
+  }
+
+  Uint8List render(
+    Atlas atlas, {
+    int angle = 0,
+    double fraction = 1,
+    int pixels = 720,
+    String? highlight,
+  }) {
     final points = <({int u, int v, int depth, String block})>[];
     int left = 0, right = 0, top = 0, bottom = 0;
     for (final voxel in voxels) {
@@ -224,7 +262,7 @@ class Model {
     }
     final scale = math.min(
       7.0,
-      720 / math.max(right - left + 6, bottom - top + 6),
+      pixels / math.max(right - left + 6, bottom - top + 6),
     );
     final edge = math.max(1, (scale * 4.25).round());
     final canvas = im.Image(
@@ -245,11 +283,28 @@ class Model {
             state[pair.split('=').first] = pair.split('=').last;
           }
         }
-        return im.copyResize(
-          atlas.render(atlas.blocks.contains(id) ? id : 'stone', state),
-          width: edge,
-          height: edge,
+        const cardinals = ['north', 'east', 'south', 'west'];
+        String rotate(String name) => cardinals.contains(name)
+            ? cardinals[(cardinals.indexOf(name) + angle) % 4]
+            : name;
+        final oriented = <String, String>{
+          for (final e in state.entries)
+            rotate(
+              e.key,
+            ): e.key == 'axis' && angle.isOdd && ['x', 'z'].contains(e.value)
+                ? (e.value == 'x' ? 'z' : 'x')
+                : rotate(e.value),
+        };
+        final sprite = atlas.render(
+          atlas.blocks.contains(id) ? id : 'stone',
+          oriented,
         );
+        if (highlight != null && highlight != p.block) {
+          for (final pixel in sprite) {
+            pixel.a = pixel.a * .12;
+          }
+        }
+        return im.copyResize(sprite, width: edge, height: edge);
       });
       im.compositeImage(
         canvas,

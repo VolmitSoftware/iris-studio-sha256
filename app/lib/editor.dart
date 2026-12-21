@@ -55,6 +55,7 @@ extension _Editor on _Studio {
       if (galleryPath != file) {
         models = [];
         galleryPath = '';
+        objectUI.materialQuery = objectUI.material = '';
       }
     });
   }
@@ -275,6 +276,7 @@ extension _Editor on _Studio {
         if (current == 'References') return references(w, height);
         if (current == 'Design' && doc is Json) return design(w, height, doc);
         if (isJson) return properties(w, height, doc);
+        if (isModel) return fixedView(w, height);
         return scroll(
           inset(
             stack([
@@ -282,7 +284,6 @@ extension _Editor on _Studio {
               hint('${bytes.length} bytes'),
               if (parseError != null)
                 Text('Cannot read JSON. $parseError', color: TextColor.error),
-              if (isModel) lab(),
               if (path.endsWith('.png'))
                 Image.memory(
                   bytes,
@@ -572,7 +573,11 @@ extension _Editor on _Studio {
           if (ext == 'json')
             bar([
               tool(
-                initial == null ? 'Starter settings' : 'Copy current settings',
+                initial == null
+                    ? 'Starter settings'
+                    : folder == 'procedural'
+                    ? 'Template settings'
+                    : 'Copy current settings',
                 () => setState(() => defaults = true),
                 active: defaults,
               ),
@@ -600,7 +605,10 @@ extension _Editor on _Studio {
                       } else {
                         run(() async {
                           final data = await host.pick(ext);
-                          if (data != null) add(data);
+                          if (data != null) {
+                            if (ext == 'iob') objectUI.fixed(data);
+                            add(data);
+                          }
                         });
                       }
                     },

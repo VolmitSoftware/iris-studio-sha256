@@ -328,10 +328,22 @@ extension _Wizard on _Studio {
                 ? 'Import a fixed model (.iob)'
                 : 'Replace landmark.iob',
             () => run(() async {
-              d.model = await host.pick('iob') ?? d.model;
+              final bytes = await host.pick('iob');
+              if (bytes != null) {
+                objectUI.fixed(bytes);
+                d.model = bytes;
+              }
             }),
           ),
           if (d.model != null) ...[
+            Image.memory(
+              objectUI.icon(d.model!, widget.atlas),
+              alt: 'Imported object',
+              height: 122,
+            ),
+            hint(
+              '${objectUI.fixed(d.model!).model.voxels.length} visible blocks',
+            ),
             action('Remove model', () => setState(() => d.model = null)),
             Checkbox(
               label: 'Build a jigsaw structure',

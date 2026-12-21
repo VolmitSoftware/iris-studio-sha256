@@ -6,6 +6,7 @@ import 'dart:typed_data';
 import 'package:arcane_ui_jaspr/arcane_ui_jaspr.dart';
 import 'package:iris_studio/atlas.dart';
 import 'package:iris_studio/landscapes.dart';
+import 'package:iris_studio/samples.dart';
 import 'package:iris_studio/host.dart';
 import 'package:iris_studio/direct.dart';
 import 'package:iris_studio/pack.dart';
@@ -29,6 +30,8 @@ external String get noiseData;
 external String get registryData;
 @JS('irisLandscapes')
 external String get landscapeData;
+@JS('irisSamples')
+external String get sampleData;
 @JS('irisSchemas')
 external String get schemaData;
 
@@ -43,6 +46,7 @@ void main() {
         Browser(),
         noise: base64Decode(noiseData),
         catalog: LandscapeCatalog(base64Decode(landscapeData)),
+        samples: TerrainSamples(base64Decode(sampleData)),
       ),
     ),
   );

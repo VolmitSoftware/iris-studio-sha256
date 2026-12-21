@@ -21,5 +21,6 @@ flutter:
     - packages/iris_studio/assets/registry.zip
     - packages/iris_studio/assets/noise.zip
     - packages/iris_studio/assets/landscapes.zip
+    - packages/iris_studio/assets/samples.zip
     - packages/iris_studio/assets/icons/NOTICE.txt
     - packages/iris_studio/assets/icons/LICENSE-APACHE-2.0.txt

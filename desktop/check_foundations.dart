@@ -25,6 +25,10 @@ Future<void> main(List<String> args) async {
   final preview = Landscape(atlas);
   final dir = Directory('../build/foundations')..createSync();
   final failures = <String>[];
+  final capture = args.contains('--samples');
+  final selected = args.where((arg) => arg != '--samples').toSet();
+  final samples = Directory('${dir.path}/samples');
+  if (capture) samples.createSync(recursive: true);
   final catalog = LandscapeCatalog(
     File('../app/lib/assets/landscapes.zip').readAsBytesSync(),
   );
@@ -34,7 +38,7 @@ Future<void> main(List<String> args) async {
     Foundation.underworld,
     ...Foundation.values.where((t) => t != Foundation.skylands && !t.roof),
   ]) {
-    if (args.isNotEmpty && !args.contains(preset.name)) continue;
+    if (selected.isNotEmpty && !selected.contains(preset.name)) continue;
     final draft = Creation(preset, catalog: catalog)
       ..name = preset.title
       ..key = preset.name;
@@ -49,7 +53,9 @@ Future<void> main(List<String> args) async {
       int elevated = 0, covered = 0, air = 0, water = 0, lava = 0, solid = 0;
       final surfaces = <int>{};
       bool captured = false;
+      final scenes = <Chunk>[];
       final detail =
+          capture && preset.habitats.isNotEmpty ||
           preset.roof ||
           preset == Foundation.skylands ||
           preset == Foundation.islands ||
@@ -68,6 +74,7 @@ Future<void> main(List<String> args) async {
         ],
       ]) {
         final chunk = await engine.generate(pack, 1337, x, z);
+        if (capture) scenes.add(chunk);
         final previous = elevated;
         for (int col = 0; col < 256; col++) {
           int gap = 0, highest = chunk.minY;
@@ -98,7 +105,23 @@ Future<void> main(List<String> args) async {
           File('$output.png').writeAsBytesSync(
             preview.surface(chunk, cut: preset.roof ? draft.sea + 49 : null),
           );
+          if (capture) {
+            scenes.remove(chunk);
+            scenes.insert(0, chunk);
+          }
           captured = true;
+        }
+      }
+      if (capture) {
+        final folder = Directory('${samples.path}/${preset.name}')
+          ..createSync(recursive: true);
+        for (final (i, chunk) in scenes.indexed) {
+          File('${folder.path}/$i.bin').writeAsBytesSync(
+            chunk.data.buffer.asUint8List(
+              chunk.data.offsetInBytes,
+              chunk.data.lengthInBytes,
+            ),
+          );
         }
       }
       final levels = surfaces.toList()..sort();

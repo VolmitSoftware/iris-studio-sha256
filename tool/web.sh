@@ -13,6 +13,8 @@ cp web/index.html build/
   base64 < ../app/lib/assets/registry.zip | tr -d '\r\n'
   printf '";window.irisLandscapes="'
   base64 < ../app/lib/assets/landscapes.zip | tr -d '\r\n'
+  printf '";window.irisSamples="'
+  base64 < ../app/lib/assets/samples.zip | tr -d '\r\n'
   printf '";window.irisSchemas="'
   base64 < ../app/lib/assets/schemas.zip | tr -d '\r\n'
   printf '";\n'

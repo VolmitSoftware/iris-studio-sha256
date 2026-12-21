@@ -73,9 +73,12 @@ The bundled `app/lib/assets/landscapes.zip` adapts public-domain resources from 
 To regenerate, put those checkouts under a common directory as `overworld` and `underworld`. The selection in `app/tool/landscapes.dart` lists the climate, surface biomes, sea, shore and cave biomes for each region. The compiler follows schema references, selects representative fixed models, and omits recursive child biomes, structures, spawners and loot. It keeps the packs in separate namespaces. The wizard copies selected resources into a self-contained project.
 
 ```sh
-(cd app && dart run tool/landscapes.dart /path/to/IrisDimensions && dart test test/landscapes_test.dart)
-(cd desktop && dart run check_foundations.dart)
+(cd app && dart run tool/landscapes.dart /path/to/IrisDimensions)
+(cd desktop && dart run check_foundations.dart --samples)
+(cd app && dart run tool/samples.dart && dart test test/landscapes_test.dart)
 ```
+
+The sample builder uses the bundled engine at seed 1337. It keeps 112 chunk volumes and their thumbnails in `app/lib/assets/samples.zip`. The test compares each foundation with the source fingerprint recorded during generation. Run the two sample steps again after changing foundation output.
 
 ## Updating offline data
 

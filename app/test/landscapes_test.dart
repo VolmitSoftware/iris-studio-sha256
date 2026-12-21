@@ -8,6 +8,7 @@ import 'package:iris_studio/landscapes.dart';
 import 'package:iris_studio/pack.dart';
 import 'package:iris_studio/resources.dart';
 import 'package:iris_studio/schema.dart';
+import 'package:iris_studio/samples.dart';
 import 'package:test/test.dart';
 
 void main() {
@@ -23,6 +24,35 @@ void main() {
   Creation start(Foundation kind) => Creation(kind, catalog: catalog)
     ..key = 'example'
     ..name = 'Example';
+  test('generated samples match each default pack and stay out of exports', () {
+    final samples = TerrainSamples(
+      File('lib/assets/samples.zip').readAsBytesSync(),
+    );
+    for (final kind in Foundation.values) {
+      final project =
+          (start(kind)
+                ..key = kind.name
+                ..name = kind.title)
+              .build();
+      expect(
+        samples.version(kind),
+        TerrainSamples.fingerprint(project),
+        reason: kind.title,
+      );
+      expect(project.files.keys.where((s) => s.endsWith('.bin')), isEmpty);
+      final seen = <(int, int)>{};
+      final count = samples.count(kind);
+      expect(count, kind.habitats.isEmpty ? 2 : 9);
+      for (var i = 0; i < count; i++) {
+        final chunk = samples.chunk(kind, i);
+        expect(seen.add((chunk.x, chunk.z)), isTrue);
+        expect(chunk.minY, -64);
+        expect(chunk.height, 384);
+        expect(chunk.block(0, chunk.surface(0, null)), isNotEmpty);
+        expect(samples.icon(kind, i).take(4), [137, 80, 78, 71]);
+      }
+    }
+  });
   test(
     'all curated landscapes ship with complete editable resource graphs',
     () {

@@ -19,6 +19,7 @@ import 'surface.dart';
 import 'package:flutter/widgets.dart';
 import 'package:iris_studio/atlas.dart';
 import 'package:iris_studio/landscapes.dart';
+import 'package:iris_studio/samples.dart';
 import 'package:iris_studio/creation.dart';
 import 'package:iris_studio/host.dart';
 import 'package:iris_studio/pack.dart';
@@ -44,7 +45,14 @@ Future<void> main() async {
     await bytes('registry.zip'),
   );
   final check = Platform.environment['IRIS_STUDIO_CHECK'];
-  final checking = const ['1', 'ui', 'pack', 'window', 'pair'].contains(check);
+  final checking = const [
+    '1',
+    'ui',
+    'pack',
+    'window',
+    'pair',
+    'gallery',
+  ].contains(check);
   final host = checking
       ? _CheckedDesktop(await Directory.systemTemp.createTemp('studio-check-'))
       : Desktop(await getApplicationSupportDirectory());
@@ -75,7 +83,7 @@ Future<void> main() async {
         false;
   });
   final capture = GlobalKey();
-  final visual = check == 'ui' || check == 'pack';
+  final visual = check == 'ui' || check == 'pack' || check == 'gallery';
   final sample = checking
       ? (Creation(Foundation.overworld)
               ..key = 'smoke'
@@ -90,7 +98,7 @@ Future<void> main() async {
             (b, data) => b..add(data),
           )).takeBytes(),
         )
-      : visual
+      : check == 'ui'
       ? sample
       : null;
   final app = ArcaneApp(
@@ -101,6 +109,7 @@ Future<void> main() async {
       host,
       noise: noise,
       catalog: LandscapeCatalog(await bytes('landscapes.zip')),
+      samples: TerrainSamples(await bytes('samples.zip')),
       initialPack: visual ? initial : null,
     ),
   );
@@ -128,7 +137,10 @@ Future<void> main() async {
         exit(0);
       }
       if (visual) {
-        await (host as _CheckedDesktop).frames(capture);
+        await (host as _CheckedDesktop).frames(
+          capture,
+          gallery: check == 'gallery',
+        );
         await host.engine.close();
         exit(0);
       }
@@ -437,7 +449,7 @@ class _CheckedDesktop extends Desktop {
     stdout.writeln('Iris Studio window and resource selection passed');
   }
 
-  Future<void> frames(GlobalKey capture) async {
+  Future<void> frames(GlobalKey capture, {required bool gallery}) async {
     Future<void> saveFrame(String name) async {
       await Future<void>.delayed(const Duration(milliseconds: 420));
       await WidgetsBinding.instance.endOfFrame;
@@ -452,6 +464,7 @@ class _CheckedDesktop extends Desktop {
     }
 
     stdout.writeln('Frames in ${support.path}');
+    if (gallery) return saveFrame('gallery');
     final map = await ready.future.timeout(const Duration(minutes: 6));
     if (map.subjects.isEmpty) throw StateError('No biome labels');
     await saveFrame('biomes');

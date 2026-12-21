@@ -46,6 +46,18 @@ Use `tool/develop.sh` from a Mac development checkout to run Flutter in debug mo
 
 Run `tool/web.sh && python3 tool/preview.py` after a successful web change. Open `build/preview/index.html` directly. This separate development copy checks a local build stamp and reloads when input, the current wizard and draft writes finish. An open project resumes its saved resource, tool and map position from IndexedDB. Use `node tool/check-preview.cjs` to exercise refresh in an isolated offline Chromium tab. The public client under `build/hosting` has no refresh script or build stamp.
 
+## Verify the Blank export in Paper
+
+Use an isolated Paper 26.4 instance in the shared ServerMultiplexor workspace. Build the browser client first. With Playwright on the Node path and a small fixed model in `IRIS_MODEL`, run `IRIS_FROM_BLANK=1 node tool/browser.cjs`. Extract `build/browser.zip` into the instance’s `plugins/Iris/packs/` directory before starting it with Iris installed. Run `multiplexor gameplay prepare <instance>` while stopped. Start through Multiplexor and run `iris create name=launchvalley type=test-valley seed=1337` in its console.
+
+After the world is ready, run the following from this checkout with `INSTANCE` set to that server’s name.
+
+```sh
+../ServerMultiplexor/multiplexor gameplay run valley "$INSTANCE" --scenario "$PWD/tool/valley-entry.mjs" --version 26.4 --no-viewer --username ValleyEntry --assertion-timeout 30
+```
+
+The operator bot enters the dimension and checks the world key, horizontal oak logs, dry east-facing stairs and frozen surface blocks near spawn. The seed and the edited blocks come from the complete Blank browser test. Stop the disposable instance through its console and remove it after the check.
+
 ## Check desktop previews in Chromium
 
 Open an authoring ZIP on desktop, choose **3D world → Share preview** and save the one-use code to a private file outside the project. Set `IRIS_PREVIEW_FILE` to that file and `IRIS_PREVIEW_PACK` to the identical ZIP. Run `node tool/preview-link.cjs` against the staged web build. It uses an existing share, verifies origin, revision and replay refusals, generates two chunks, checks map picks, highlights, region isolation, water sampling and PNG downloads, then disconnects. Set `IRIS_PAIR_FROM_MAP=1` to start in **Position**. The preview listener binds only to IPv4 loopback while sharing. It has no file upload or edit route.

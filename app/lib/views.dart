@@ -143,7 +143,9 @@ extension _World on _Studio {
       }
     } else if (name == '3D world' || name == 'Pregeneration') {
       if (generating) setState(cancelGeneration);
-      if (name == '3D world' && host.hasEngine && chunk == null) {
+      if (name == '3D world' &&
+          (host.hasEngine || previewLink != null) &&
+          chunk == null) {
         generateChunk();
       }
     } else {
@@ -590,13 +592,106 @@ extension _World on _Studio {
     }
   }
 
+  void disconnectPreview() {
+    if (previewLink != null && generating && view == '3D world') {
+      cancelGeneration();
+    }
+    setState(stopSharing);
+  }
+
+  void shareChunkPreview() => run(() async {
+    final source = pack;
+    final share = await host.sharePreview(source, () {
+      if (!mounted || history?.current != source) return;
+      setState(() {
+        if (previewShare?.connected != true && previewShare?.code == '') {
+          previewShare = null;
+        }
+      });
+    });
+    if (!mounted || history?.current != source) {
+      share.stop();
+      return;
+    }
+    previewShare = share;
+  });
+
+  void pairPreview() {
+    String code = '', problem = '';
+    final source = pack;
+    panel(
+      'Pair desktop preview',
+      (w, h) => scroll(
+        stack([
+          hint(
+            'Open the same project ZIP in Studio desktop. In 3D world, choose Share preview and paste the one-use code here.',
+          ),
+          hint(
+            'Only the project fingerprint, seed and coordinates go to this computer. Editing either project ends the link.',
+          ),
+          TextInput(
+            label: 'Preview code',
+            value: code,
+            type: TextInputType.password,
+            disabled: busy,
+            onChanged: (s) => setState(() {
+              code = s;
+              problem = '';
+            }),
+          ),
+          if (problem.isNotEmpty) label(problem, wrap: true),
+          bar([
+            action(
+              'Connect preview',
+              busy || code.trim().isEmpty
+                  ? null
+                  : () => run(() async {
+                      final panel = dialog;
+                      try {
+                        final link = await PreviewLink.connect(
+                          code,
+                          source,
+                          host.direct,
+                        );
+                        if (!mounted ||
+                            history?.current != source ||
+                            panel != dialog) {
+                          await link.close();
+                          return;
+                        }
+                        previewLink = link;
+                        previewExpiry = Timer(
+                          link.expires.difference(DateTime.now()),
+                          disconnectPreview,
+                        );
+                        closePanel();
+                        generateChunk();
+                      } on FormatException catch (e) {
+                        problem = e.message;
+                      }
+                    }),
+              primary: true,
+            ),
+            action('Cancel', closePanel),
+          ]),
+        ]),
+        h,
+      ),
+    );
+  }
+
   void generateChunk({bool batch = false}) {
     if (invalid.isNotEmpty || history == null) return;
     final source = pack, x = cx, z = cz, s = seed;
+    final link = previewLink;
     final radius = batch ? batchRadius : 0;
     final count = (2 * radius + 1) * (2 * radius + 1);
     generateView<Chunk>(
       (report) async {
+        if (link != null) {
+          report('Generating on desktop');
+          return link.generate(source, s, x, z);
+        }
         var done = 0;
         Chunk? center;
         for (int i = -radius; i <= radius; i++) {
@@ -622,6 +717,7 @@ extension _World on _Studio {
       (result) {
         chunk = result;
         cut = null;
+        numbers.remove('Slice at Y');
         rotation = 0;
         picture = landscape.surface(result);
         if (batch) {
@@ -635,18 +731,44 @@ extension _World on _Studio {
   Widget generation(double width, double height) {
     final current = chunk;
     final batch = view == 'Pregeneration';
+    final share = previewShare;
     final ui = stack([
       bar([heading(view), hint('${pack.key}   /   isolated preview')]),
-      if (!host.hasEngine) ...[
+      if (host.hasEngine && !batch && share == null)
+        bar([
+          action('Share preview', busy ? null : shareChunkPreview),
+          hint('Let a browser on this computer preview this revision.'),
+        ]),
+      if (share != null) ...[
+        if (share.connected)
+          hint('Browser connected. Editing this project ends sharing.')
+        else ...[
+          hint(
+            'Copy this one-use code into 3D world → Pair desktop preview on this computer. Expires in 10 minutes.',
+          ),
+          label(share.code, mono: true, selectable: true, wrap: true),
+        ],
+        bar([action('Stop sharing', disconnectPreview)]),
+      ],
+      if (!host.hasEngine && (previewLink == null || batch)) ...[
         hint(
-          'Open this draft in Iris Studio desktop for exact block generation.',
+          batch ? 'Use Studio desktop for batch generation.' : 'Pair the same project on this computer to generate exact chunks with Iris.',
         ),
+        if (!batch)
+          bar([
+            action(
+              'Pair desktop preview',
+              busy ? null : pairPreview,
+              primary: true,
+            ),
+          ]),
         bar([
           action('Export dimension ZIP', () => navigate('Export dimension')),
           action('View biome sketch', () => showView('Biomes')),
         ]),
       ] else ...[
         bar([
+          if (previewLink != null) hint('Desktop connected'),
           number('World seed', seed, (v) => seed = v.toInt()),
           number(
             'Chunk X',
@@ -694,6 +816,8 @@ extension _World on _Studio {
               'Surface',
               () => setState(() {
                 cut = null;
+                numbers.remove('Slice at Y');
+                invalid.remove('Slice at Y');
                 picture = landscape.surface(current, angle: rotation);
               }),
             ),
@@ -734,7 +858,7 @@ extension _World on _Studio {
             fillWidth: true,
           ),
           heading(
-            'Chunk ${current.x}, ${current.z}  ·  ${current.height} levels  ·  ${current.palette.length} blocks',
+            'Chunk ${current.x}, ${current.z}  ·  Seed ${current.seed}  ·  ${current.height} levels  ·  ${current.palette.length} blocks',
           ),
           bar([
             for (final key in current.palette)

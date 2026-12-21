@@ -26,6 +26,7 @@ import 'jigsaw.dart';
 import 'jigsaw_kits.dart';
 import 'recipes.dart';
 import 'preview.dart';
+import 'preview_link.dart';
 import 'noise.dart';
 import 'image_map.dart';
 import 'caves.dart';
@@ -123,6 +124,18 @@ class _Studio extends State<Studio> {
   int page = 0, step = 0, seed = 1337, cx = 0, cz = 0;
   int? cut;
   Chunk? chunk;
+  PreviewShare? previewShare;
+  PreviewLink? previewLink;
+  Timer? previewExpiry;
+  void stopSharing() {
+    previewExpiry?.cancel();
+    previewShare?.stop();
+    previewShare = null;
+    final link = previewLink;
+    previewLink = null;
+    if (link != null) unawaited(link.close());
+  }
+
   Uint8List? picture;
   var wizardUI = _WizardState();
   Creation? draft;
@@ -202,6 +215,7 @@ class _Studio extends State<Studio> {
 
   @override
   void dispose() {
+    stopSharing();
     wheelTimer?.cancel();
     tick?.cancel();
     host.onCheckpoint = null;
@@ -341,6 +355,7 @@ class _Studio extends State<Studio> {
   }
 
   void load(Pack input, [String? id, String? savedHistory]) {
+    stopSharing();
     session = null;
     serverCopy = null;
     invalid.clear();
@@ -404,6 +419,7 @@ class _Studio extends State<Studio> {
   }
 
   void change(void Function() edit) {
+    stopSharing();
     cancelGeneration();
     setState(() {
       edit();

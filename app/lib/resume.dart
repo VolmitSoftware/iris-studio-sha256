@@ -8,6 +8,7 @@ extension _Resume on _Studio {
         busy ||
         generating ||
         session != null ||
+        previewLink != null ||
         dirty ||
         invalid.isNotEmpty ||
         dialog != null ||

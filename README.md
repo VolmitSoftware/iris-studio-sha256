@@ -44,6 +44,10 @@ Use `tool/develop.sh` from a Mac development checkout to run Flutter in debug mo
 
 Run `tool/web.sh && python3 tool/preview.py` after a successful web change. Open `build/preview/index.html` directly. This separate development copy checks a local build stamp and reloads when input, the current wizard and draft writes finish. An open project resumes its saved resource, tool and map position from IndexedDB. Use `node tool/check-preview.cjs` to exercise refresh in an isolated offline Chromium tab. The public client under `build/hosting` has no refresh script or build stamp.
 
+## Check desktop previews in Chromium
+
+Open an authoring ZIP on desktop, choose **3D world → Share preview** and save the one-use code to a private file outside the project. Set `IRIS_PREVIEW_FILE` to that file and `IRIS_PREVIEW_PACK` to the identical ZIP. Run `node tool/preview-link.cjs` against the staged web build. It uses an existing share, verifies origin, revision and replay refusals, generates two chunks, checks screenshot download and disconnects. The preview listener binds only to IPv4 loopback while sharing. It has no file upload or edit route.
+
 ## Test a local server connection
 
 Use a disposable Bukkit instance with an installed authoring pack. Run `iris studio editor pack=standard` in the server console for the Standard Overworld fixture. Use the reported file once per check.

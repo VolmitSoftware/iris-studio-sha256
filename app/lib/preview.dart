@@ -86,10 +86,13 @@ bool isAir(String id) => const {
 
 class Chunk {
   final int minY, height, x, z;
+  final String dimension, seed;
   final List<String> palette;
   final ByteData data;
   final int start;
   Chunk._(
+    this.dimension,
+    this.seed,
     this.minY,
     this.height,
     this.x,
@@ -121,7 +124,11 @@ class Chunk {
     if (integer() != 1) {
       throw const FormatException('Unsupported Iris dump version');
     }
-    string();
+    final dimension = string();
+    // Java writes a signed long. Dart's web target has no getInt64.
+    final seed =
+        (BigInt.from(data.getInt32(pos)) << 32) +
+        BigInt.from(data.getUint32(pos + 4));
     pos += 8;
     final minY = integer(), height = integer();
     if (dump[pos++] != 1) throw const FormatException('No chunk generated');
@@ -134,7 +141,25 @@ class Chunk {
     if (pos + height * 256 * (count > 256 ? 2 : 1) > dump.length) {
       throw const FormatException('Incomplete chunk');
     }
-    return Chunk._(minY, height, x, z, palette, data, pos);
+    for (int i = 0; i < height * 256; i++) {
+      final index = count > 256
+          ? data.getUint16(pos + 2 * i)
+          : data.getUint8(pos + i);
+      if (index >= count) {
+        throw const FormatException('Invalid chunk palette index');
+      }
+    }
+    return Chunk._(
+      dimension,
+      seed.toString(),
+      minY,
+      height,
+      x,
+      z,
+      palette,
+      data,
+      pos,
+    );
   }
   String block(int column, int y) {
     final index = column * height + y;

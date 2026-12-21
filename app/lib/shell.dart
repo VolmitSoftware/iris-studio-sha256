@@ -391,6 +391,8 @@ extension _Shell on _Studio {
           if (generating)
             tool('Cancel', () => setState(cancelGeneration), height: 22),
         ] else if (project) ...[
+          if (previewLink != null || previewShare != null)
+            tool('End preview link', disconnectPreview, height: 22),
           if (session != null) tool('Server snapshot', serverPanel, height: 22),
           if (hover.isNotEmpty && tab == 'Maps' && w > 560)
             Expanded(flex: 2, child: label(hover, size: 11)),
@@ -457,6 +459,7 @@ extension _Shell on _Studio {
       sideViews = false;
       if (name == 'Projects') {
         cancelGeneration();
+        stopSharing();
         host.closeStudio();
         windowPack = null;
         session = null;

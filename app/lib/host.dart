@@ -6,6 +6,7 @@ import 'atlas.dart';
 import 'pack.dart';
 import 'distribution.dart';
 import 'preview.dart';
+import 'preview_link.dart';
 import 'caves.dart';
 
 typedef Report = void Function(String activity, [double? fraction]);
@@ -211,6 +212,8 @@ abstract class StudioHost {
     Report? report,
   }) => throw UnsupportedError('Requires desktop');
   bool get hasEngine => false;
+  Future<PreviewShare> sharePreview(Pack source, void Function() refresh) =>
+      throw UnsupportedError('Requires desktop');
   bool get hasStudioWindow => false;
   Future<void> openStudio(Pack pack, int seed, StudioWindow options) =>
       throw UnsupportedError('Requires desktop');

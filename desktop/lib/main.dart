@@ -32,6 +32,7 @@ import 'package:iris_studio/studio.dart';
 import 'package:path_provider/path_provider.dart';
 
 import 'engine.dart';
+import 'preview_share.dart';
 
 Future<void> main() async {
   WidgetsFlutterBinding.ensureInitialized();
@@ -222,6 +223,9 @@ class Desktop extends StudioHost with WidgetsBindingObserver {
   }) => engine.prepareExport(source, request, report: report);
   @override
   bool get hasEngine => engine.installed;
+  @override
+  Future<LocalPreview> sharePreview(Pack source, void Function() refresh) =>
+      LocalPreview.start(engine.home, source, refresh);
   @override
   bool get hasStudioWindow => hasEngine;
   @override

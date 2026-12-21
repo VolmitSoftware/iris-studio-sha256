@@ -7,8 +7,11 @@ import 'pack.dart';
 import 'revisions.dart';
 
 // A 48 MiB archive expands to 64 MiB in the JSON transport.
-int directResponseLimit(Uri uri) =>
-    uri.path == '/iris/v1/project' ? (64 << 20) + 4096 : 16384;
+int directResponseLimit(Uri uri) => switch (uri.path) {
+  '/iris/v1/project' => (64 << 20) + 4096,
+  '/iris/v1/preview' => 8 << 20,
+  _ => 16384,
+};
 
 typedef DirectRequest = Future<(int, String)> Function(
   Uri uri, {

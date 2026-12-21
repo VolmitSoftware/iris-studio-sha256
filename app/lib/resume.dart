@@ -43,6 +43,7 @@ extension _Resume on _Studio {
     final state = jsonDecode(raw);
     if (state is! Json || !recent.containsKey(state['id'])) return;
     final source = await host.loadDraft(state['id']);
+    final revisions = await readRevisions(state['id']);
     if (!mounted ||
         history != null ||
         draft != null ||
@@ -51,7 +52,7 @@ extension _Resume on _Studio {
       return;
     }
     setState(() {
-      load(source, state['id']);
+      load(source, state['id'], revisions);
       final selected = state['file'];
       if (source.files.containsKey(selected)) path = selected;
       mapX = state['x'];

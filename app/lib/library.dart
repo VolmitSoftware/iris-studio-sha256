@@ -42,7 +42,9 @@ extension _Library on _Studio {
                     ? null
                     : () => run(() async {
                         await saving;
-                        load(await host.loadDraft(e.key), e.key);
+                        final source = await host.loadDraft(e.key);
+                        final revisions = await readRevisions(e.key);
+                        if (mounted) load(source, e.key, revisions);
                       }),
                 fill: true,
                 height: 48,

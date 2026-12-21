@@ -929,81 +929,28 @@ extension _Editor on _Studio {
 
   void navigateReferences() => showView('Pack references');
 
-  Widget versions(double w, double h) {
-    final history = this.history!;
-    final all = history.versions;
-    return scroll(
-      inset(
-        stack([
-          heading('Session history'),
-          hint(
-            'Select a revision to restore it. Editing an earlier revision replaces the later revisions.',
-          ),
-          for (final (i, snapshot) in all.indexed.toList().reversed)
-            rowItem(
-              'Revision ${i + 1}',
-              () => change(() {
-                history.index = i;
-                crumbs.clear();
-              }),
-              active: i == history.index,
-              trailing: i == 0
-                  ? hint('Opened project')
-                  : tool('Compare revision ${i + 1}', () {
-                      final before = all[i - 1];
-                      final changed = {
-                        ...snapshot.files.keys,
-                        ...before.files.keys,
-                      }.where((p) => snapshot.files[p] != before.files[p]);
-                      panel(
-                        'Revision $i to ${i + 1}',
-                        (w, h) => scroll(
-                          stack([
-                            for (final p in changed) ...[
-                              heading(p),
-                              if (p.endsWith('.json') &&
-                                  before.files.containsKey(p) &&
-                                  snapshot.files.containsKey(p))
-                                for (final text in compare(
-                                  jsonDecode(utf8.decode(before.files[p]!)),
-                                  jsonDecode(utf8.decode(snapshot.files[p]!)),
-                                  '',
-                                ))
-                                  label(text, mono: true, size: 12, wrap: true)
-                              else
-                                hint(
-                                  before.files.containsKey(p)
-                                      ? snapshot.files.containsKey(p)
-                                            ? 'Replaced'
-                                            : 'Removed'
-                                      : 'Added',
-                                ),
-                            ],
-                          ]),
-                          h,
-                        ),
-                      );
-                    }, icon: ArcaneIcon.gitCompare),
-            ),
-        ]),
-      ),
-      h,
-      id: 'history',
-    );
-  }
-
   Iterable<String> compare(dynamic a, dynamic b, String trail) sync* {
     if (a is Map && b is Map) {
       for (final key in {...a.keys, ...b.keys}) {
-        yield* compare(a[key], b[key], '$trail / $key');
+        final field = '$trail / $key';
+        if (!a.containsKey(key)) {
+          yield '$field   Added   ${summary(b[key])}';
+        } else if (!b.containsKey(key)) {
+          yield '$field   Removed   ${summary(a[key])}';
+        } else {
+          yield* compare(a[key], b[key], field);
+        }
       }
     } else if (a is List && b is List) {
       for (int i = 0; i < math.max(a.length, b.length); i++) {
-        yield* compare(
-          a.elementAtOrNull(i),
-          b.elementAtOrNull(i),
-          '$trail / ${i + 1}',
-        );
+        final field = '$trail / ${i + 1}';
+        if (i >= a.length) {
+          yield '$field   Added   ${summary(b[i])}';
+        } else if (i >= b.length) {
+          yield '$field   Removed   ${summary(a[i])}';
+        } else {
+          yield* compare(a[i], b[i], field);
+        }
       }
     } else if (a != b) {
       yield '$trail   ${summary(a)}  →  ${summary(b)}';

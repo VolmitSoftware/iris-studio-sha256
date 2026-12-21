@@ -11,6 +11,7 @@ import 'creation.dart';
 import 'components.dart';
 import 'host.dart';
 import 'pack.dart';
+import 'revisions.dart';
 import 'navigation.dart';
 import 'materials.dart';
 import 'iob.dart';
@@ -32,6 +33,7 @@ import 'sketch.dart';
 
 part 'chrome.dart';
 part 'resume.dart';
+part 'history_editor.dart';
 part 'companion.dart';
 part 'shell.dart';
 part 'views.dart';
@@ -106,6 +108,8 @@ class _Studio extends State<Studio> {
   String region = '', biome = '';
   Foundation biomePreset = Foundation.overworld;
   History? history;
+  var journal = RevisionJournal();
+  String historyWarning = '';
   Pack? windowPack;
   final objectUI = _ObjectState();
   final designer = _DesignerState();
@@ -224,6 +228,7 @@ class _Studio extends State<Studio> {
       final value = await host.read('recent');
       if (value != null && mounted) {
         final stored = Map<String, String>.from(jsonDecode(value));
+        stored.removeWhere((key, _) => !RegExp(r'^pack-[0-9]+$').hasMatch(key));
         setState(() => recent.addAll(stored));
         await resumeSavedView();
       }
@@ -249,15 +254,35 @@ class _Studio extends State<Studio> {
     }
   }
 
+  Future<String?> readRevisions(String id) async {
+    try {
+      return await host.read('history-$id');
+    } catch (_) {
+      // Treat unreadable history just like a damaged journal when opening.
+      return 'unreadable';
+    }
+  }
+
   void persist() {
     if (draftId == 'preview-check') return;
     final snapshot = pack, id = draftId;
+    final timeline = history!, store = journal;
+    store.date(snapshot);
     final revision = ++_writeRevision;
     dirty = true;
     saving = saving
         .then((_) async {
-          if (revision != _writeRevision && id == draftId && history != null) {
+          if (timeline.current != snapshot ||
+              revision != _writeRevision && history == timeline) {
             return;
+          }
+          String? changes;
+          String warning = '';
+          try {
+            changes = store.encode(timeline);
+          } catch (e) {
+            warning =
+                'The draft was saved, but history could not be encoded. $e';
           }
           await host.saveDraft(id, snapshot);
           recent.remove(id);
@@ -265,9 +290,19 @@ class _Studio extends State<Studio> {
               '${snapshot.key}  ·  ${DateTime.now().toLocal().toString().substring(0, 16)}';
           recent[id] = label;
           await host.write('recent', jsonEncode(recent));
+          try {
+            if (changes != null) await host.write('history-$id', changes);
+          } catch (e) {
+            warning =
+                'The draft was saved, but its history could not be stored. $e';
+          }
           if (mounted) {
             setState(() {
-              if (revision == _writeRevision) dirty = false;
+              if (revision == _writeRevision) {
+                dirty = false;
+                historyWarning = warning;
+                if (warning.isNotEmpty) message = warning;
+              }
             });
           }
         })
@@ -281,7 +316,7 @@ class _Studio extends State<Studio> {
         });
   }
 
-  void load(Pack input, [String? id]) {
+  void load(Pack input, [String? id, String? savedHistory]) {
     invalid.clear();
     numbers.clear();
     placementQuery = '';
@@ -298,7 +333,16 @@ class _Studio extends State<Studio> {
     jigUI = _JigsawState();
     waterUI = _WaterState();
     designer.reset("");
-    history = History(input);
+    journal = RevisionJournal();
+    historyWarning = '';
+    dirty = false;
+    try {
+      history = journal.restore(input, savedHistory);
+    } catch (_) {
+      history = History(input);
+      historyWarning = 'The saved history does not match this draft. Your last saved files are open.';
+      message = historyWarning;
+    }
     draftId = id ?? 'pack-${DateTime.now().microsecondsSinceEpoch}';
     cancelGeneration();
     sideViews = true;

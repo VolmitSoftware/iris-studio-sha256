@@ -1,0 +1,85 @@
+import 'atlas.dart';
+import 'creation.dart';
+import 'pack.dart';
+
+/// A guided insertion writes all dependencies in a single undoable revision.
+extension Components on Pack {
+  Pack insertBiome(String region, String id, Foundation preset) {
+    if (!identifier.hasMatch(id)) {
+      throw const FormatException('Invalid biome key');
+    }
+    final path = 'biomes/$id.json', generator = 'generators/terrain/$id.json';
+    if (files.containsKey(path) || files.containsKey(generator)) {
+      throw StateError('Choose a key with no biome or terrain generator.');
+    }
+    final template =
+        (Creation(preset)
+              ..name = preset.title
+              ..key = 'sample')
+            .build();
+    final biome = template.read('biomes/starter.json');
+    final link = biome['generators'].first as Json;
+    final source = template.read('generators/${link["generator"]}.json');
+    link['generator'] = 'terrain/$id';
+    biome['name'] = id.replaceAll('_', ' ');
+    final parent = read(region);
+    final roots = parent.putIfAbsent('landBiomes', () => <dynamic>[]);
+    if (roots is! List) {
+      throw const FormatException('Region needs a land biome list');
+    }
+    if (!roots.contains(id)) roots.add(id);
+    return write(generator, source).write(path, biome).write(region, parent);
+  }
+
+  Pack attach(String parent, String asset) {
+    final owner = read(parent);
+    final kind = asset.split('/').first;
+    if (!files.containsKey(asset)) throw StateError('Missing $asset');
+    final key = asset.substring(kind.length + 1, asset.lastIndexOf('.'));
+    void add(String field, Object value) {
+      final list = owner.putIfAbsent(field, () => <dynamic>[]);
+      if (list is! List) throw FormatException('Expected a list for $field');
+      if (!list.contains(value)) list.add(value);
+    }
+
+    switch (kind) {
+      case 'caves':
+        add('caves', key);
+        owner['carvingEnabled'] = true;
+      case 'procedural':
+      case 'objects':
+        add('objects', {
+          'place': [kind == 'objects' ? key : 'procedural/$key'],
+          'chance': .1,
+          'density': 1,
+        });
+      case 'structures':
+        add('structures', {
+          'structures': [key],
+          'anchor': 'SURFACE',
+          'spacing': 32,
+          'separation': 8,
+        });
+      case 'spawners':
+        add('entitySpawners', key);
+      default:
+        throw FormatException('No placement for $kind');
+    }
+    return write(parent, owner);
+  }
+
+  Pack insertTree(String biome, String id, {required bool pine}) {
+    final path = 'procedural/trees/$id.json';
+    if (!identifier.hasMatch(id) || files.containsKey(path)) {
+      throw StateError('Choose an unused tree key.');
+    }
+    final draft = Creation(Foundation.overworld);
+    if (pine) {
+      draft.trunk = 'spruce_log';
+      draft.foliage = 'spruce_leaves';
+      draft.treeHeight = 14;
+      draft.branches = 9;
+    }
+    return write(path, draft.tree()).attach(biome, path);
+  }
+}

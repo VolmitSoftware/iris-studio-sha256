@@ -5,7 +5,7 @@ import 'package:iris_studio/atlas.dart';
 import 'package:test/test.dart';
 
 void main() {
-  final bytes = File('assets/VolmitAtlas.zip').readAsBytesSync();
+  final bytes = File('lib/assets/VolmitAtlas.zip').readAsBytesSync();
   final atlas = Atlas(bytes);
   test('rejects modified archives', () {
     expect(

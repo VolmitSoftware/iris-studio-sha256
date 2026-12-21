@@ -1,0 +1,11 @@
+name: iris_studio_web
+publish_to: none
+environment:
+  sdk: ^3.13.0
+dependencies:
+  iris_studio: {path: ../app}
+  arcane_ui_jaspr: 0.1.0-beta.1
+  jaspr: 0.23.5
+  web: ^1.1.1
+jaspr:
+  mode: client

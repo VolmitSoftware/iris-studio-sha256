@@ -172,13 +172,15 @@ class Health {
           final height = data['dimensionHeight'];
           if (height is Json) {
             final min = height['min'] ?? -64, max = height['max'] ?? 320;
+            final logical = data['logicalHeight'];
             if (min is! int ||
                 max is! int ||
                 min % 16 != 0 ||
                 max % 16 != 0 ||
                 min >= max ||
                 max - min > 4064 ||
-                (data['logicalHeight'] ?? max - min) > max - min) {
+                (logical != null &&
+                    (logical is! int || logical < 1 || logical > max - min))) {
               errors.add('$path has invalid build limits');
             }
           }
@@ -231,7 +233,11 @@ class Health {
         _scan(
           e.value,
           out,
-          e.key == 'region' && field == 'regions' ? 'regions' : e.key,
+          e.key == 'biome' && refs[field] == 'biomes'
+              ? field
+              : e.key == 'region' && field == 'regions'
+              ? 'regions'
+              : e.key,
         );
       }
     } else if (value is List) {

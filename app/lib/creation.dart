@@ -36,6 +36,7 @@ class Creation {
       spawns = false;
   int treeHeight = 8, branches = 5, spacing = 32;
   String trunk = 'oak_log', foliage = 'oak_leaves';
+  Map<String, String> surfaceState = {}, rockState = {};
   final biomes = <String, Foundation>{};
   final regions = <String>[];
   Uint8List? model;
@@ -45,6 +46,7 @@ class Creation {
       high = base.high,
       surface = base.surface;
   void preset(Foundation next) {
+    surfaceState = {};
     base = next;
     low = next.low;
     high = next.high;
@@ -90,7 +92,8 @@ class Creation {
       if (environment != 'NORMAL') 'environment': environment,
       if (!starter) 'landChance': base == Foundation.islands ? 0.29 : .68,
       if (scale != 1) 'continentZoom': scale,
-      if (rock != 'stone') 'rockPalette': palette(rock),
+      if (rock != 'stone' || rockState.isNotEmpty)
+        'rockPalette': palette(rock, rockState),
       if (rivers)
         'hydrology': {
           'enabled': true,
@@ -132,7 +135,9 @@ class Creation {
       final primary = entry.key == 'starter', kind = entry.value;
       add('biomes/${entry.key}', {
         'name': primary ? (starter ? 'Starter Plains' : base.title) : entry.key,
-        'layers': [palette(primary ? surface : kind.surface)],
+        'layers': [
+          primary ? palette(surface, surfaceState) : palette(kind.surface),
+        ],
         'generators': [
           {
             'generator': gen,
@@ -302,9 +307,9 @@ class Creation {
     ],
   };
 
-  static Json palette(String block) => {
+  static Json palette(String block, [Map<String, String> state = const {}]) => {
     'palette': [
-      {'block': 'minecraft:$block'},
+      {'block': 'minecraft:$block', if (state.isNotEmpty) 'data': state},
     ],
   };
 }

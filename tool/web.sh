@@ -1,0 +1,13 @@
+#!/usr/bin/env bash
+set -euo pipefail
+cd "$(dirname "$0")/../web"
+mkdir -p build
+dart compile js -O2 --no-source-maps web/main.dart -o build/main.js
+cp web/index.html build/
+{
+  printf 'window.volmitAtlas="'
+  base64 < ../app/lib/assets/VolmitAtlas.zip | tr -d '\r\n'
+  printf '";window.irisSchemas="'
+  base64 < ../app/lib/assets/schemas.zip | tr -d '\r\n'
+  printf '";\n'
+} >build/assets.js

@@ -1,0 +1,79 @@
+part of 'studio.dart';
+
+extension _Assistants on _Studio {
+  Widget assistant(String type) {
+    final keyValid = identifier.hasMatch(newKey);
+    void insert(Pack Function() build, String destination) {
+      try {
+        final next = build();
+        change(() => history!.edit(next));
+        newKey = '';
+        openResource(destination);
+      } catch (e) {
+        setState(() => message = e.toString());
+      }
+    }
+
+    final destinations = [
+      for (final file in pack.files.keys)
+        if (file.startsWith('objects/') && file.endsWith('.iob') ||
+            file.endsWith('.json') &&
+                [
+                  'caves',
+                  'spawners',
+                  'structures',
+                  'procedural',
+                ].contains(file.split('/').first))
+          file,
+    ]..sort();
+    return stack([
+      if (type == 'regions' || type == 'biomes') ...[
+        heading(type == 'regions' ? 'Create a land biome' : 'Grow a tree'),
+        TextInput(
+          label: type == 'regions' ? 'Biome key' : 'Tree key',
+          value: newKey,
+          onChanged: (v) => setState(() => newKey = v),
+        ),
+        if (type == 'regions')
+          bar([
+            for (final style in Foundation.values)
+              action(
+                style.title,
+                keyValid
+                    ? () => insert(
+                        () => pack.insertBiome(path, newKey, style),
+                        'biomes/$newKey.json',
+                      )
+                    : null,
+              ),
+          ])
+        else
+          bar([
+            for (final pine in [false, true])
+              action(
+                pine ? 'Tall spruce' : 'Branching oak',
+                keyValid
+                    ? () => insert(
+                        () => pack.insertTree(path, newKey, pine: pine),
+                        'procedural/trees/$newKey.json',
+                      )
+                    : null,
+              ),
+          ]),
+      ],
+      if (destinations.isNotEmpty) ...[
+        heading('Add a placement'),
+        TextInput(
+          label: 'Search models, caves and spawners',
+          value: placementQuery,
+          onChanged: (v) => setState(() => placementQuery = v),
+        ),
+        bar([
+          for (final dest
+              in destinations.where((p) => p.contains(placementQuery)).take(8))
+            action(dest, () => insert(() => pack.attach(path, dest), path)),
+        ]),
+      ],
+    ]);
+  }
+}

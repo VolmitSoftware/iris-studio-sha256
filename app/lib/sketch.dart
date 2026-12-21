@@ -56,9 +56,10 @@ WorldMap sketch(Pack pack, MapRequest r, int seed) {
     );
     return id;
   });
-  List<int> links(String kind, dynamic entries) {
-    if (entries is! List) return [];
-    final refs = <int>[];
+  _AssignmentPool links(String kind, dynamic entries) {
+    final refs = _AssignmentPool();
+    if (entries is! List) return refs;
+    final weighted = entries.any((v) => v is Json);
     for (final entry in entries) {
       final key = entry is String
           ? entry
@@ -67,10 +68,14 @@ WorldMap sketch(Pack pack, MapRequest r, int seed) {
           : null;
       if (key is! String || key.isEmpty) continue;
       final path = '$kind/$key.json';
-      final weight = entry is Json && entry['weight'] is num
-          ? (entry['weight'] as num).round().clamp(1, 100)
+      final rarity = numberOr(
+        read(path)['rarity'],
+        1,
+      ).clamp(1, kind == 'regions' ? 128 : 512);
+      final weight = entry is Json
+          ? numberOr(entry['weight'], 1).clamp(1, 1000)
           : 1;
-      refs.addAll(List.filled(weight, record(path)));
+      refs.add(record(path), weighted ? weight.toDouble() : 1 / rarity);
     }
     return refs;
   }
@@ -79,12 +84,17 @@ WorldMap sketch(Pack pack, MapRequest r, int seed) {
     'regions',
     r.region == null ? dimension['regions'] : [r.region],
   );
-  if (regions.isEmpty) regions.add(record(pack.dimension));
-  final land = <int, List<int>>{},
-      sea = <int, List<int>>{},
-      cave = <int, List<int>>{};
-  for (final id in regions.toSet()) {
+  if (regions.isEmpty) regions.add(record(pack.dimension), 1);
+  final land = <int, _AssignmentPool>{},
+      sea = <int, _AssignmentPool>{},
+      cave = <int, _AssignmentPool>{};
+  final scales = <int, Map<String, double>>{};
+  for (final id in regions.ids.toSet()) {
     final doc = read(labels[id]!.path);
+    scales[id] = {
+      for (final key in ['landBiomeZoom', 'seaBiomeZoom', 'caveBiomeZoom'])
+        key: numberOr(doc[key], 1).clamp(.01, 1000).toDouble(),
+    };
     land[id] = links('biomes', doc['landBiomes']);
     sea[id] = links('biomes', doc['seaBiomes']);
     cave[id] = links('biomes', doc['caveBiomes']);
@@ -107,7 +117,7 @@ WorldMap sketch(Pack pack, MapRequest r, int seed) {
     3: MapSubject(3, 0x408caa, 'water/pond', 'Pond'),
     4: MapSubject(4, 0x28608c, 'water/lake', 'Lake'),
   };
-  final threshold = number(dimension['landChance'], .68);
+  final threshold = number(dimension['landChance'], .625);
   int length(dynamic v) => v is List ? v.length : 0;
   final heights = <int, (double, double)>{};
   final load = <int, int>{};
@@ -140,8 +150,8 @@ WorldMap sketch(Pack pack, MapRequest r, int seed) {
         (point(i, j + 1) * (1 - a) + point(i + 1, j + 1) * a) * b;
   }
 
-  int pick(List<int> list, double v) =>
-      list[(v * list.length).floor().clamp(0, list.length - 1)];
+  final regionScale = number(dimension['regionZoom'], 1).clamp(.01, 1000);
+  final biomeScale = number(dimension['biomeZoom'], 1).clamp(.01, 1000);
   final prior = List.filled(n, -1);
   for (int j = 0; j < n; j++) {
     int left = -1;
@@ -151,7 +161,9 @@ WorldMap sketch(Pack pack, MapRequest r, int seed) {
       final detail = noise(x * 6, z * 6, 5);
       final u = x + .38 * noise(x * 2, z * 2, 4) + .06 * detail;
       final v = z + .31 * noise(x * 2, z * 2, 7) + .08 * detail;
-      final region = pick(regions, noise(u * .69, v * .69, 1));
+      final region = regions.pick(
+        noise(u * .69 / regionScale, v * .69 / regionScale, 1),
+      );
       final t = noise(u, v, 0);
       final ocean = t > threshold;
       final candidates = switch (r.layer) {
@@ -161,9 +173,15 @@ WorldMap sketch(Pack pack, MapRequest r, int seed) {
         _ => ocean ? sea[region]! : land[region]!,
       };
       final pool = candidates.isEmpty ? land[region]! : candidates;
+      final scaleKey = identical(pool, sea[region])
+          ? 'seaBiomeZoom'
+          : identical(pool, cave[region])
+          ? 'caveBiomeZoom'
+          : 'landBiomeZoom';
+      final localScale = biomeScale * scales[region]![scaleKey]!;
       final biome = r.layer == 'REGION' && r.region == null || pool.isEmpty
           ? region
-          : pick(pool, noise(u * 1.5, v * 1.5, 3));
+          : pool.pick(noise(u * 1.5 / localScale, v * 1.5 / localScale, 3));
       ids.setInt16(2 * (j * n + i), biome);
       final (min, max) = heights[biome]!;
       final altitude = min + (max - min) * noise(u * 2, v * 2, 9);
@@ -268,4 +286,28 @@ WorldMap sketch(Pack pack, MapRequest r, int seed) {
     r.layer == 'RIVER' ? features : labels,
     exact: false,
   );
+}
+
+class _AssignmentPool {
+  final ids = <int>[];
+  final stops = <double>[];
+  bool get isEmpty => ids.isEmpty;
+  void add(int id, double weight) {
+    ids.add(id);
+    stops.add((stops.lastOrNull ?? 0) + weight);
+  }
+
+  int pick(double value) {
+    final point = value * stops.last;
+    int lo = 0, hi = ids.length - 1;
+    while (lo < hi) {
+      final mid = (lo + hi) ~/ 2;
+      if (point < stops[mid]) {
+        hi = mid;
+      } else {
+        lo = mid + 1;
+      }
+    }
+    return ids[lo];
+  }
 }

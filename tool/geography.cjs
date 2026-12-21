@@ -1,0 +1,84 @@
+const {chromium}=require('playwright');
+const {pathToFileURL}=require('node:url');
+const {resolve}=require('node:path');
+const {execFileSync}=require('node:child_process');
+const assert=require('node:assert/strict');
+
+async function main(){
+  const browser=await chromium.launch({executablePath:process.env.BROWSER});
+  const page=await browser.newPage({offline:true,viewport:{width:1440,height:912}});
+  const errors=[];
+  page.on('pageerror',e=>errors.push(e.message));
+  page.setDefaultTimeout(6500);
+  const click=name=>page.getByRole('button',{name,exact:true}).last().click();
+  const fill=(name,v)=>page.getByLabel(name,{exact:true}).last().fill(v);
+  const submit=async(name,v)=>{
+    const input=page.locator('input[name="'+name+'"]').first();
+    await input.fill(v);
+    await input.press('Enter');
+  };
+  try{
+    await page.goto(pathToFileURL(resolve('build/hosting/index.html')).href);
+    await click('Create dimension');
+    await fill('Dimension name','Amber Hills');
+    await click('Foundation');
+    await click('Standard Overworld');
+    await click('Review');
+    await click('Create project');
+    await click('Geography');
+    await submit('regionZoom','1.4');
+    await click('Create region');
+    await fill('Region name','Northern range');
+    await fill('Region key','north');
+    await click('Polar');
+    await click('Add region');
+    await click('Create biome');
+    await click('Tundra');
+    await fill('Biome name','Frost pines');
+    await fill('Biome key','pines');
+    await click('Choose Underground');
+    await click('Crystal vaults');
+    await page.screenshot({path:'build/biome-creation.png'});
+    await click('Create biome');
+    await submit('Terrain 1 max','108');
+    await click('Add ground cover');
+    await click('Mushrooms');
+    await submit('Cover 1 chance','0.03');
+    await click('Rotate sketch');
+    await page.screenshot({path:'build/biome-landscape.png'});
+    await click('regions/north.json');
+    await submit('landBiomes 2 weight','4');
+    await page.screenshot({path:'build/region-landscape.png'});
+    await click('Create biome');
+    await click('Meadow');
+    await fill('Biome name','Amber meadow');
+    await fill('Biome key','amber');
+    await click('Create biome');
+    await click('regions/north.json');
+    await click('Move up landBiomes 3');
+    await click('dimensions/amber-hills.json');
+    await submit('regions 2 weight','2');
+    await page.screenshot({path:'build/dimension-landscape.png'});
+    await click('Export dimension');
+    const download=page.waitForEvent('download');
+    await click('Save ZIP');
+    await (await download).saveAs('build/amber-hills.zip');
+    const read=path=>JSON.parse(execFileSync('unzip',['-p','build/amber-hills.zip','amber-hills/'+path+'.json'],{encoding:'utf8'}));
+    const dim=read('dimensions/amber-hills');
+    assert.equal(dim.regionZoom,1.4);
+    assert.deepEqual(dim.regions,['starter',{region:'north',weight:2}]);
+    assert.deepEqual(read('regions/north').landBiomes,['starter','amber',{biome:'pines',weight:4}]);
+    assert.equal(read('regions/north').hydrologyPolicy.rainfall,.4);
+    const pines=read('biomes/pines');
+    assert.equal(pines.generators[0].max,108);
+    assert.equal(pines.decorators[0].chance,.03);
+    assert.deepEqual(pines.objects[0].place,['procedural/biomes/pines']);
+    assert.deepEqual(pines.caves,['biomes/pines']);
+    assert.deepEqual(errors,[]);
+    console.log('Verified linked region and biomes, terrain, climate, vegetation, caves and weighted assignments.');
+  }catch(e){
+    console.error(errors,(await page.locator('body').innerText()).slice(-1400));
+    throw e;
+  }finally{await browser.close();}
+}
+main().catch(e=>{console.error(e);process.exitCode=1;});

@@ -143,7 +143,7 @@ class PaletteSample {
             final pick = random.nextInt(item.blocks.last.$1);
             final block = item.blocks.firstWhere((row) => row.$1 > pick).$2;
             counts[block] = (counts[block] ?? 0) + 1;
-            if (depth == 0 || x == 21 || z == 13) {
+            if (depth == 0 || x == 21 || x == 0 || z == 13 || z == 0) {
               model.voxels.add((x: x, y: -depth, z: z, block: block));
             }
           }

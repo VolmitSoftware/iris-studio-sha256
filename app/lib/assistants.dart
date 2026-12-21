@@ -16,13 +16,15 @@ extension _Assistants on _Studio {
 
     final destinations = [
       for (final file in pack.files.keys)
-        if (file.startsWith('objects/') && file.endsWith('.iob') ||
+        if (type != 'dimensions' &&
+                file.startsWith('objects/') &&
+                file.endsWith('.iob') ||
             file.endsWith('.json') &&
                 [
                   'caves',
                   'spawners',
                   'structures',
-                  'procedural',
+                  if (type != 'dimensions') 'procedural',
                 ].contains(file.split('/').first))
           file,
     ]..sort();

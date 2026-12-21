@@ -1,6 +1,7 @@
 part of 'studio.dart';
 
 const _toolTypes = {
+  'Geography': ['dimensions', 'regions', 'biomes'],
   'Palettes': [
     'biomes',
     'dimensions',
@@ -22,88 +23,6 @@ const _toolTypes = {
   'Object designer': ['procedural'],
   'Jigsaw replay': ['structures'],
   'Jigsaw connections': ['jigsaw-pieces', 'jigsaw-pools', 'structures'],
-};
-
-const _designGroups = <String, List<String>>{
-  'dimensions': [
-    'dimensionHeight',
-    'fluidHeight',
-    'environment',
-    'regions',
-    'regionStyle',
-    'continentalStyle',
-    'continentZoom',
-    'landChance',
-    'rockPalette',
-    'fluidPalette',
-    'hydrology',
-    'caves',
-    'structures',
-    'entitySpawners',
-  ],
-  'biomes': [
-    'layers',
-    'seaLayers',
-    'caveCeilingLayers',
-    'generators',
-    'derivative',
-    'color',
-    'proceduralObjects',
-    'objects',
-    'decorators',
-    'deposits',
-    'structures',
-    'entitySpawners',
-  ],
-  'regions': [
-    'landBiomes',
-    'seaBiomes',
-    'shoreBiomes',
-    'caveBiomes',
-    'hydrologyPolicy',
-    'deposits',
-    'objects',
-    'structures',
-  ],
-  'generators': [
-    'seed',
-    'zoom',
-    'interpolator',
-    'composite',
-    'cliffHeightGenerator',
-  ],
-  'caves': [
-    'depth',
-    'surfaceClearance',
-    'cavern',
-    'tunnel',
-    'gallery',
-    'profile',
-  ],
-  'procedural': [
-    'variants',
-    'materials',
-    'parts',
-    'decorations',
-    'leafDecay',
-    'rootRole',
-    'canopyRole',
-  ],
-  'jigsaw-pieces': ['object', 'connectors'],
-  'jigsaw-pools': ['pieces', 'fallback'],
-  'structures': ['startPool', 'maxDepth', 'maxSizeChunks', 'startJigsawName'],
-  'spawners': ['spawns', 'maxEntitiesPerChunk', 'group', 'timeBlock'],
-  'entities': [
-    'type',
-    'surface',
-    'loot',
-    'attributes',
-    'mainHand',
-    'passengers',
-  ],
-  'loot': ['loot', 'minPicked', 'maxPicked', 'maxTries'],
-  'expressions': ['variables', 'functions', 'expression'],
-  'image-maps': ['source', 'type', 'sampling', 'colors', 'mask'],
 };
 
 extension _Design on _Studio {
@@ -214,6 +133,9 @@ extension _Design on _Studio {
   }
 
   Widget design(double w, double h, Json doc) {
+    if (_toolTypes['Geography']!.contains(fileType)) {
+      return geographyDesigner(w, h, doc);
+    }
     if (_toolTypes['Entities and loot']!.contains(fileType)) {
       return populationDesigner(w, h, doc);
     }
@@ -228,77 +150,7 @@ extension _Design on _Studio {
     if (fileType == 'generators' || fileType == 'expressions') {
       return noiseDesigner(w, h, doc);
     }
-    final cursor = _Cursor(this, doc);
-    final keys = (_designGroups[fileType] ?? []).where(
-      cursor.available.containsKey,
-    );
-    return scroll(
-      inset(
-        stack([
-          if (['biomes', 'regions', 'dimensions'].contains(fileType))
-            bar([action('Edit hydrology', () => openTool('Hydrology'))]),
-          if (fileType == 'biomes' || fileType == 'dimensions')
-            bar([
-              action('Edit material layers', () {
-                final current = path;
-                openTool('Palettes');
-                selectToolFile(current);
-              }, primary: true),
-            ]),
-          if (doc['layers'] is List) ...[
-            heading('Surface layers'),
-            for (final (i, layer) in (doc['layers'] as List).indexed)
-              if (layer is Map && layer['palette'] is List)
-                bar([
-                  tool('Layer ${i + 1}', () => jump(['layers', i])),
-                  for (final (j, item) in (layer['palette'] as List).indexed)
-                    if (item is Json && item['block'] is String)
-                      _Press(
-                        item['block'],
-                        () => jump(['layers', i, 'palette', j]),
-                        height: 46,
-                        child: blockIcon(item['block'], 42),
-                      ),
-                ]),
-          ],
-          heading('${words(fileType)} settings'),
-          for (final key in keys)
-            rowItem(
-              key,
-              () {
-                if (tab == 'Tool') openResource(path);
-                if (doc[key] is List || doc[key] is Json) {
-                  jump([key]);
-                } else if (!doc.containsKey(key)) {
-                  setState(() => pane = 'Settings');
-                  chooseProperty(cursor, key, cursor.choices(key).first);
-                } else {
-                  setState(() {
-                    pane = 'Settings';
-                    filter = key;
-                    selectedKey = key;
-                  });
-                }
-              },
-              text: words(key),
-              trailing: SizedBox(
-                width: math.min(220, w * .4),
-                child: label(
-                  doc.containsKey(key) ? summary(doc[key]) : 'Add',
-                  size: 12,
-                  muted: true,
-                ),
-              ),
-            ),
-          if (['regions', 'biomes', 'dimensions'].contains(fileType)) ...[
-            rule(),
-            assistant(fileType),
-          ],
-        ], gap: 5),
-      ),
-      h,
-      id: 'design-$path',
-    );
+    return inset(hint('Open this file in Settings.'));
   }
 
   void jump(List<dynamic> trail) {

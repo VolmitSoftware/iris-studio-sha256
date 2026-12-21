@@ -11,6 +11,7 @@ const _views = [
   _View('World', 'Height', 'height', '3'),
   _View('World', 'Rivers', 'rivers', '4'),
   _View('World', '3D world', 'world-3d', '5'),
+  _View('World', 'Geography', 'regions', '9'),
   _View('Biome layers', 'Land biomes', 'land-biomes', '6'),
   _View('Biome layers', 'Sea biomes', 'sea-biomes', '7'),
   _View('Biome layers', 'Cave land', 'cave-biomes', '8'),

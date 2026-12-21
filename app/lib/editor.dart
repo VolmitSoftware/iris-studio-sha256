@@ -876,6 +876,7 @@ extension _Editor on _Studio {
                 primary: true,
               ),
               action('New resource', () => newResource()),
+              action('Geography', () => showView('Geography')),
               action('My templates', () => templateLibrary()),
               action('Pack references', () => navigateReferences()),
               action('History', () => navigate('History')),

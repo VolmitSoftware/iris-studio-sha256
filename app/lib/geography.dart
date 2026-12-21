@@ -1,0 +1,298 @@
+import 'dart:math' as math;
+
+import 'atlas.dart';
+import 'caves.dart';
+import 'components.dart';
+import 'creation.dart';
+import 'materials.dart';
+import 'noise.dart';
+import 'pack.dart';
+import 'preview.dart';
+import 'recipes.dart';
+
+import 'water.dart';
+
+const terrainShapes = <String, (int, int, String?)>{
+  'Rolling hills': (3, 32, null),
+  'Mountain range': (18, 136, 'Ridges'),
+  'Mesa': (12, 68, 'Eroded cliffs'),
+  'Coastal cliffs': (-7, 56, 'Eroded cliffs'),
+  'Dunes': (4, 24, 'Dunes'),
+  'River valley': (-5, 22, 'Valleys'),
+  'Low meadow': (2, 6, null),
+};
+const groundCover = <String, (double, List<String>)>{
+  'Wildflowers': (.15, ['poppy', 'allium', 'dandelion', 'azure_bluet']),
+  'Forest ferns': (.24, ['fern', 'short_grass']),
+  'Mushrooms': (.12, ['brown_mushroom', 'red_mushroom']),
+  'Desert scrub': (.055, ['dead_bush']),
+  'Meadow grass': (.34, ['short_grass']),
+  'Crimson roots': (.18, ['crimson_roots', 'crimson_fungus']),
+};
+Json coverRecipe(String name) {
+  final (chance, flowers) = groundCover[name]!;
+  return {
+    'chance': chance,
+    'palette': [
+      for (final flower in flowers) {'block': 'minecraft:$flower'},
+    ],
+  };
+}
+
+const climates = <String, (double, double)>{
+  'Temperate': (1, 1),
+  'Tropical': (1.65, 2.3),
+  'Polar': (.4, .25),
+  'Arid': (.11, .16),
+  'Volcanic': (.05, 0),
+};
+Json climatePolicy(String name) {
+  final (rain, ponds) = climates[name]!;
+  return {'rainfall': rain, 'pondDensity': ponds};
+}
+
+class BiomePlan {
+  String id = '',
+      name = '',
+      terrain = 'Rolling hills',
+      surface = 'Forest floor',
+      climate = 'Temperate',
+      derivative = 'minecraft:forest',
+      vegetation = 'Branching oak',
+      cover = 'Forest ferns',
+      cave = 'None';
+  String region;
+  BiomePlan(this.region);
+
+  void preset(String title) {
+    final (shape, material, weather, biome, tree, plants) = presets[title]!;
+    terrain = shape;
+    surface = material;
+    climate = weather;
+    derivative = 'minecraft:$biome';
+    vegetation = tree;
+    cover = plants;
+  }
+
+  static const presets = {
+    'Forest': (
+      'Rolling hills',
+      'Forest floor',
+      'Temperate',
+      'forest',
+      'Branching oak',
+      'Forest ferns',
+    ),
+    'Meadow': (
+      'Low meadow',
+      'Forest floor',
+      'Temperate',
+      'meadow',
+      'None',
+      'Wildflowers',
+    ),
+    'Swamp': (
+      'River valley',
+      'Forest floor',
+      'Tropical',
+      'swamp',
+      'Mangrove',
+      'Mushrooms',
+    ),
+    'Jungle': (
+      'Coastal cliffs',
+      'Forest floor',
+      'Tropical',
+      'jungle',
+      'Jungle giant',
+      'Forest ferns',
+    ),
+    'Tundra': (
+      'Mountain range',
+      'Glacial shelf',
+      'Polar',
+      'snowy_plains',
+      'Tall spruce',
+      'None',
+    ),
+    'Badlands': (
+      'Mesa',
+      'Sandstone',
+      'Arid',
+      'badlands',
+      'None',
+      'Desert scrub',
+    ),
+    'Ash fields': (
+      'Mountain range',
+      'Volcanic stone',
+      'Volcanic',
+      'basalt_deltas',
+      'Basalt spires',
+      'None',
+    ),
+  };
+  String get biomePath => 'biomes/$id.json';
+  String get generatorPath => 'generators/terrain/$id.json';
+  String get treePath => 'procedural/biomes/$id.json';
+  String get cavePath => 'caves/biomes/$id.json';
+  List<String> get files => [
+    biomePath,
+    generatorPath,
+    if (vegetation != 'None') treePath,
+    if (cave != 'None') cavePath,
+  ];
+  String? error(Pack source) {
+    if (!identifier.hasMatch(id)) {
+      return 'Use lowercase letters, numbers, underscores or hyphens.';
+    }
+    if (name.trim().length < 2) {
+      return 'Choose a biome name with at least two characters.';
+    }
+    if (!source.files.containsKey(region) || !region.startsWith('regions/')) {
+      return 'Choose a region for this biome.';
+    }
+    for (final key in files) {
+      if (source.files.containsKey(key)) return '$key already exists.';
+    }
+    final root = source.read(source.dimension);
+    final range = root['dimensionHeight'], water = root['fluidHeight'] ?? 63;
+    final (low, high, _) = terrainShapes[terrain]!;
+    if (range is Json &&
+        water is num &&
+        (water + low < (range['min'] ?? -64) ||
+            water + high >= (range['max'] ?? 320))) {
+      return 'This terrain goes outside the dimension height. Choose a different shape.';
+    }
+    return null;
+  }
+
+  Pack build(Pack source) {
+    final issue = error(source);
+    if (issue != null) throw FormatException(issue);
+    var next = source.insertBiome(region, id, Foundation.overworld);
+    final biome = next.read(biomePath), gen = next.read(generatorPath);
+    final (low, high, noise) = terrainShapes[terrain]!;
+    if (noise != null) gen['composite'] = noiseTemplates[noise];
+    biome.addAll({
+      'name': name.trim(),
+      'layers': materialLayers(surface),
+      'derivative': derivative,
+      'vanillaDerivative': derivative,
+      'hydrologyPolicy': climatePolicy(climate),
+      if (cover != 'None') 'decorators': [coverRecipe(cover)],
+    });
+    biome['generators'].first.addAll({'min': low, 'max': high});
+    next = next.write(biomePath, biome).write(generatorPath, gen);
+    if (vegetation != 'None') {
+      next = next
+          .write(treePath, recipeTemplate(vegetation))
+          .attach(biomePath, treePath);
+    }
+    if (cave != 'None') {
+      next = next
+          .write(cavePath, caveTemplates[cave]!)
+          .placeCave(cavePath, biomePath);
+      final dimension = next.read(next.dimension)..['carvingEnabled'] = true;
+      next = next.write(next.dimension, dimension);
+    }
+    return next;
+  }
+}
+
+extension Geography on Pack {
+  String? firstLandBiome(String dimension) {
+    final regions = read(dimension)['regions'];
+    if (regions is! List) return null;
+    for (final item in regions) {
+      final key = item is Json ? item['region'] : item;
+      final path = 'regions/$key.json';
+      if (!files.containsKey(path)) continue;
+      try {
+        final pool = read(path)['landBiomes'];
+        if (pool is! List) continue;
+        for (final member in pool) {
+          final name = member is Json ? member['biome'] : member;
+          if (name is String && files.containsKey('biomes/$name.json')) {
+            return name;
+          }
+        }
+      } on FormatException {
+        continue;
+      }
+    }
+    return null;
+  }
+
+  Pack addRegion(
+    String dimension,
+    String id,
+    String name,
+    String climate,
+    String biome,
+  ) {
+    final dest = 'regions/$id.json';
+    if (!identifier.hasMatch(id) ||
+        name.trim().length < 2 ||
+        files.containsKey(dest)) {
+      throw const FormatException('Enter a region name and an unused key.');
+    }
+    if (!files.containsKey('biomes/$biome.json')) {
+      throw const FormatException('Choose an existing biome.');
+    }
+    return write(dest, {
+      'name': name.trim(),
+      'landBiomes': [biome],
+      'hydrologyPolicy': climatePolicy(climate),
+    }).attach(dimension, dest);
+  }
+}
+
+Model biomeSketch(Pack pack, Json doc, int seed) {
+  final layers = layersFor(doc, 'layers');
+  final ground = PaletteSample(pack, layers, seed).model;
+  final rng = math.Random(seed);
+  final placements = doc['objects'];
+  final recipes = objectOrEmpty(doc['proceduralObjects'])['recipes'];
+  final decorators = doc['decorators'];
+  if (decorators is List) {
+    for (final row in decorators.whereType<Json>()) {
+      final palette = row['palette'];
+      if (palette is! List || palette.isEmpty) continue;
+      final chance = numberOr(row['chance'], .1).clamp(0, 1);
+      for (int x = 0; x < 22; x++) {
+        for (int z = 0; z < 14; z++) {
+          if (rng.nextDouble() >= chance) continue;
+          final pick = palette[rng.nextInt(palette.length)];
+          if (pick is Json && pick['block'] is String) {
+            ground.voxels.add((x: x, y: 1, z: z, block: blockWithState(pick)));
+          }
+        }
+      }
+    }
+  }
+  for (final collection in [recipes, placements]) {
+    if (collection is! List) continue;
+    for (final row in collection.whereType<Json>()) {
+      final keys = row['place'];
+      if (keys is! List) continue;
+      for (final key in keys.whereType<String>()) {
+        final file = '${key.split("#").first}.json';
+        if (!file.startsWith('procedural/') || !pack.files.containsKey(file)) {
+          continue;
+        }
+        final tree = Growth(pack, Recipe(pack.read(file)), seed, 0).model();
+        for (final v in tree.voxels) {
+          ground.voxels.add((
+            x: v.x + 11,
+            y: v.y + 1,
+            z: v.z + 7,
+            block: v.block,
+          ));
+        }
+        return ground;
+      }
+    }
+  }
+  return ground;
+}

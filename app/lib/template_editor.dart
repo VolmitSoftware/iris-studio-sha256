@@ -14,7 +14,7 @@ extension _Templates on _Studio {
       return sketch(
         source,
         MapRequest(
-          'Biomes',
+          'BIOME',
           region: item.project ? null : item.key,
           size: 96,
           scale: 12,

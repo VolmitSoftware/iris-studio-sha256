@@ -41,3 +41,9 @@ cp build/schemas.zip app/lib/assets/schemas.zip
 ```
 
 The project model preserves original bytes for untouched files. Editing a JSON resource serializes that document again. The web client uses IndexedDB and browser storage limits apply. Export a ZIP for a portable copy. Local validation checks common references and height settings. Test generation with the target Iris version before using an export in a world.
+
+## Build workflow
+
+The GitHub Actions workflow builds the web and macOS archives, validates the browser export with the bundled Iris engine, and creates a draft release on successful branch pushes. The build jobs use read-only tokens. Only the draft job receives release write access. The macOS job needs read access to the Iris and VolmLib repositories. Set repository variables `IRIS_REF` and `VOLMLIB_REF` to compatible revisions to override their default `master` branches.
+
+Set `IRIS_MODEL` to a local `.iob` path when running the browser check to include fixed-model import and jigsaw placement. The ordinary check includes terrain, additional regions and biomes, block states, caves, trees, hydrology, entities, spawners and loot.

@@ -19,6 +19,13 @@ async function check() {
     await fill('Dimension name','Test Valley');
     await click('Foundation');
     await click('Rolling hills');
+    await click('World settings');
+    await fill('Sea level','66');
+    await click('Geography');
+    await fill('High offset','48');
+    await click('Regions');
+    await fill('Region identifier','uplands');
+    await click('Add region');
     await click('Biomes');
     await fill('Biome identifier','autumn');
     await click('Frozen');
@@ -29,10 +36,21 @@ async function check() {
     await click('oak log');
     await click('x');
     await click('Use block');
+    await click('Water');
+    await click('Rivers, ponds and lakes');
     await click('Underground');
     await click('Caverns with stone pillars');
     await click('Vegetation');
     await click('Procedural trees');
+    await click('Poppies');
+    await click('Structures');
+    if (process.env.IRIS_MODEL) {
+      const chooser = page.waitForEvent('filechooser');
+      await click('Import a fixed model (.iob)');
+      await (await chooser).setFiles(resolve(process.env.IRIS_MODEL));
+      await click('Build a jigsaw structure');
+    }
+    await click('Night spawner with zombie drops');
     await click('Review');
     await click('Create project');
     await click('World settings');

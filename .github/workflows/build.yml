@@ -1,0 +1,133 @@
+name: Iris Studio
+on:
+  push:
+    branches: ['**']
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  browser:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: dart-lang/setup-dart@v1
+        with:
+          sdk: 3.13.7
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - name: Analyze and test
+        run: |
+          (cd app && dart pub get --enforce-lockfile && dart analyze && dart test)
+          (cd web && dart pub get --enforce-lockfile && dart analyze)
+      - name: Build offline client and exercise pack export
+        run: |
+          tool/web.sh
+          npm install --prefix build/playwright --no-save playwright@1.58.2
+          build/playwright/node_modules/.bin/playwright install --with-deps chromium
+          NODE_PATH="$PWD/build/playwright/node_modules" node tool/browser.cjs
+          (cd web/build && zip ../../iris-studio-web.zip index.html main.js assets.js)
+      - uses: actions/upload-artifact@v4
+        with:
+          name: web
+          path: iris-studio-web.zip
+          if-no-files-found: error
+      - uses: actions/upload-artifact@v4
+        with:
+          name: sample
+          path: build/browser.zip
+          if-no-files-found: error
+
+  macos:
+    runs-on: macos-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          path: iris-studio
+          persist-credentials: false
+      - uses: actions/checkout@v4
+        with:
+          repository: VolmitSoftware/Iris
+          ref: ${{ vars.IRIS_REF || 'master' }}
+          path: Iris
+          persist-credentials: false
+      - uses: actions/checkout@v4
+        with:
+          repository: VolmitSoftware/VolmLib
+          ref: ${{ vars.VOLMLIB_REF || 'master' }}
+          path: VolmLib
+          persist-credentials: false
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '25'
+      - uses: subosito/flutter-action@v2
+        with:
+          flutter-version: 3.47.9
+          channel: stable
+      - name: Resolve locked packages and build Iris
+        working-directory: iris-studio
+        run: |
+          (cd desktop && flutter pub get --enforce-lockfile && dart analyze)
+          ../Iris/gradlew -p ../Iris :probe:installDist
+          tool/engine.sh
+      - name: Build, check and package desktop
+        working-directory: iris-studio
+        run: |
+          tool/macos.sh
+          app=$(cat build/app-path)
+          IRIS_STUDIO_CHECK=1 "$app/Contents/MacOS/iris_studio_desktop"
+          ditto -c -k --keepParent "$app" iris-studio-macos.zip
+      - uses: actions/upload-artifact@v4
+        with:
+          name: macos
+          path: iris-studio/iris-studio-macos.zip
+          if-no-files-found: error
+
+  validate:
+    needs: [browser, macos]
+    runs-on: macos-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@v4
+        with:
+          name: macos
+      - uses: actions/download-artifact@v4
+        with:
+          name: sample
+          path: build
+      - name: Load browser export in the bundled engine
+        run: |
+          ditto -x -k iris-studio-macos.zip build
+          echo "$PWD/build/Iris Studio.app/Contents/Resources/engine" > build/engine-path
+          tool/verify-export.sh
+
+  draft:
+    if: github.event_name == 'push'
+    needs: validate
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: web
+      - uses: actions/download-artifact@v4
+        with:
+          name: macos
+      - name: Create draft for this push
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release create "studio-$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT" \
+            --repo "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" --draft \
+            --title "Iris Studio · $GITHUB_REF_NAME · ${GITHUB_SHA:0:8}" \
+            --notes "Local authoring builds for $GITHUB_SHA. The macOS application is ad hoc signed." \
+            iris-studio-web.zip iris-studio-macos.zip

@@ -283,7 +283,6 @@ extension _WizardPreview on _Studio {
         if (f.startsWith('biomes/')) f,
     ].length;
     final regions = d.regions.length + 1 + d.habitats.length;
-    final count = source == null ? d.biomes.length + 1 : names;
     return stack([
       Row(
         children: [
@@ -357,11 +356,12 @@ extension _WizardPreview on _Studio {
           ),
         ]),
       rule(),
-      label(d.base.title, bold: true),
+      if (d.name.isNotEmpty) label(d.base.title, bold: true),
       hint('Y ${d.floor} to ${d.ceiling - 1}   /   Sea Y ${d.sea}'),
-      hint(
-        '$regions ${regions == 1 ? "region" : "regions"}   /   $count ${count == 1 ? "biome" : "biomes"}',
-      ),
+      if (source != null)
+        hint(
+          '$regions ${regions == 1 ? "region" : "regions"}   /   $names ${names == 1 ? "biome" : "biomes"}',
+        ),
       if (step == 0) ...[
         label('packs/${d.key.isEmpty ? "…" : d.key}/', mono: true, size: 12),
         for (final f in [

@@ -14,6 +14,10 @@ class RegionVolume {
   final List<String> palette;
   final Uint32List _runs, _offsets;
   late final int width = chunks * 16;
+  int get regionX => x ~/ chunks;
+  int get regionZ => z ~/ chunks;
+  bool containsChunk(int chunkX, int chunkZ) =>
+      chunkX >= x && chunkX < x + chunks && chunkZ >= z && chunkZ < z + chunks;
   late final _air = Uint8List.fromList([
     for (final id in palette) isAir(id) ? 1 : 0,
   ]);
@@ -286,7 +290,7 @@ class RegionRenderer {
     return -1;
   }
 
-  /// Refine the last full slice without traversing the volume again. Yield
+  /// Refine the last full slice from its cached column cursors. Yield
   /// between strips so a change of level, template or camera can cancel it.
   Future<Pixels?> detail(
     Pixels base,
@@ -305,61 +309,110 @@ class RegionRenderer {
       return null;
     }
     final result = Pixels(width, height);
-    // Behind translucent leaves and fluids retain the opaque terrain from the
-    // fast pass. Work in strips to allow cancellation before publishing.
-    for (int y = 0; y < base.height; y++) {
-      if (y % 64 == 0) {
-        await Future<void>.delayed(Duration.zero);
-        if (!current()) return null;
-      }
-      final offset = y * scale * width;
-      for (int x = 0; x < base.width; x++) {
-        final color = base.rgba[y * base.width + x];
-        for (int j = 0; j < scale; j++) {
-          result.rgba[offset + x * scale + j] = color;
-        }
-      }
-      for (int j = 1; j < scale; j++) {
-        final start = offset + j * width;
-        result.rgba.setRange(start, start + width, result.rgba, offset);
-      }
-    }
     final runs = area._runs, air = area._air;
     final tiles = List<Uint32List?>.filled(area.palette.length, null);
+    final open = Uint8List.fromList(air);
+    final water = Uint8List(area.palette.length);
+    final terraces = <int, List<Uint32List>>{};
     final clock = Stopwatch()..start();
+    for (int id = 0; id < tiles.length; id++) {
+      if (air[id] != 0) continue;
+      if (clock.elapsedMilliseconds >= 7) {
+        await Future<void>.delayed(Duration.zero);
+        if (!current()) return null;
+        clock.reset();
+      }
+      final name = area.palette[id];
+      final tile = _sprites.tile(name, turn, scale * 2);
+      tiles[id] = tile;
+      // A cube occupies three quarters of its projected sprite. Cutout
+      // foliage, slabs and fluids leave the block behind them visible.
+      if (tile.where((p) => p >>> 24 == 255).length < 3 * scale * scale) {
+        open[id] = 1;
+      }
+      final material = name.split('[').first.split(':').last;
+      if (material == 'water') water[id] = 1;
+      if (material == 'grass_block' && !name.contains('snowy=true')) {
+        terraces[id] = _sprites.grassFaces(tile, scale);
+      }
+    }
+
+    // Continue the grass texture down a single step onto grass. Check the
+    // actual neighbour below flowers and leaves, even under a tree canopy.
+    // A cliff, cut edge or bare dirt block retains its own texture.
+    bool grassBelow(int i, int y) {
+      if (y < 0 || _levels[i] < y) return false;
+      int run = _visible[i];
+      while ((runs[run] & 65535) > y) {
+        run--;
+      }
+      return terraces.containsKey(runs[run] >>> 16);
+    }
+
+    // Sweep the actual solid spans in this column and its two camera-facing
+    // neighbours. Jump past buried intervals, but keep every exposed layer
+    // under canopies, bridges, plants and overhangs. Paint back to front.
+    final layers = Uint32List(area.height);
     for (int x = 0; x < n; x++) {
-      if (clock.elapsedMilliseconds >= 6) {
+      if (clock.elapsedMilliseconds >= 7) {
         await Future<void>.delayed(Duration.zero);
         if (!current()) return null;
         clock.reset();
       }
       for (int z = 0; z < n; z++) {
-        final i = x * n + z, y = _levels[i];
-        if (y < 0) continue;
-        final a = z + 1 < n ? _levels[i + 1] : -1;
-        final b = x + 1 < n ? _levels[i + n] : -1;
-        final bottom = math.max(0, math.min(y - 1, math.min(a, b)));
-        int index = _visible[i];
-        while ((runs[index] & 65535) > bottom) {
-          index--;
+        final i = x * n + z;
+        int level = _levels[i];
+        if (level < 0) continue;
+        final south = z + 1 < n ? _levels[i + 1] : -1;
+        final east = x + 1 < n ? _levels[i + n] : -1;
+        int index = _visible[i], count = 0;
+        int a = south < 0 ? 0 : _visible[i + 1];
+        int b = east < 0 ? 0 : _visible[i + n];
+        bool top = true;
+        while (level >= 0) {
+          while ((runs[index] & 65535) > level) {
+            index--;
+          }
+          final entry = runs[index], id = entry >>> 16;
+          if (air[id] != 0) {
+            top = true;
+            level = (entry & 65535) - 1;
+            continue;
+          }
+          if (!top && level <= south && level <= east) {
+            while ((runs[a] & 65535) > level) {
+              a--;
+            }
+            while ((runs[b] & 65535) > level) {
+              b--;
+            }
+            final l = runs[a], r = runs[b];
+            final lId = l >>> 16, rId = r >>> 16;
+            final fluid = water[id] != 0;
+            if ((open[lId] == 0 || fluid && water[lId] != 0) &&
+                (open[rId] == 0 || fluid && water[rId] != 0)) {
+              level =
+                  math.max(entry & 65535, math.max(l & 65535, r & 65535)) - 1;
+              top = fluid && level < (entry & 65535);
+              continue;
+            }
+          }
+          layers[count++] = (id << 16) | level;
+          top = open[id] != 0 && (water[id] == 0 || level == (entry & 65535));
+          level--;
         }
         final left = (n + 1 + x - z) * scale;
         final row = _origin * scale + ((x + z - 1) * scale ~/ 2);
-        for (int level = bottom; level <= y; level++) {
-          while (index < _visible[i] && (runs[index + 1] & 65535) <= level) {
-            index++;
+        while (count > 0) {
+          final layer = layers[--count];
+          final id = layer >>> 16, y = layer & 65535;
+          var sprite = tiles[id]!;
+          if (terraces[id] case final faces?) {
+            final leftGrass = z + 1 < n && grassBelow(i + 1, y - 1);
+            final rightGrass = x + 1 < n && grassBelow(i + n, y - 1);
+            sprite = faces[(leftGrass ? 1 : 0) | (rightGrass ? 2 : 0)];
           }
-          var id = runs[index] >>> 16;
-          if (air[id] != 0) {
-            id = _through(x, z, level, n, 1);
-            if (id < 0) continue;
-          }
-          final tile = tiles[id] ??= _sprites.tile(
-            area.palette[id],
-            turn,
-            scale * 2,
-          );
-          result.blit(tile, scale * 2, left, row - level * scale);
+          result.blit(sprite, scale * 2, left, row - y * scale);
         }
       }
     }
@@ -372,16 +425,64 @@ class _Sprites {
   final Atlas atlas;
   _Sprites(this.atlas);
   final _cache = <(String, int, int), Uint32List>{};
+
+  // Project the pack's tinted top diamond onto either visible face. The
+  // four variants keep the expensive texture sampling out of the draw loop.
+  List<Uint32List> grassFaces(Uint32List tile, int scale) {
+    final edge = scale * 2;
+    final faces = [
+      tile,
+      for (int i = 1; i <= 3; i++) Uint32List.fromList(tile),
+    ];
+    for (int x = 0; x < edge; x++) {
+      final right = x >= scale;
+      final u = right ? x - scale : x;
+      final start = scale - ((x + .5 - scale).abs() / 2).round();
+      for (int v = 0; v < scale; v++) {
+        final p = (start + v) * edge + x;
+        final top = ((u + v) ~/ 2) * edge + scale + u - v - (u > v ? 1 : 0);
+        final color = RegionRenderer._shade(tile[top], right ? 179 : 220);
+        faces[right ? 2 : 1][p] = faces[3][p] = color;
+      }
+    }
+    return faces;
+  }
+
   Uint32List tile(String block, int turn, int edge) =>
       _cache.putIfAbsent((block, turn & 3, edge), () {
         final sprite = Model.blockSprite(atlas, block, turn, fallback: true);
         final pixels = Uint32List(edge * edge);
         final size = sprite.width == 68 ? 64 : sprite.width;
         final margin = (sprite.width - size) ~/ 2;
+        final fluid =
+            edge <= 8 && block.split('[').first.split(':').last == 'water';
         for (var i = 0; i < pixels.length; i++) {
           final x = ((i % edge + .5) * size / edge).floor();
           final y = ((i ~/ edge + .5) * size / edge).floor();
           final p = sprite.getPixel(margin + x, margin + y);
+          if (fluid && p.a > 0) {
+            // A single bright texel repeated on every water block reads as
+            // a dot grid. Average the covered texels, keeping the silhouette
+            // and translucency of the original water model.
+            final radius = size ~/ edge ~/ 2;
+            int red = 0, green = 0, blue = 0, count = 0;
+            for (int v = y - radius; v < y + radius; v++) {
+              for (int u = x - radius; u < x + radius; u++) {
+                final sample = sprite.getPixel(margin + u, margin + v);
+                if (sample.a == 0) continue;
+                red += sample.r.toInt();
+                green += sample.g.toInt();
+                blue += sample.b.toInt();
+                count++;
+              }
+            }
+            pixels[i] =
+                red ~/ count |
+                (green ~/ count) << 8 |
+                (blue ~/ count) << 16 |
+                p.a.toInt() << 24;
+            continue;
+          }
           pixels[i] =
               p.r.toInt() |
               p.g.toInt() << 8 |

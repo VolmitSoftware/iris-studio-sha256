@@ -15,6 +15,7 @@ import 'package:iris_studio/studio.dart';
 import 'package:iris_studio/surface.dart';
 
 import 'surface.dart';
+import 'region_download.dart';
 
 import 'package:jaspr/client.dart';
 import 'package:web/web.dart' as web;
@@ -58,6 +59,9 @@ void main() {
 external JSPromise<JSUint8Array> _region(JSString name);
 
 class Browser extends StudioHost {
+  @override
+  RegionDownload get regionDownload => downloadRegion;
+
   @override
   Future<Uint8List> sampleRegion(String name) async =>
       (await _region(name.toJS).toDart).toDart;

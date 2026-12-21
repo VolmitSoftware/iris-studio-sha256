@@ -671,6 +671,7 @@ extension _World on _Studio {
                           code,
                           source,
                           host.direct,
+                          download: host.regionDownload,
                         );
                         if (!mounted ||
                             history?.current != source ||
@@ -781,7 +782,7 @@ extension _World on _Studio {
       if (host.hasEngine && !batch) ...shareControls(),
       if (!host.hasEngine && (previewLink == null || batch)) ...[
         hint(
-          batch ? 'Use Studio desktop for batch generation.' : 'Pair the same project on this computer to generate exact chunks with Iris.',
+          batch ? 'Use Studio desktop for batch generation.' : 'Pair the same project on this computer to generate chunks and regions with Iris.',
         ),
         if (!batch)
           bar([
@@ -832,7 +833,9 @@ extension _World on _Studio {
               invalid.isEmpty ? () => generateChunk(batch: batch) : null,
               primary: true,
             ),
-          if (host.hasEngine && !batch && !generating)
+          if ((host.hasEngine || previewLink?.supportsRegions == true) &&
+              !batch &&
+              !generating)
             action(
               'Generate region 32 × 32',
               invalid.isEmpty ? generateArea : null,

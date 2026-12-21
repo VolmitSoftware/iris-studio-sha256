@@ -93,7 +93,13 @@ extension _Wizard on _Studio {
     final review = step == _steps.length - 1;
     final preview = wizardPreview(d, ready);
     final fields = stack([
-      heading('${step + 1}   ${_steps[step]}'),
+      Row(
+        children: [
+          Expanded(child: title(_steps[step])),
+          label('Step ${step + 1} of ${_steps.length}', size: 12, muted: true),
+        ],
+      ),
+      rule(),
       ...switch (step) {
         0 => [
           TextInput(
@@ -611,7 +617,11 @@ extension _Wizard on _Studio {
         rowItem(
           name,
           () => setState(() => step = i),
-          leading: keycap('${i + 1}'),
+          leading: SizedBox(
+            width: 20,
+            child: label('${i + 1}', muted: i != step, mono: true, size: 12),
+          ),
+          height: 32,
           active: i == step,
         ),
       rule(),
@@ -630,44 +640,53 @@ extension _Wizard on _Studio {
             height: height,
             child: inset(island(scroll(steps, height - 20)), x: 6, y: 6),
           ),
-        Expanded(
-          child: scroll(
-            inset(
-              stack([
-                if (!wide)
-                  bar([
-                    tool('Cancel', () => setState(() => draft = null)),
-                    for (final (i, name) in _steps.indexed)
-                      tool(
-                        name,
-                        () => setState(() => step = i),
-                        active: i == step,
-                      ),
-                  ]),
-                if (width >= 1020)
-                  Row(
-                    crossAxisAlignment: CrossAxisAlignment.start,
-                    spacing: 22,
-                    children: [
-                      Expanded(child: fields),
-                      SizedBox(
-                        width: math.min(408, width * .30),
-                        child: island(inset(preview, x: 14, y: 12)),
-                      ),
-                    ],
-                  )
-                else ...[
+        if (width >= 1020) ...[
+          Expanded(
+            child: scroll(
+              inset(fields, x: 18, y: 18),
+              height,
+              id: 'step-$step',
+            ),
+          ),
+          SizedBox(
+            width: math.min(510, width * .34),
+            child: inset(
+              island(
+                scroll(
+                  inset(preview, x: 12, y: 10),
+                  height - 20,
+                  id: 'preview-$step',
+                ),
+              ),
+              x: 6,
+              y: 6,
+            ),
+          ),
+        ] else
+          Expanded(
+            child: scroll(
+              inset(
+                stack([
+                  if (!wide)
+                    bar([
+                      tool('Cancel', () => setState(() => draft = null)),
+                      for (final (i, name) in _steps.indexed)
+                        tool(
+                          name,
+                          () => setState(() => step = i),
+                          active: i == step,
+                        ),
+                    ]),
                   fields,
                   preview,
-                ],
-              ]),
-              x: 18,
-              y: 14,
+                ]),
+                x: 18,
+                y: 14,
+              ),
+              height,
+              id: 'step-$step',
             ),
-            height,
-            id: 'step-$step',
           ),
-        ),
       ],
     );
   }

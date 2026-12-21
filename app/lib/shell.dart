@@ -280,7 +280,14 @@ extension _Shell on _Studio {
                 maxWidth: project ? math.min(200, w * .19) : w * .45,
               ),
               padding: const EdgeInsets.only(left: 6, right: 12),
-              child: label(name, size: 14, bold: true),
+              child: Row(
+                mainAxisSize: MainAxisSize.min,
+                spacing: 8,
+                children: [
+                  if (!project) art('world-3d', size: 18),
+                  Flexible(child: label(name, size: 14, bold: true)),
+                ],
+              ),
             ),
           if (project && w >= 940 && isMap && _tiles.containsKey(view)) ...[
             tool('Refresh', renderMap, tip: 'Refresh map (R)'),

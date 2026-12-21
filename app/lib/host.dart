@@ -10,6 +10,17 @@ import 'caves.dart';
 
 typedef Report = void Function(String activity, [double? fraction]);
 
+// Large region responses stream separately from the small JSON preview API.
+const maxLinkedRegionBytes = 128 << 20;
+typedef RegionDownload = Future<Uint8List> Function(
+  Uri address,
+  String token,
+  Map<String, int> query,
+  Report report,
+);
+String regionIdentity(Map<String, int> query) =>
+    '${query["region"]}/${query["seed"]}/${query["x"]}/${query["z"]}';
+
 class PreviewCancelled implements Exception {
   const PreviewCancelled();
   @override
@@ -212,6 +223,7 @@ abstract class StudioHost {
   void watchPairing(void Function(String code)? show) {}
   void Function()? get openDesktop => null;
   bool get systemDark => true;
+  RegionDownload? get regionDownload => null;
   Future<(int, String)> direct(Uri uri, {String? body, String? bearer}) =>
       throw UnsupportedError('Direct connections unavailable');
   Future<Pack?> open({bool folder = false});

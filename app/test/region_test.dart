@@ -7,7 +7,7 @@ import 'package:iris_studio/region.dart';
 import 'package:iris_studio/samples.dart';
 import 'package:test/test.dart';
 
-Uint8List volume(String material) {
+Uint8List volume(String material, {bool terrace = false}) {
   final out = BytesBuilder();
   void int32(int value) =>
       out.add((ByteData(4)..setInt32(0, value)).buffer.asUint8List());
@@ -33,6 +33,12 @@ Uint8List volume(String material) {
     final x = (i >> 10) * 16 + ((i >> 4) & 15),
         z = ((i >> 8) & 3) * 16 + (i & 15);
     run(0, 1);
+    if (terrace) {
+      final level = x <= 28 ? 9 : 8;
+      run(level, 3);
+      run(level + 1, 0);
+      continue;
+    }
     run(1, 0);
     if (x == 47 && z == 47) {
       run(13, 3);
@@ -87,6 +93,12 @@ void main() {
     final bytes = volume('snow_block');
     final area = RegionVolume.read(bytes);
     expect(area.x, -4);
+    expect(area.regionX, -1);
+    expect(area.containsChunk(-4, 0), isTrue);
+    expect(area.containsChunk(-1, 3), isTrue);
+    expect(area.containsChunk(-5, 0), isFalse);
+    expect(area.containsChunk(0, 0), isFalse);
+    expect(area.containsChunk(-2, 4), isFalse);
     expect(area.block(47, 47, -3), 'snow_block');
     expect(area.block(47, 47, -2), 'air');
     expect(area.block(47, 47, 8), 'oak_leaves');

@@ -28,7 +28,7 @@ extension WorldProfile on Foundation {
     Foundation.blank => 'Four starter resources',
     Foundation.overworld => 'Orchards and redwood foothills',
     Foundation.standard => 'Five climates and carved valleys',
-    Foundation.continental => 'Large landmasses and long coasts',
+    Foundation.continental => 'Vast landmasses and coasts',
     Foundation.islands => 'Sandy islands and deep ocean',
     Foundation.skylands => 'Floating meadows over low hills',
     Foundation.cavernous => 'Pillar halls and a vaulted roof',

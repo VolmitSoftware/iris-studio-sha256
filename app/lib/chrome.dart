@@ -1,6 +1,38 @@
 part of 'studio.dart';
 
-const _theme = ArcaneTheme.minimalism;
+// Keep the editor canvas distinct from its tool windows in both hosts.
+const _theme = ArcaneTheme(
+  'Iris Studio',
+  columns: ArcaneTheme.grid,
+  surfaceStyle: SurfaceStyle.plain,
+  colors: Palette(
+    0xffffffff,
+    0xfff3f5f8,
+    0xff20242b,
+    0xff515c6b,
+    0xff285fc4,
+    0xffffffff,
+  ),
+  darkColors: Palette(
+    0xff1e1f22,
+    0xff2b2d30,
+    0xffe2e5eb,
+    0xffb0b6c0,
+    0xff3164c6,
+    0xffffffff,
+  ),
+  radii: RadiusConfig(xs: 4, sm: 5, md: 7),
+  controls: ControlConfig(
+    heightSm: 28,
+    heightMd: 34,
+    fontSize: 13,
+    labelGap: 5,
+  ),
+  gap: 8,
+  bodySize: 13,
+  headingSize: 16,
+  targetSize: 28,
+);
 
 class _Paint {
   final bool dark;
@@ -11,13 +43,13 @@ class _Paint {
   Color get ink => Color(palette.ink);
   Color get muted => Color(palette.muted);
   Color get accent => Color(palette.accent);
-  Color get border => Color(dark ? 0xff49494e : 0xffd0d0ca);
-  Color get inset => Color(dark ? 0xff303035 : 0xfff8f7f4);
-  Color get divider => Color(dark ? 0xff37373d : 0xffe9e9e3);
-  Color get selected => Color(dark ? 0xff46464c : 0xffdceae3);
-  Color get pressed => Color(dark ? 0xff505056 : 0xffd7e4dd);
-  Color get hover => Color(dark ? 0xff37373d : 0xffe6ede9);
-  Color get link => Color(dark ? 0xffe9e8e3 : 0xff305848);
+  Color get border => Color(dark ? 0xff505359 : 0xffc5cad2);
+  Color get inset => Color(dark ? 0xff232529 : 0xfffafbfc);
+  Color get divider => Color(dark ? 0xff3e4146 : 0xffdfe3e9);
+  Color get selected => Color(dark ? 0xff294367 : 0xffd8e7ff);
+  Color get pressed => Color(dark ? 0xff28438b : 0xff1e4fa8);
+  Color get hover => Color(dark ? 0xff393b40 : 0xffe5e9ef);
+  Color get link => Color(dark ? 0xff8bbaff : 0xff2456a9);
 }
 
 Widget label(
@@ -109,9 +141,7 @@ class _Press extends StatelessWidget {
         padding: EdgeInsets.symmetric(horizontal: padding),
         decoration: BoxDecoration(
           color: primary && enabled
-              ? (hover
-                    ? Color(colors.dark ? 0xffffffff : 0xff224336)
-                    : colors.accent)
+              ? (hover ? colors.pressed : colors.accent)
               : active && !tab
               ? colors.selected
               : hover
@@ -137,7 +167,7 @@ class _Press extends StatelessWidget {
             bottom: 0,
             right: 0,
             height: 2,
-            child: Container(color: colors.accent),
+            child: Container(color: colors.link),
           ),
         ],
       );
@@ -325,7 +355,7 @@ extension _Chrome on _Studio {
     height: 28,
     padding: const EdgeInsets.only(left: 8, top: 6),
     alignment: Alignment.centerLeft,
-    child: label(text.toUpperCase(), muted: true, size: 11, bold: true),
+    child: label(text, size: 13, bold: true),
   );
   Widget rowItem(
     String name,

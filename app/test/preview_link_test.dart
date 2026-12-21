@@ -1,8 +1,10 @@
+import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
 import 'dart:typed_data';
 
 import 'package:iris_studio/creation.dart';
+import 'package:iris_studio/host.dart';
 import 'package:iris_studio/pack.dart';
 import 'package:iris_studio/preview_link.dart';
 import 'package:iris_studio/samples.dart';
@@ -21,6 +23,84 @@ void main() {
   final raw = Uint8List.sublistView(chunk.data);
   final secret = 'a' * 43, token = 'b' * 43;
   final code = 'IRP1.41555.$secret';
+  test(
+    'only download regions from a capable peer for the paired revision',
+    () async {
+      final begun = Completer<int>();
+      final cancelled = Completer<int>();
+      final completed = Completer<Uint8List>();
+      var capable = false;
+      final requests = <int>[];
+      Future<PreviewLink> connect() => PreviewLink.connect(
+        code,
+        source,
+        (uri, {body, bearer}) async {
+          final data = jsonDecode(body!) as Map;
+          if (data.containsKey('project')) {
+            expect(bearer, secret);
+            return (
+              200,
+              jsonEncode({
+                'token': token,
+                if (capable) 'regions': true,
+                'expires': DateTime.now()
+                    .add(const Duration(hours: 1))
+                    .toIso8601String(),
+              }),
+            );
+          }
+          expect(bearer, token);
+          if (data['cancelRegion'] case final int id) cancelled.complete(id);
+          return (200, '{}');
+        },
+        download: (uri, bearer, data, report) {
+          expect(uri.toString(), 'http://127.0.0.1:41555/iris/v1/preview');
+          expect(bearer, token);
+          final id = data['region']!;
+          expect(data, {'region': id, 'seed': -246, 'x': -7, 'z': 12});
+          expect(regionIdentity(data), '$id/-246/-7/12');
+          requests.add(id);
+          if (!begun.isCompleted) {
+            begun.complete(id);
+            return completed.future;
+          }
+          return Future.value(raw);
+        },
+      );
+      void progress(String message, [double? fraction]) {}
+      final old = await connect();
+      expect(old.supportsRegions, isFalse);
+      await expectLater(
+        old.generateRegion(source, -246, -7, 12, progress),
+        throwsFormatException,
+      );
+      await old.close();
+      capable = true;
+      final link = await connect();
+      expect(link.supportsRegions, isTrue);
+      final edited = source.write(source.dimension, {'name': 'changed'});
+      await expectLater(
+        link.generateRegion(edited, -246, -7, 12, progress),
+        throwsFormatException,
+      );
+      expect(requests, isEmpty);
+      final pending = link.generateRegion(source, -246, -7, 12, progress);
+      final first = await begun.future;
+      link.cancel();
+      expect(await cancelled.future, first);
+      final next = link.generateRegion(source, -246, -7, 12, progress);
+      completed.complete(Uint8List(0));
+      await expectLater(pending, throwsA(isA<PreviewCancelled>()));
+      expect(await next, same(raw));
+      expect(requests.last, greaterThan(first));
+      await link.close();
+      await expectLater(
+        link.generateRegion(source, -246, -7, 12, progress),
+        throwsFormatException,
+      );
+      expect(requests, hasLength(2));
+    },
+  );
   test(
     'pairing identifies a ZIP by its contents independent of file order',
     () {

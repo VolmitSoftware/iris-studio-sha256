@@ -6,11 +6,11 @@ extension _Library on _Studio {
     if (input != null) load(input);
   });
   Widget welcome(double w, double h) {
-    final side = w >= 800 ? 270.0 : 0.0;
+    final side = w >= 800 ? 232.0 : 0.0;
     final chosen = Foundation.values[templateIndex];
     final samples = widget.samples;
     final recentList = stack([
-      group('Projects'),
+      group('Project'),
       rowItem(
         'Create dimension',
         () => start(Foundation.blank),
@@ -32,6 +32,8 @@ extension _Library on _Studio {
         busy ? null : connect,
         leading: ArcaneIcon.link(size: IconSize.sm),
       ),
+      rule(),
+      group('Library'),
       rowItem(
         'My templates',
         () => templateLibrary(),
@@ -39,11 +41,9 @@ extension _Library on _Studio {
       ),
       rowItem('Browse blocks', () => browse((_) {}), leading: art('palettes')),
       rule(),
-      group('Recent projects'),
-      if (recent.isEmpty)
-        inset(
-          hint('Open or create a dimension to keep a draft on this device.'),
-        ),
+      if (side > 0 || recent.isNotEmpty) group('Recent projects'),
+      if (side > 0 && recent.isEmpty)
+        inset(hint('New drafts appear here.'), x: 8, y: 3),
       for (final e in recent.entries.toList().reversed)
         Row(
           children: [
@@ -88,7 +88,7 @@ extension _Library on _Studio {
             selectTemplate(type);
           }),
           fill: true,
-          height: 49,
+          height: 52,
           active: templateIndex == i,
           child: Row(
             spacing: 9,
@@ -99,14 +99,14 @@ extension _Library on _Studio {
                 Image.memory(
                   samples.regionIcon(type),
                   alt: '${type.title} sample',
-                  width: 41,
-                  height: 41,
+                  width: 46,
+                  height: 46,
                 ),
               Expanded(
                 child: stack([
                   label(type.title, bold: templateIndex == i),
-                  label(type.summary, size: 11, muted: true),
-                ], gap: 1),
+                  label(type.summary, size: 12, muted: true),
+                ], gap: 3),
               ),
             ],
           ),
@@ -126,7 +126,7 @@ extension _Library on _Studio {
               .build();
       int count(String type) =>
           source.files.keys.where((p) => p.startsWith('$type/')).length;
-      return '${count("regions")} regions   /   ${count("biomes")} biomes   /   ${count("generators")} generators   /   ${count("objects")} models   /   ${count("procedural")} recipes';
+      return '${count("regions")} regions   ·   ${count("biomes")} biomes   ·   ${count("generators")} generators   ·   ${count("objects")} models   ·   ${count("procedural")} recipes';
     });
     final scene = galleryRegion == -2 && samples != null
         ? gallery.load(samples, chosen)
@@ -155,26 +155,30 @@ extension _Library on _Studio {
       Row(
         spacing: 9,
         children: [
-          art('world-3d'),
-          Expanded(child: heading(chosen.title)),
+          Expanded(child: stack([
+            label(chosen.title, size: 18, bold: true, wrap: true),
+            hint(chosen.summary),
+          ], gap: 3)),
           action('Use ${chosen.title}', () => start(chosen), primary: true),
         ],
       ),
-      hint(chosen.summary),
-      if (selected.isNotEmpty) label(counts, size: 12, wrap: true),
-      rule(),
+      if (selected.isNotEmpty) hint(counts),
       if (selected.isNotEmpty || samples != null)
         bar([
           if (samples != null)
             tool(
               'Iris samples',
               () => setState(() => galleryRegion = -2),
+              padding: 5,
               active: scene != null,
+              tab: true,
             ),
           tool(
             'Terrain',
             () => setState(() => galleryRegion = -1),
+            padding: 5,
             active: region == null && scene == null,
+            tab: true,
           ),
           for (final (i, r) in selected.indexed)
             _Press(
@@ -184,17 +188,19 @@ extension _Library on _Studio {
                 galleryBiome = 0;
               }),
               active: region == r,
+              tab: true,
+              padding: 5,
               child: Row(
                 mainAxisSize: MainAxisSize.min,
                 spacing: 6,
                 children: [swatch(r.color, 9), label(r.name)],
               ),
             ),
-        ], gap: 3),
+        ], gap: 2),
       if (full != null)
         regionalView(
           full,
-          (h * .48).clamp(214, 550),
+          (h - 300).clamp(214, 760),
           1337,
           chosen.name,
           level: level,
@@ -204,13 +210,13 @@ extension _Library on _Studio {
         Image.memory(
           samples!.regionIcon(chosen),
           alt: '${chosen.title} region',
-          height: (h * .48).clamp(214, 550),
+          height: (h - 300).clamp(214, 760),
           fillWidth: true,
         )
       else if (scene != null)
         chunkView(
           scene,
-          (h * .48).clamp(214, 550),
+          (h - 300).clamp(214, 760),
           chosen.name,
           level: level,
           example: true,
@@ -225,6 +231,7 @@ extension _Library on _Studio {
           fillWidth: true,
         ),
       if (scene != null && samples != null) ...[
+        rule(),
         bar([
           tool(
             'Region 32 × 32',
@@ -288,7 +295,7 @@ extension _Library on _Studio {
             width: side,
             height: h,
             child: inset(
-              island(scroll(inset(recentList, x: 5, y: 0), h - 20)),
+              island(scroll(inset(recentList, x: 4, y: 0), h - 20)),
               x: 6,
               y: 6,
             ),
@@ -301,13 +308,13 @@ extension _Library on _Studio {
                 if (w >= 930)
                   Row(
                     crossAxisAlignment: CrossAxisAlignment.start,
-                    spacing: 22,
+                    spacing: 16,
                     children: [
                       SizedBox(
-                        width: 285,
-                        child: scroll(templates, h - 36, id: 'foundations'),
+                        width: 270,
+                        child: island(scroll(templates, h - 20, id: 'foundations')),
                       ),
-                      Expanded(child: island(inset(preview, x: 16, y: 12))),
+                      Expanded(child: inset(preview, x: 6, y: 12)),
                     ],
                   )
                 else ...[
@@ -319,8 +326,8 @@ extension _Library on _Studio {
                   preview,
                 ],
               ]),
-              x: 16,
-              y: 12,
+              x: side > 0 ? 2 : 12,
+              y: 6,
             ),
             h,
             id: 'home',

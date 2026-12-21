@@ -1,4 +1,6 @@
+import 'dart:async';
 import 'dart:convert';
+import 'dart:typed_data';
 
 import 'direct.dart';
 import 'host.dart';
@@ -18,6 +20,9 @@ class PreviewLink {
   int _generation = 0;
   bool _closed = false;
   final bool supportsMaps;
+  final RegionDownload? _download;
+  bool get supportsRegions => _download != null;
+  int? _activeRegion;
   PreviewLink._(
     this._request,
     this._address,
@@ -25,13 +30,15 @@ class PreviewLink {
     this._source,
     this.expires,
     this.supportsMaps,
+    this._download,
   );
 
   static Future<PreviewLink> connect(
     String code,
     Pack pack,
-    DirectRequest request,
-  ) async {
+    DirectRequest request, {
+    RegionDownload? download,
+  }) async {
     final match = RegExp(r'^IRP1\.([1-9][0-9]{0,4})\.([A-Za-z0-9_-]{43})$')
         .firstMatch(code.trim());
     final port = match == null ? 0 : int.parse(match[1]!);
@@ -61,6 +68,7 @@ class PreviewLink {
       pack,
       until,
       response['maps'] == true,
+      response['regions'] == true ? download : null,
     );
   }
 
@@ -96,10 +104,27 @@ class PreviewLink {
 
   // The isolated engine serves one view at a time. During a pan, skip
   // superseded requests instead of sending a backlog of intermediate tiles.
-  void cancel() => _generation++;
+  void cancel() {
+    _generation++;
+    final region = _activeRegion;
+    _activeRegion = null;
+    if (region != null && !_closed) unawaited(_cancelRegion(region));
+  }
 
-  Future<Map> _render(Pack source, Map data) {
-    final id = ++_generation;
+  Future<void> _cancelRegion(int id) async {
+    try {
+      await _post(_request, _address, _token, {'cancelRegion': id});
+    } catch (_) {
+      // A disconnected desktop will also discard the isolated engine.
+    }
+  }
+
+  Future<Map> _render(Pack source, Map data) =>
+      _queue(source, (_) => _post(_request, _address, _token, data));
+
+  Future<T> _queue<T>(Pack source, Future<T> Function(int) send) {
+    cancel();
+    final id = _generation;
     final operation = _pending.then((_) async {
       if (id != _generation) throw const PreviewCancelled();
       if (_closed ||
@@ -109,13 +134,43 @@ class PreviewLink {
           'Start a new link for this project revision.',
         );
       }
-      final response = await _post(_request, _address, _token, data);
-      if (id != _generation) throw const PreviewCancelled();
-      return response;
+      try {
+        final response = await send(id);
+        if (id != _generation) throw const PreviewCancelled();
+        return response;
+      } catch (_) {
+        if (id != _generation) throw const PreviewCancelled();
+        rethrow;
+      }
     });
     _pending = operation.then<void>((_) {}, onError: (Object _) {});
     return operation;
   }
+
+  Future<Uint8List> generateRegion(
+    Pack source,
+    int seed,
+    int x,
+    int z,
+    Report report,
+  ) => _queue(source, (id) async {
+    final download = _download;
+    if (download == null) {
+      throw const FormatException('Update Studio desktop for region previews.');
+    }
+    report('Generating 1,024 chunks on desktop');
+    _activeRegion = id;
+    try {
+      return await download(_address, _token, {
+        'region': id,
+        'seed': seed,
+        'x': x,
+        'z': z,
+      }, report);
+    } finally {
+      _activeRegion = null;
+    }
+  });
 
   Future<WorldMap> map(Pack source, int seed, MapRequest grid) async {
     if (!supportsMaps) {

@@ -74,6 +74,26 @@ void main() {
     expect(atlas.render('water').getBytes(), water);
   });
 
+  test('grass spans a step but cut edges and authored dirt stay exposed', () async {
+    for (final material in ['grass_block', 'dirt']) {
+      final area = RegionVolume.read(volume(material, terrace: true));
+      final renderer = area.renderer(atlas);
+      final base = renderer.render();
+      for (final scale in [2, 4]) {
+        final image = (await renderer.detail(base, scale, 0, () => true))!;
+        bool greenSide(int x, int z, int y) {
+          final left = (65 + x - z) * scale;
+          final top = (12 - y) * scale + (x + z - 1) * scale ~/ 2;
+          final color = image.rgba[(top + scale) * image.width + left + scale + scale ~/ 2];
+          expect(color >>> 24, 255);
+          return ((color >>> 8) & 255) > (color & 255);
+        }
+        expect(greenSide(28, 28, 9), material == 'grass_block');
+        expect(greenSide(63, 28, 8), isFalse);
+      }
+    }
+  });
+
   test('a gap exposes a block behind the canopy at both resolutions', () async {
     final snow = RegionVolume.read(volume('snow_block')).renderer(atlas);
     final dirt = RegionVolume.read(volume('dirt')).renderer(atlas);

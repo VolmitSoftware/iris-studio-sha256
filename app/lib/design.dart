@@ -28,6 +28,7 @@ const _toolTypes = {
 
 extension _Design on _Studio {
   void openTool(String name) {
+    rememberEditor();
     final previous = path;
     setState(() {
       tab = 'Tool';

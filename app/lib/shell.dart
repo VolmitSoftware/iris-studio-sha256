@@ -115,6 +115,7 @@ extension _Shell on _Studio {
     drawer = '';
     dialog = null;
     dialogName = '';
+    moveSearch = null;
     message = '';
   });
   void panel(String name, Widget Function(double, double) builder) =>
@@ -136,14 +137,23 @@ extension _Shell on _Studio {
           ? 500.0
           : 680.0,
     );
+    final searching = drawer.isEmpty && dialogName == 'Search everywhere';
     final height = math.min(
       h - 24,
-      small ? (drawer == 'Theme' ? 148.0 : 358.0) : 664.0,
+      small
+          ? (drawer == 'Theme' ? 148.0 : 358.0)
+          : searching
+          ? 166.0 + 46 * searchRows.clamp(1, 10)
+          : 664.0,
     );
     final inner = width - 26;
     final available = height - 54 - (message.isEmpty ? 0 : 46);
     return Positioned(
-      top: small ? 38 : (h - height) / 2,
+      top: small
+          ? 38
+          : searching
+          ? math.min(h * .12, (h - height) / 2)
+          : (h - height) / 2,
       left: small ? w - width - 9 : (w - width) / 2,
       width: width,
       height: height,
@@ -207,7 +217,7 @@ extension _Shell on _Studio {
                     'R refreshes the map. G toggles the grid. S toggles shading. B toggles borders and W toggles water.',
                   ),
                   hint(
-                    'Use Ctrl or Command with Z to undo, Shift Z to redo, S to open Export, E for world settings and F to find nested settings. Escape closes a panel.',
+                    'Use Ctrl or Command with K to search the project, Z to undo, Shift Z to redo, S to open Export, E for world settings and F to find nested settings. Escape closes a panel.',
                   ),
                 ], gap: 1),
                 available,
@@ -216,6 +226,7 @@ extension _Shell on _Studio {
                 stack([
                   for (final name in [
                     if (session != null) 'Server snapshot',
+                    'Search everywhere',
                     'Overview',
                     'Resources',
                     'Views',
@@ -317,6 +328,13 @@ extension _Shell on _Studio {
           ],
           const Spacer(),
           if (project) ...[
+            if (w >= 360)
+              tool(
+                'Search everywhere',
+                searchProject,
+                icon: ArcaneIcon.search,
+                tip: 'Search everywhere (Ctrl or Command K)',
+              ),
             if (host.hasStudioWindow && w >= 1210)
               tool(
                 studioLabel,
@@ -436,6 +454,11 @@ extension _Shell on _Studio {
   });
 
   void navigate(String name) {
+    rememberEditor();
+    if (name == 'Search everywhere') {
+      searchProject();
+      return;
+    }
     if (name == 'Server snapshot') {
       serverPanel();
       return;
@@ -449,7 +472,7 @@ extension _Shell on _Studio {
       return;
     }
     if (name == 'Resources') {
-      openResource(file ?? pack.dimension);
+      returnToEditor(file ?? pack.dimension);
       return;
     }
     if (name == 'New resource') {
@@ -501,6 +524,15 @@ extension _Shell on _Studio {
       }
       return true;
     }
+    if (dialogName == 'Search everywhere' &&
+        dialog != null &&
+        moveSearch != null) {
+      final arrow = key.replaceAll(' ', '');
+      if (arrow == 'ARROWUP' || arrow == 'ARROWDOWN') {
+        moveSearch!(arrow == 'ARROWUP' ? -1 : 1);
+        return true;
+      }
+    }
     if (history == null ||
         draft != null ||
         choose != null ||
@@ -509,6 +541,10 @@ extension _Shell on _Studio {
       return false;
     }
     if (command) {
+      if (key == 'K') {
+        searchProject();
+        return true;
+      }
       if (key == 'Z') {
         revision(shift ? 1 : -1);
         return true;

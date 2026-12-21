@@ -20,6 +20,7 @@ extension _Resume on _Studio {
     }
     if (history == null) return '{}';
     if (!recent.containsKey(draftId)) return null;
+    rememberEditor();
     return jsonEncode({
       'id': draftId,
       'tab': tab,
@@ -27,6 +28,15 @@ extension _Resume on _Studio {
       'file': path,
       'pane': pane,
       'crumbs': crumbs,
+      'editors': {
+        for (final entry in editors.entries)
+          entry.key: {
+            'trail': entry.value.trail,
+            'pane': entry.value.pane,
+            'filter': entry.value.filter,
+            'selected': entry.value.selected,
+          },
+      },
       'x': mapX,
       'z': mapZ,
       'scale': mapScale,
@@ -55,6 +65,24 @@ extension _Resume on _Studio {
     }
     setState(() {
       load(source, state['id'], revisions);
+      if (state['editors'] case final Json saved) {
+        for (final entry in saved.entries) {
+          if (!source.files.containsKey(entry.key)) continue;
+          final v = entry.value;
+          if (v is Json &&
+              v['trail'] is List &&
+              v['pane'] is String &&
+              v['filter'] is String &&
+              v['selected'] is String) {
+            editors[entry.key] = (
+              trail: List.of(v['trail']),
+              pane: v['pane'],
+              filter: v['filter'],
+              selected: v['selected'],
+            );
+          }
+        }
+      }
       final selected = state['file'];
       if (source.files.containsKey(selected)) path = selected;
       mapX = state['x'];
@@ -78,12 +106,16 @@ extension _Resume on _Studio {
         case 'References':
           tab = 'References';
         case 'Resources':
-          openResource(
-            path,
-            trail: List<dynamic>.of(state['crumbs']),
-            section: state['pane'],
-            remember: false,
-          );
+          if (editors.containsKey(path)) {
+            returnToEditor(path);
+          } else {
+            openResource(
+              path,
+              trail: List<dynamic>.of(state['crumbs']),
+              section: state['pane'],
+              remember: false,
+            );
+          }
         case 'Overview' || 'History' || 'Export':
           tab = state['tab'];
           sideViews = false;

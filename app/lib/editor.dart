@@ -17,6 +17,7 @@ extension _Editor on _Studio {
       setState(() => message = 'Missing $file');
       return;
     }
+    rememberEditor();
     var safeTrail = trail;
     if (trail.isNotEmpty && file.endsWith('.json')) {
       try {
@@ -51,6 +52,7 @@ extension _Editor on _Studio {
       filter = selectedKey = placementQuery = newKey = query = message =
           drawer = '';
       dialog = null;
+      rememberEditor();
       replay?.cancel();
       if (galleryPath != file) {
         models = [];
@@ -163,6 +165,10 @@ extension _Editor on _Studio {
   Widget workspace(double w, double h) {
     return switch (tab) {
       'Maps' => worldView(w, h),
+      'Resources' when editors.length > 1 && h > 335 => stack([
+        editorTabs(w),
+        resource(w, h - 32),
+      ], gap: 0),
       'Resources' => resource(w, h),
       'References' => references(w, h, global: true),
       'History' => versions(w, h),

@@ -74,6 +74,8 @@ Future<void> main() async {
     final key = event.logicalKey.keyLabel.toUpperCase();
     final context = FocusManager.instance.primaryFocus?.context;
     if (key != 'ESCAPE' &&
+        key != 'ARROW UP' &&
+        key != 'ARROW DOWN' &&
         (context?.widget is EditableText ||
             context?.findAncestorWidgetOfExactType<EditableText>() != null)) {
       return false;

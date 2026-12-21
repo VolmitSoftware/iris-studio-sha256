@@ -213,6 +213,7 @@ abstract interface class PreviewShare {
 
 abstract class StudioHost {
   bool Function(String key, bool command, bool shift)? onKey;
+  void focusProjectSearch() {}
   void Function()? onAppearance;
 
   /// A local browser preview may resume the last saved workspace after a rebuild.

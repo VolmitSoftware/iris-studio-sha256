@@ -104,6 +104,7 @@ extension _World on _Studio {
   }
 
   void showView(String name) {
+    rememberEditor();
     if (name == 'Pack references') {
       setState(() {
         view = name;

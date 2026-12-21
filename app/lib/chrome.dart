@@ -245,7 +245,7 @@ class _FieldFrame extends StatelessWidget {
         borderRadius: Radius.xs,
         border: Border.all(color: focused ? colors.link : colors.border),
       ),
-      child: child,
+      child: SizedBox(width: double.infinity, child: child),
     );
   }
 }
@@ -255,6 +255,7 @@ Widget searchBox(
   String text,
   void Function(String) change, {
   bool autofocus = false,
+  void Function(String)? onSubmitted,
 }) => _FieldFrame(
   Row(
     spacing: 6,
@@ -272,6 +273,7 @@ Widget searchBox(
           fullWidth: true,
           borderless: true,
           onChanged: change,
+          onSubmitted: onSubmitted,
         ),
       ),
       if (text.isNotEmpty)

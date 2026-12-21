@@ -21,6 +21,7 @@ import 'templates.dart';
 import 'population.dart';
 import 'geography.dart';
 import 'navigation.dart';
+import 'project_search.dart';
 import 'materials.dart';
 import 'iob.dart';
 import 'jigsaw.dart';
@@ -53,6 +54,7 @@ part 'region_view.dart';
 part 'picks.dart';
 part 'property.dart';
 part 'property_search.dart';
+part 'workspace_tools.dart';
 part 'color.dart';
 part 'library.dart';
 part 'template_editor.dart';
@@ -216,6 +218,10 @@ class _Studio extends State<Studio> {
   int _requestId = 0;
   int _writeRevision = 0;
   final folders = <String>{'dimensions'};
+  final projectSearch = ProjectSearch();
+  final editors = <String, _Location>{};
+  void Function(int)? moveSearch;
+  int searchRows = 0;
   final backStack = <({String path, List<dynamic> trail})>[];
   WorldMap? world;
   int? worldSeed;
@@ -450,6 +456,7 @@ class _Studio extends State<Studio> {
     mobileMenu = false;
     path = input.dimension;
     backStack.clear();
+    editors.clear();
     folders
       ..clear()
       ..add('dimensions');
@@ -472,6 +479,7 @@ class _Studio extends State<Studio> {
     cancelGeneration();
     setState(() {
       edit();
+      editors.removeWhere((file, _) => !pack.files.containsKey(file));
       world = null;
       highlighted = regionPreview = null;
       expandedRegions.clear();

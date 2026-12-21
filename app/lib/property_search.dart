@@ -1,7 +1,7 @@
 part of 'studio.dart';
 
 extension _PropertySearch on _Studio {
-  void searchNested() {
+  void searchNested({String? initial}) {
     if (file == null || !path.endsWith('.json')) return;
     final schemas = widget.schemas;
     dynamic doc;
@@ -11,7 +11,7 @@ extension _PropertySearch on _Studio {
       setState(() => message = 'Open a readable JSON resource first.');
       return;
     }
-    var term = filter.trim();
+    var term = initial ?? filter.trim();
     var setOnly = false;
     final catalog = SettingPath.discover(schemas, fileType, doc, from: crumbs);
     final start = List.of(crumbs);

@@ -111,6 +111,15 @@ class Browser extends StudioHost {
     return key;
   }
 
+  @override
+  void focusProjectSearch() {
+    // HTML autofocus is processed only once per document.
+    web.window.requestAnimationFrame(((num _) {
+      final field = web.document.querySelector('input[name="Search files, settings and actions"]');
+      if (field is web.HTMLInputElement) field.focus();
+    }).toJS);
+  }
+
   Browser() {
     if (localPreview) irisCheckpoint = (() => onCheckpoint?.call()).toJS;
     preference.addEventListener(
@@ -122,6 +131,8 @@ class Browser extends StudioHost {
     web.window.onKeyDown.listen((event) {
       final key = event.key.toUpperCase();
       if (key != 'ESCAPE' &&
+          key != 'ARROWUP' &&
+          key != 'ARROWDOWN' &&
           [
             'INPUT',
             'TEXTAREA',

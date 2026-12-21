@@ -58,11 +58,16 @@ async function main(){
     await click('Create mods');
     await submit('overrideFluidHeight','71');
     await click('Add biomeReplacers');
-    await click('starter');
-    await click('pines');
+    // Large template libraries virtualize rows outside the visible choices.
+    const choose = async key => {
+      await page.locator('input[name="Search choices"]').last().fill(key);
+      await click(key);
+    };
+    await choose('starter');
+    await choose('pines');
     await click('Inject biome');
-    await click('regions/starter.json');
-    await click('biomes/amber.json');
+    await choose('regions/starter.json');
+    await choose('biomes/amber.json');
     await click('Replace blocks');
     await fill('Find a block','oak_log');
     await click('oak_log');
@@ -79,7 +84,7 @@ async function main(){
     await click('procedural/trees/canopy.json');
     await submit('Biome 1 placement 1 density','3');
     await click('Place object in region');
-    await click('regions/north.json');
+    await choose('regions/north.json');
     await page.locator('input[name="Search choices"]').last().fill('procedural/biomes/pines.json');
     await click('procedural/biomes/pines.json');
     await submit('Region 1 placement 1 chance','0.35');

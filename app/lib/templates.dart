@@ -51,6 +51,7 @@ class StudioTemplate {
     final type = Schemas.forPath(file);
     final doc = source.read(file);
     final result = <TemplateField>[];
+    final nested = <TemplateField>[];
     void visit(dynamic v, List<dynamic> trail, Json raw) {
       final schema = schemas.resolve(type, raw, v);
       if (v is Json) {
@@ -67,12 +68,21 @@ class StudioTemplate {
           schema['x-target'] == null &&
           schema['x-block'] != true &&
           schema['x-snippet'] == null) {
-        result.add(TemplateField(trail, v, schema));
+        final field = TemplateField(trail, v, schema);
+        if (trail.length > 1) {
+          nested.add(field);
+        } else if (field.label == 'name') {
+          result.insert(0, field);
+        } else {
+          result.add(field);
+        }
       }
     }
 
     visit(doc, [], schemas.root(type));
-    return result;
+    // Keep the resource's own settings in view even when the document
+    // starts with hundreds of nested deposit or placement parameters.
+    return result..addAll(nested);
   }
 
   factory StudioTemplate.capture(

@@ -31,6 +31,23 @@ void main() {
     return StudioTemplate.open(item.zip(), schemas);
   }
 
+  test(
+    'template selection lists the name and root settings before nested fields',
+    () {
+      final project = source.write(source.dimension, {
+        'deposits': [
+          for (var i = 0; i < 30; i++) {'minHeight': i},
+        ],
+        'fluidHeight': 62,
+        'name': 'Ridge route',
+      });
+      final fields = StudioTemplate.fields(project, project.dimension, schemas);
+      expect(fields.map((f) => f.label).take(2), ['name', 'fluidHeight']);
+      expect(fields.last.id, '["deposits",29,"minHeight"]');
+      expect(fields.last.value, 29);
+    },
+  );
+
   test('imports nested biome dependencies without changing existing keys', () {
     const name = '["name"]', high = '["generators",0,"max"]';
     final item = capture('biomes/starter.json', editable: {name, high});

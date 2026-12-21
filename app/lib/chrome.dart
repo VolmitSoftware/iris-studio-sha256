@@ -1,14 +1,15 @@
 part of 'studio.dart';
 
-// Keep the editor canvas distinct from its tool windows in both hosts.
+// Match Iris StudioTheme's editor, tool windows, borders and list states.
+// Give secondary text and the filled primary button extra contrast.
 const _theme = ArcaneTheme(
   'Iris Studio',
   columns: ArcaneTheme.grid,
   surfaceStyle: SurfaceStyle.plain,
   colors: Palette(
     0xffffffff,
-    0xfff3f5f8,
-    0xff20242b,
+    0xfff7f8fa,
+    0xff000000,
     0xff515c6b,
     0xff285fc4,
     0xffffffff,
@@ -16,7 +17,7 @@ const _theme = ArcaneTheme(
   darkColors: Palette(
     0xff1e1f22,
     0xff2b2d30,
-    0xffe2e5eb,
+    0xffdfe1e5,
     0xffb0b6c0,
     0xff3164c6,
     0xffffffff,
@@ -43,12 +44,13 @@ class _Paint {
   Color get ink => Color(palette.ink);
   Color get muted => Color(palette.muted);
   Color get accent => Color(palette.accent);
-  Color get border => Color(dark ? 0xff505359 : 0xffc5cad2);
+  Color get border => Color(dark ? 0xff4e5157 : 0xffc9ccd6);
   Color get inset => Color(dark ? 0xff232529 : 0xfffafbfc);
   Color get divider => Color(dark ? 0xff3e4146 : 0xffdfe3e9);
-  Color get selected => Color(dark ? 0xff294367 : 0xffd8e7ff);
+  Color get selected => Color(dark ? 0xff2e436e : 0xffd4e2ff);
+  Color get toggle => Color(dark ? 0xff43454a : 0xffdfe1e5);
   Color get pressed => Color(dark ? 0xff28438b : 0xff1e4fa8);
-  Color get hover => Color(dark ? 0xff393b40 : 0xffe5e9ef);
+  Color get hover => Color(dark ? 0xff393b40 : 0xffdfe1e5);
   Color get link => Color(dark ? 0xff8bbaff : 0xff2456a9);
 }
 
@@ -143,7 +145,7 @@ class _Press extends StatelessWidget {
           color: primary && enabled
               ? (hover ? colors.pressed : colors.accent)
               : active && !tab
-              ? colors.selected
+              ? (fill ? colors.selected : colors.toggle)
               : hover
               ? colors.hover
               : null,
@@ -167,7 +169,7 @@ class _Press extends StatelessWidget {
             bottom: 0,
             right: 0,
             height: 2,
-            child: Container(color: colors.link),
+            child: Container(color: const Color(0xff3574f0)),
           ),
         ],
       );

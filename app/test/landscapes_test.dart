@@ -125,6 +125,78 @@ void main() {
       }
     }
   });
+  test(
+    'landmarks follow cave assignments and only bring selected dependencies',
+    () {
+      final d = start(Foundation.underworld);
+      final p = Pack.unzip(d.build().zip());
+      final dim = p.read(p.dimension);
+      final rooms = dim['subterrainFeatures'] as List;
+      expect(rooms, hasLength(7));
+      expect(
+        rooms.singleWhere((f) => f['id'] == 'ember-arches')['allowedRegions'],
+        ['wild/embers'],
+      );
+      expect(p.files, contains('biomes/carving/ember-rifts-child.json'));
+      expect(p.files, contains('spawners/nether/lava.json'));
+      expect(p.files, contains('entities/nether/strider.json'));
+      expect(dim['loot']['tables'], ['global-clutter']);
+      expect(p.files, contains('loot/global-clutter.json'));
+      final initial = d.fingerprint;
+      d.excludedRooms.add('ember-arches');
+      expect(d.fingerprint, isNot(initial));
+      d.regionalSpawns = false;
+      d.regionalLoot = false;
+      final light = d.build();
+      expect(
+        light.files,
+        isNot(contains('biomes/carving/ember-rifts-child.json')),
+      );
+      expect(light.read(light.dimension), isNot(contains('loot')));
+      final index = inspector.index(light);
+      expect(index.exportErrors, isEmpty);
+      for (final kind in ['entities', 'spawners', 'loot']) {
+        expect(index.targets(kind), isEmpty);
+      }
+      expect(index.reachable, containsAll(light.files.keys));
+      d.caves = false;
+      expect(
+        d.build().read(light.dimension),
+        isNot(contains('subterrainFeatures')),
+      );
+    },
+  );
+
+  test('deposit groups and absolute room bands adapt to custom dimensions', () {
+    final d = start(Foundation.standard)
+      ..floor = -128
+      ..ceiling = 256;
+    final p = d.build();
+    final dim = p.read(p.dimension);
+    expect(dim['deposits'], hasLength(19));
+    expect(d.mineralBands['minecraft:diamond_ore']!.first['minHeight'], -80);
+    for (final r in d.regionalRooms) {
+      expect(r['worldYRange']['min'], greaterThan(d.floor));
+      expect(r['worldYRange']['max'], lessThan(d.sea));
+      expect(r['allowedRegions'], isNotEmpty);
+    }
+    d.excludedMinerals.add('minecraft:diamond_ore');
+    final filtered = d.build().read(p.dimension)['deposits'] as List;
+    expect(filtered, hasLength(15));
+    expect(
+      filtered.any((b) => b['palette'][0]['block'] == 'minecraft:diamond_ore'),
+      isFalse,
+    );
+    d.floor = 48;
+    expect(d.regionalRooms, isEmpty);
+    d.excludedMinerals.addAll(d.mineralBands.keys);
+    final shallow = d.build();
+    expect(shallow.read(shallow.dimension), isNot(contains('deposits')));
+    expect(inspector.index(shallow).exportErrors, isEmpty);
+    d.habitats.clear();
+    expect(d.build().files, isNot(contains('loot/global-clutter.json')));
+  });
+
   test('rejects mixed editions and empty land pools', () {
     final d = start(Foundation.tropical);
     d.habitats.add('souls');

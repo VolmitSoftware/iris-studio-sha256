@@ -65,7 +65,13 @@ class Creation {
   final Map<String, Set<String>> assignments = {};
   final LandscapeCatalog? catalog;
   final habitats = <String>{};
-  bool decorateHabitats = true;
+  bool decorateHabitats = true, regionalSpawns = true, regionalLoot = true;
+  final excludedMinerals = <String>{}, excludedRooms = <String>{};
+  Map<String, List<Json>> get mineralBands =>
+      habitats.isEmpty ? {} : catalog!.minerals(edition, ceiling - floor);
+  Iterable<Json> get regionalRooms => !caves || habitats.isEmpty
+      ? const []
+      : catalog!.formations(edition, selectedHabitats, floor, sea);
   String get edition =>
       base == Foundation.underworld ? 'underworld' : 'overworld';
   Iterable<Habitat> get availableHabitats => catalog == null
@@ -196,6 +202,10 @@ class Creation {
     regions.toString(),
     habitats.join(","),
     decorateHabitats,
+    regionalSpawns,
+    regionalLoot,
+    excludedMinerals.join(','),
+    excludedRooms.join(','),
     biomes.toString(),
     assignments.toString(),
     rainfall,
@@ -230,7 +240,21 @@ class Creation {
     final coast = base.hasCoast;
     final altGen = flat && biomes.values.any((b) => b.low != b.high);
     final regionKeys = ['starter', ...regions];
+    final rooms = [
+      for (final room in regionalRooms)
+        if (!excludedRooms.contains(room['id'])) room,
+    ];
+    final deposits = [
+      for (final group in mineralBands.entries)
+        if (!excludedMinerals.contains(group.key)) ...group.value,
+    ];
     add('dimensions/$key', {
+      if (habitats.isNotEmpty) ...{
+        'blockFallbacks': catalog!.fallbacks(edition),
+        if (regionalLoot) 'loot': catalog!.loot(edition),
+        if (rooms.isNotEmpty) 'subterrainFeatures': rooms,
+        if (deposits.isNotEmpty) 'deposits': deposits,
+      },
       'name': name.trim(),
       'version': 1,
       'regions': [
@@ -441,6 +465,12 @@ class Creation {
       habitats,
       caves: caves,
       decoration: decorateHabitats,
+      population: regionalSpawns,
+      loot: regionalLoot,
+      extraBiomes: [
+        for (final room in rooms)
+          if (room['childBiome'] != null) room['childBiome'] as String,
+      ],
       assignments: assignments,
       rivers: rivers,
       floating: base == Foundation.skylands ? floating : null,

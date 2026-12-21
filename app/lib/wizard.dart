@@ -321,6 +321,7 @@ extension _Wizard on _Studio {
             data: d.surfaceState,
           ),
           material('Base rock', d.rock, (v) => d.rock = v, data: d.rockState),
+          if (d.habitats.isNotEmpty) mineralPicker(d),
         ],
         7 => [
           Checkbox(
@@ -369,6 +370,7 @@ extension _Wizard on _Studio {
             'Choose a cave to enable it. Edit its geometry in Cave explorer after creating the project.',
           ),
           if (d.caves && d.habitats.isNotEmpty) ...[
+            if (d.regionalRooms.isNotEmpty) roomPicker(d),
             group('Regional cave biomes'),
             for (final r in d.selectedHabitats)
               habitatLine(r, r.caves.join('  ·  ')),
@@ -476,6 +478,33 @@ extension _Wizard on _Studio {
               )
             else
               hint('The model has a 3% placement chance per chunk.'),
+          ],
+          group('Creatures and loot'),
+          if (d.habitats.isNotEmpty) ...[
+            Checkbox(
+              label: '${words(d.edition)} container loot',
+              value: d.regionalLoot,
+              onChanged: (v) => setState(() => d.regionalLoot = v),
+            ),
+            hint('Fill containers that have no assigned loot table.'),
+            if (d.edition == 'underworld') ...[
+              Checkbox(
+                label: 'Underworld biome spawners',
+                value: d.regionalSpawns,
+                onChanged: (v) => setState(() => d.regionalSpawns = v),
+              ),
+              if (d.regionalSpawns && ui.pack != null)
+                hint(
+                  ui.pack!.files.keys
+                      .where(
+                        (p) =>
+                            p.startsWith('entities/') &&
+                            p != 'entities/stalker.json',
+                      )
+                      .map((p) => words(loadKey(p).split('/').last))
+                      .join('  ·  '),
+                ),
+            ],
           ],
           Checkbox(
             label: 'Night spawner with zombie drops',
@@ -597,6 +626,94 @@ extension _Wizard on _Studio {
 }
 
 extension _Habitats on _Studio {
+  Widget mineralPicker(Creation d) {
+    final minerals = d.mineralBands;
+    final hidden = d.excludedMinerals;
+    return stack([
+      group('${words(d.edition)} deposits'),
+      hint(
+        'Select the materials to generate. Height bands follow the world limits.',
+      ),
+      bar([
+        tool(
+          'All deposits',
+          () => setState(() => hidden.removeAll(minerals.keys)),
+        ),
+        tool('No deposits', () => setState(() => hidden.addAll(minerals.keys))),
+      ]),
+      for (final e in minerals.entries)
+        detailChoice(
+          e.key,
+          words(e.key.split(':').last),
+          e.key,
+          e.value
+              .map((b) {
+                final low = math.max(
+                  d.floor,
+                  d.floor + (b['minHeight'] as int),
+                );
+                final high = math.min(
+                  d.ceiling - 1,
+                  d.floor + (b['maxHeight'] as int),
+                );
+                return 'Y $low…$high';
+              })
+              .toSet()
+              .join('   ·   '),
+          hidden,
+        ),
+    ], gap: 4);
+  }
+
+  Widget roomPicker(Creation d) => stack([
+    group('Underground landmarks'),
+    hint(
+      'Each room stays within its listed regions. Only rooms that fit below sea level appear.',
+    ),
+    for (final room in d.regionalRooms)
+      detailChoice(
+        room['id'],
+        words(room['id']),
+        room['accent'] ?? room['solid'],
+        'Y ${room["worldYRange"]["min"]}…${room["worldYRange"]["max"]}   ·   ${[for (final r in d.selectedHabitats)
+          if (room["allowedRegions"].contains(r.key)) r.name].join(", ")}',
+        d.excludedRooms,
+      ),
+  ], gap: 4);
+
+  Widget detailChoice(
+    String id,
+    String title,
+    String block,
+    String description,
+    Set<String> hidden,
+  ) {
+    final enabled = !hidden.contains(id);
+    return _Press(
+      'Toggle $title',
+      () => setState(() {
+        if (!hidden.add(id)) hidden.remove(id);
+      }),
+      active: enabled,
+      fill: true,
+      height: 46,
+      tip: description,
+      child: Row(
+        spacing: 8,
+        children: [
+          blockIcon(block, 32),
+          Expanded(
+            child: stack([
+              label(title, bold: true, muted: !enabled),
+              label(description, size: 11, muted: true),
+            ], gap: 2),
+          ),
+          if (enabled) ArcaneIcon.check(size: IconSize.sm),
+        ],
+      ),
+    );
+  }
+
   Widget habitatLine(Habitat r, String details) => Row(
     spacing: 8,
     children: [

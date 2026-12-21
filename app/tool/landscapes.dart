@@ -239,7 +239,6 @@ void main(List<String> args) {
           'childShrinkFactor',
           'structures',
           'loot',
-          'entitySpawners',
         ]) {
           doc.remove(key);
         }
@@ -308,7 +307,35 @@ void main(List<String> args) {
       };
       collect('regions/wild/${e.key}.json', data);
     }
-    final metadata = {'graph': graph, 'names': names};
+    final dimension = read('dimensions/$source');
+    collect('loot/global-clutter.json');
+    final features = <Json>[];
+    for (final feature
+        in (dimension['subterrainFeatures'] as List).cast<Json>()) {
+      if (!names.containsKey(feature['biome'])) continue;
+      final child = feature['childBiome'];
+      if (child is String && child.isNotEmpty) collect('biomes/$child.json');
+      features.add(feature);
+    }
+    // These bands have no dependencies on the full source packs' biome pools.
+    final deposits = <String, Json>{};
+    for (final key in (dimension['deposits'] as List).cast<String>()) {
+      final band = read(key);
+      if (band.containsKey('includedBiomes') ||
+          band.containsKey('excludedBiomes')) {
+        continue;
+      }
+      deposits[key.split('/').last] = band;
+    }
+    final metadata = {
+      'graph': graph,
+      'names': names,
+      'features': features,
+      'deposits': deposits,
+      'height': dimension['dimensionHeight'],
+      'fallbacks': dimension['blockFallbacks'],
+      'loot': dimension['loot'],
+    };
     add('$source/catalog.json', utf8.encode(jsonEncode(metadata)));
     for (final e in files.entries) {
       add('$source/${e.key}', e.value);

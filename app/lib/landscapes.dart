@@ -1,4 +1,5 @@
 import 'dart:convert';
+import 'dart:math' as math;
 import 'dart:typed_data';
 
 import 'atlas.dart';
@@ -36,9 +37,83 @@ class LandscapeCatalog {
       caves: true,
       decoration: true,
       rivers: false,
+      loot: true,
+      population: true,
+      extraBiomes: [
+        for (final feature in _editions[source]!['features'])
+          if (feature['childBiome'] != null &&
+              (only == null ||
+                  only._doc['caveBiomes'].contains(feature['biome'])))
+            feature['childBiome'] as String,
+      ],
       assignments: const {},
     );
     return Pack(source, files);
+  }
+
+  Json fallbacks(String edition) => _editions[edition]!['fallbacks'];
+  Json loot(String edition) => _editions[edition]!['loot'];
+
+  /// Deposit heights count up from the floor. Scale the source distributions
+  /// as a whole, including triangular tails that extend beyond the world.
+  Map<String, List<Json>> minerals(String edition, int height) {
+    final data = _editions[edition]!;
+    final bounds = data['height'];
+    final factor = height / (bounds['max'] - bounds['min']);
+    final groups = <String, List<Json>>{};
+    for (final band in (data['deposits'] as Json).values.cast<Json>()) {
+      final block = band['palette'][0]['block'] as String;
+      (groups[block] ??= []).add({
+        ...band,
+        'minHeight': (factor * band['minHeight']).floor(),
+        'maxHeight': (factor * band['maxHeight']).ceil(),
+      });
+    }
+    return groups;
+  }
+
+  /// Feature bands use absolute Y. Fit the original rooms beneath sea level,
+  /// keeping the space Iris needs for their seals, basin and chimney.
+  Iterable<Json> formations(
+    String edition,
+    Iterable<Habitat> selected,
+    int floor,
+    int sea,
+  ) sync* {
+    for (final feature
+        in (_editions[edition]!['features'] as List).cast<Json>()) {
+      final owners = [
+        for (final r in selected)
+          if (r._doc['caveBiomes'].contains(feature['biome'])) r.key,
+      ];
+      if (owners.isEmpty) continue;
+      final family = feature['family'];
+      final depth =
+          family == 'TECTONIC_FAULT' ||
+              family == 'GALLERY' ||
+              feature['fluidDepth'] == 0
+          ? 0
+          : (math.min(24, feature['radius'] * .45) *
+                    (feature['shapeWarp'] ?? 0))
+                .ceil();
+      final chimney = family == 'LAVA_TUBE'
+          ? feature['chimneyHeight'] ?? 16
+          : 0;
+      final required = feature['height'] + 6 + depth + chimney;
+      final low = floor + 4, high = sea - 8;
+      if (high - low < required) continue;
+      final band = feature['worldYRange'];
+      final span = ((band['max'] - band['min']) as int).clamp(
+        required,
+        high - low,
+      );
+      final bottom = (band['min'] as int).clamp(low, high - span);
+      yield {
+        ...feature,
+        'allowedRegions': owners,
+        'worldYRange': {'min': bottom, 'max': bottom + span},
+      };
+    }
   }
 
   void include(
@@ -49,6 +124,9 @@ class LandscapeCatalog {
     required bool rivers,
     required Map<String, Set<String>> assignments,
     Json? floating,
+    bool population = false,
+    bool loot = false,
+    Iterable<String> extraBiomes = const [],
   }) {
     final sources = selected.map((id) => regions[id]?.source).toSet();
     if (sources.length > 1 || sources.contains(null)) {
@@ -83,6 +161,7 @@ class LandscapeCatalog {
           'decorators',
         ],
         if (!rivers) 'hydrologyPolicy',
+        if (!population) 'entitySpawners',
       };
       final island =
           floating != null &&
@@ -123,6 +202,13 @@ class LandscapeCatalog {
       }
     }
 
+    if (sources.isEmpty) return;
+    if (loot) copy(sources.single!, 'loot/global-clutter.json');
+    if (caves) {
+      for (final key in extraBiomes) {
+        copy(sources.single!, 'biomes/$key.json');
+      }
+    }
     for (final id in selected) {
       final region = regions[id]!;
       copy(region.source, 'regions/${region.key}.json');

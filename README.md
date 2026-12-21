@@ -70,7 +70,7 @@ tool/verify-export.sh
 
 The bundled `app/lib/assets/landscapes.zip` adapts public-domain resources from [IrisDimensions Overworld](https://github.com/IrisDimensions/overworld/tree/1996704905bd6d7fc358ccd14e0b31558ac159be) and [IrisDimensions Underworld](https://github.com/IrisDimensions/underworld/tree/8f5e40023a7138311e63e920e85895ccd447df61). Both packs provide the [same public-domain dedication](IrisDimensions-license.md). Normal builds use the checked-in archive and need neither source pack.
 
-To regenerate, put those checkouts under a common directory as `overworld` and `underworld`. The selection in `app/tool/landscapes.dart` lists the climate, surface biomes, sea, shore and cave biomes for each region. The compiler follows schema references, selects representative fixed models, and omits recursive child biomes, structures, spawners and loot. It keeps the packs in separate namespaces. The wizard copies selected resources into a self-contained project.
+To regenerate, put those checkouts under a common directory as `overworld` and `underworld`. The selection in `app/tool/landscapes.dart` lists the climate, surface biomes, sea, shore and cave biomes for each region. The compiler follows schema references, selects representative fixed models and includes biome spawners, linked entities and the fallback container loot table. It omits recursive biome pools, structures and deposits that require the full biome catalog. The wizard scales deposit heights to the build limits and fits underground landmarks to the available space below sea level. It keeps the packs in separate namespaces. The wizard copies selected resources into a self-contained project.
 
 ```sh
 (cd app && dart run tool/landscapes.dart /path/to/IrisDimensions)

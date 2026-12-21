@@ -428,10 +428,16 @@ extension _Templates on _Studio {
     'procedural',
     'objects',
     'expressions',
+    'spawners',
+    'entities',
+    'loot',
   ];
 
   void builtIns(void Function() back, {String? type, _LinkTemplate? linked}) {
-    String source = 'overworld', kind = type ?? 'regions', query = '';
+    String source = type == 'spawners' || type == 'entities'
+        ? 'underworld'
+        : 'overworld';
+    String kind = type ?? 'regions', query = '';
     final editions = <String, ResourceIndex>{};
     final catalog = widget.catalog!;
     void show() => panel('Iris templates', (w, h) {
@@ -489,6 +495,10 @@ extension _Templates on _Studio {
           hint(
             '${list.length} ${list.length == 1 ? "template" : "templates"}   /   Each copy includes its dependencies.',
           ),
+          if (paths.isEmpty)
+            hint(
+              'No ${words(kind).toLowerCase()} in ${words(source)}. Try the other pack.',
+            ),
           if (list.isNotEmpty)
             ListView.builder(
               key: ValueKey('$source-$kind-$query'),

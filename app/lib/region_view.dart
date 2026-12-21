@@ -122,7 +122,10 @@ class _TerrainState extends State<_TerrainView> {
   RegionRenderer? region;
   ChunkRenderer? chunk;
   late Pixels frame, base;
-  Timer? pending, settle, refine;
+  Timer? pending, settle, refine, focusTimer;
+  TerrainPatch? patch;
+  int focusId = 0;
+  ({double w, double h, double dx, double dy, double ratio})? camera;
   int? level;
   int turn = 0, fit = 0, generation = 0, quality = 1, requested = 1;
   double zoom = 1;
@@ -150,6 +153,7 @@ class _TerrainState extends State<_TerrainView> {
     stop();
     turn = 0;
     zoom = 1;
+    camera = null;
     level = widget.initial;
     input = null;
     region = widget.area?.renderer(widget.atlas);
@@ -159,7 +163,68 @@ class _TerrainState extends State<_TerrainView> {
     draw(false);
   }
 
+  void stopFocus() {
+    focusTimer?.cancel();
+    focusId++;
+    patch = null;
+  }
+
+  void viewport(
+    double w,
+    double h,
+    double scale,
+    double dx,
+    double dy,
+    double ratio,
+  ) {
+    if (!mounted) return;
+    zoom = scale;
+    camera = (w: w, h: h, dx: dx, dy: dy, ratio: ratio);
+    focus();
+  }
+
+  void focus() {
+    final view = camera;
+    final renderer = region;
+    focusTimer?.cancel();
+    final request = ++focusId;
+    if (view == null ||
+        renderer == null ||
+        !RegionCrop.enabled(zoom, view.ratio) ||
+        settle?.isActive == true ||
+        pending != null) {
+      return;
+    }
+    RegionCrop? bounds(bool pad) => RegionCrop.visible(
+      base.width,
+      base.height,
+      view.w,
+      view.h,
+      zoom,
+      view.dx,
+      view.dy,
+      view.ratio,
+      pad: pad,
+    );
+    final visible = bounds(false);
+    if (visible == null || patch?.bounds.contains(visible) == true) return;
+    final crop = bounds(true)!;
+    focusTimer = Timer(const Duration(milliseconds: 105), () async {
+      bool active() => mounted && focusId == request;
+      final pixels = await renderer.detail(
+        base,
+        crop.scale,
+        turn,
+        active,
+        crop: crop,
+      );
+      if (!active() || pixels == null) return;
+      setState(() => patch = (bounds: crop, pixels: pixels));
+    });
+  }
+
   void stop() {
+    stopFocus();
     pending?.cancel();
     pending = null;
     settle?.cancel();
@@ -181,6 +246,7 @@ class _TerrainState extends State<_TerrainView> {
     if (!dragging) {
       widget.capture?.call(frame);
       sharpen();
+      focus();
     }
   }
 
@@ -219,6 +285,7 @@ class _TerrainState extends State<_TerrainView> {
     if (level == y.round()) return;
     refine?.cancel();
     generation++;
+    stopFocus();
     level = y.round();
     pending ??= Timer(const Duration(milliseconds: 12), () {
       pending = null;
@@ -245,6 +312,10 @@ class _TerrainState extends State<_TerrainView> {
           zoom = scale;
           sharpen();
         },
+        widthUnits: base.width,
+        heightUnits: base.height,
+        viewport: large ? viewport : null,
+        patch: patch,
       ).widget(),
       Row(
         spacing: 6,
@@ -265,6 +336,8 @@ class _TerrainState extends State<_TerrainView> {
             'Fit view',
             () {
               zoom = 1;
+              stopFocus();
+              camera = null;
               sharpen();
               setState(() => fit++);
             },

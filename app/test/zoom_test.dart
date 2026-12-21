@@ -1,0 +1,138 @@
+import 'dart:math' as math;
+import 'dart:typed_data';
+
+import 'package:image/image.dart' as im;
+import 'package:iris_studio/atlas.dart';
+import 'package:iris_studio/region.dart';
+import 'package:test/test.dart';
+
+import 'region_test.dart' show volume;
+
+// High-contrast cutouts and gradients make a one-texel registration error
+// visible without needing a locally installed texture pack.
+class _TestAtlas implements Atlas {
+  @override
+  List<String> get blocks => ['stone', 'oak_leaves', 'grass_block'];
+
+  @override
+  im.Image render(String block, [Map<String, String> state = const {}]) {
+    final image = im.Image(width: 68, height: 68, numChannels: 4);
+    for (var y = 2; y < 66; y++) {
+      for (var x = 2; x < 66; x++) {
+        if (block == 'oak_leaves' && (x + y).isOdd) continue;
+        image.setPixelRgba(x, y, x, y, blocks.indexOf(block) * 90, 255);
+      }
+    }
+    return image;
+  }
+
+  @override
+  dynamic noSuchMethod(Invocation invocation) => super.noSuchMethod(invocation);
+}
+
+void main() {
+  test('camera accounts for fit, density, overscan and bounds', () {
+    RegionCrop? view(
+      double z,
+      double dx,
+      double dy, {
+      bool pad = true,
+      double ratio = 1,
+    }) => RegionCrop.visible(1000, 800, 800, 400, z, dx, dy, ratio, pad: pad);
+    expect(view(5, -2000, -1000), isNull);
+    expect(view(5, -2000, -1000, ratio: 2), isNotNull);
+    expect(view(8, 900, 0), isNull);
+    expect(view(8, -1200, -3200), isNull);
+    final corner = view(8, -1200, 0, pad: false)!;
+    expect(
+      (corner.left, corner.top, corner.width, corner.height),
+      (0, 0, 200, 100),
+    );
+    final padded = view(8, -1200, 0)!;
+    expect(padded.contains(view(8, -1220, -14, pad: false)!), isTrue);
+    expect(padded.contains(view(8, -1600, -300, pad: false)!), isFalse);
+    final center = view(20, -7600, -3800, pad: false)!;
+    expect(
+      (center.left, center.top, center.right, center.bottom),
+      (460, 380, 540, 420),
+    );
+    expect(center.scale, 16);
+    expect(view(20, -7600, -3800, ratio: 2)!.scale, 32);
+    expect(view(64, -25200, -12600)!.scale, 32);
+  });
+
+  for (final terrace in [false, true]) {
+    test(
+      'clipped close-ups match whole slice pixels, terrace $terrace',
+      () async {
+        final renderer = RegionVolume.read(
+          volume('grass_block', terrace: terrace),
+        ).renderer(_TestAtlas());
+        for (final turn in [0, 1, 2, 3]) {
+          final base = renderer.render(turn: turn, cut: turn.isOdd ? -7 : null);
+          const scale = 8;
+          final full = (await renderer.detail(base, scale, turn, () => true))!;
+          for (final (x, y) in [
+            (0, 0),
+            (45, 31),
+            (64, 39),
+            (89, 30),
+            (106, base.height - 17),
+          ]) {
+            final crop = RegionCrop(
+              x,
+              y,
+              math.min(26, base.width - x),
+              17,
+              scale,
+            );
+            final part = (await renderer.detail(
+              base,
+              scale,
+              turn,
+              () => true,
+              crop: crop,
+            ))!;
+            final expected = Uint32List(part.width * part.height);
+            for (int row = 0; row < part.height; row++) {
+              final start = (y * scale + row) * full.width + x * scale;
+              expected.setRange(
+                row * part.width,
+                (row + 1) * part.width,
+                full.rgba,
+                start,
+              );
+            }
+            expect(part.rgba, expected, reason: 'turn $turn at $x,$y');
+          }
+        }
+      },
+    );
+  }
+  test('rejects stale work and invalid areas before drawing', () async {
+    final renderer = RegionVolume.read(volume('grass_block'))
+        .renderer(_TestAtlas());
+    final base = renderer.render();
+    expect(await renderer.detail(base, 16, 0, () => false), isNull);
+    expect(
+      await renderer.detail(
+        base,
+        16,
+        0,
+        () => true,
+        crop: const RegionCrop(-1, 0, 1, 1, 16),
+      ),
+      isNull,
+    );
+    expect(
+      await renderer.detail(
+        base,
+        32,
+        0,
+        () => true,
+        crop: const RegionCrop(0, 0, 1, 1, 16),
+      ),
+      isNull,
+    );
+  });
+}

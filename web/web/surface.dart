@@ -1,7 +1,9 @@
+import 'dart:typed_data';
 import 'dart:convert';
 import 'dart:math' as math;
 import 'dart:js_interop';
 
+import 'package:iris_studio/region.dart' show RegionCrop;
 import 'package:iris_studio/surface.dart';
 import 'package:jaspr/client.dart';
 import 'package:jaspr/dom.dart' as dom;
@@ -112,6 +114,11 @@ class _BrowserTerrainState extends State<BrowserTerrain> {
     ..style.cssText =
         'display:block;width:100%;height:100%;object-fit:contain;'
         'transform-origin:0 0;will-change:transform;';
+  final detail = web.HTMLCanvasElement()
+    ..style.cssText =
+        'position:absolute;top:0;left:0;pointer-events:none;transform-origin:0 0;';
+  TerrainPatch? _patch;
+  web.ResizeObserver? _resize;
   Object? _shown;
   int? _request;
   Object? _camera;
@@ -121,8 +128,53 @@ class _BrowserTerrainState extends State<BrowserTerrain> {
 
   // Only move the composited canvas. Wheel and drag events never invalidate
   // the terrain, allocate a new frame or trigger a Jaspr rebuild.
-  void move() {
+  void move({bool report = true}) {
     canvas.style.transform = transform;
+    final view = component.data;
+    final node = _viewport.currentNode;
+    if (node == null) return;
+    final box = node.getBoundingClientRect();
+    final w = box.width, h = box.height;
+    final backing = math.min(w / canvas.width, h / canvas.height);
+    canvas.style.setProperty(
+      'image-rendering',
+      backing * scale * web.window.devicePixelRatio >= 1 ? 'pixelated' : 'auto',
+    );
+    if (view.viewport == null) {
+      detail.style.display = 'none';
+      canvas.style.removeProperty('clip-path');
+      return;
+    }
+    if (report) {
+      view.zoom(scale);
+      view.viewport!(w, h, scale, dx, dy, web.window.devicePixelRatio);
+    }
+    final patch = _patch;
+    if (patch == null ||
+        !RegionCrop.enabled(scale, web.window.devicePixelRatio)) {
+      detail.style.display = 'none';
+      canvas.style.removeProperty('clip-path');
+      return;
+    }
+    final fit = math.min(w / view.widthUnits, h / view.heightUnits);
+    final crop = patch.bounds;
+    final l = (w - fit * view.widthUnits) / 2 + crop.left * fit;
+    final t = (h - fit * view.heightUnits) / 2 + crop.top * fit;
+    final r = l + crop.width * fit, b = t + crop.height * fit;
+    // Remove the backing pixels under transparent texels in the new patch.
+    canvas.style.setProperty(
+      'clip-path',
+      'polygon(evenodd, 0 0,100% 0,100% 100%,0 100%,0 0, ${l}px ${t}px,${r}px ${t}px,${r}px ${b}px,${l}px ${b}px,${l}px ${t}px)',
+    );
+    final magnification = fit * scale / crop.scale;
+    detail.style
+      ..display = 'block'
+      ..setProperty(
+        'image-rendering',
+        magnification * web.window.devicePixelRatio >= 1 ? 'pixelated' : 'auto',
+      )
+      ..transform =
+          'translate3d(${dx + scale * l}px,${dy + scale * t}px,0) scale($magnification)';
   }
 
   void wheel(web.Event e) {
@@ -135,17 +187,21 @@ class _BrowserTerrainState extends State<BrowserTerrain> {
       2 => box.height,
       _ => 1,
     };
-    final next = (scale * math.exp(-event.deltaY * unit / 350)).clamp(.5, 12.0);
+    final next = (scale * math.exp(-event.deltaY * unit / 350)).clamp(
+      .5,
+      component.data.viewport == null ? 12.0 : 64.0,
+    );
     final change = next / scale;
     dx += (point.clientX - box.left - dx) * (1 - change);
     dy += (point.clientY - box.top - dy) * (1 - change);
     scale = next;
+    if (component.data.viewport == null) component.data.zoom(scale);
     move();
-    component.data.zoom(scale);
   }
 
   @override
   void dispose() {
+    _resize?.disconnect();
     if (_request case final id?) web.window.cancelAnimationFrame(id);
     super.dispose();
   }
@@ -158,24 +214,66 @@ class _BrowserTerrainState extends State<BrowserTerrain> {
       dx = dy = 0;
       scale = 1;
       pointer = null;
-      move();
+      move(report: false);
     }
-    if (view.frame != _shown) {
+    if (view.frame != _shown || view.patch != _patch) {
       _request ??= web.window.requestAnimationFrame(
         ((num _) {
           _request = null;
           final viewport = _viewport.currentNode;
           if (viewport == null) return;
           if (canvas.parentNode != viewport) viewport.appendChild(canvas);
+          if (_resize == null) {
+            _resize = web.ResizeObserver(
+              ((
+                JSArray<web.ResizeObserverEntry> _,
+                web.ResizeObserver __,
+              ) => move()).toJS,
+            )..observe(viewport);
+          }
+          void paint(
+            web.HTMLCanvasElement layer,
+            int width,
+            int height,
+            Uint8List rgba,
+          ) {
+            final context =
+                layer.getContext('2d') as web.CanvasRenderingContext2D;
+            if (layer.width != width) layer.width = width;
+            if (layer.height != height) layer.height = height;
+            final data = context.createImageData(width.toJS, height);
+            data.data.toDart.setAll(0, rgba);
+            context.putImageData(data, 0, 0);
+          }
+
           final frame = component.data.frame;
-          final context =
-              canvas.getContext('2d') as web.CanvasRenderingContext2D;
-          if (canvas.width != frame.width) canvas.width = frame.width;
-          if (canvas.height != frame.height) canvas.height = frame.height;
-          final data = context.createImageData(frame.width.toJS, frame.height);
-          data.data.toDart.setAll(0, frame.rgba.buffer.asUint8List());
-          context.putImageData(data, 0, 0);
-          _shown = frame;
+          if (frame != _shown) {
+            paint(
+              canvas,
+              frame.width,
+              frame.height,
+              frame.rgba.buffer.asUint8List(),
+            );
+            _shown = frame;
+          }
+          final patch = component.data.patch;
+          if (patch != _patch) {
+            _patch = patch;
+            if (patch == null) {
+              detail.remove();
+              detail.width = detail.height = 0;
+            } else {
+              if (detail.parentNode != viewport) viewport.appendChild(detail);
+              final pixels = patch.pixels;
+              paint(
+                detail,
+                pixels.width,
+                pixels.height,
+                pixels.rgba.buffer.asUint8List(),
+              );
+            }
+          }
+          move(report: false);
         }).toJS,
       );
     }
@@ -183,6 +281,7 @@ class _BrowserTerrainState extends State<BrowserTerrain> {
       tag: 'div',
       styles: dom.Styles(
         raw: {
+          'position': 'relative',
           'height': '${view.height}px',
           'width': '100%',
           'overflow': 'hidden',

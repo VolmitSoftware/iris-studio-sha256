@@ -42,19 +42,36 @@ const surfaceSlot = Slot<Surface>('iris.studio.surface');
 Widget resizeEdge(void Function(double) resize) =>
     Surface(null, 6, 0, 'Resize sidebar', resize: resize).widget();
 
+typedef TerrainPatch = ({RegionCrop bounds, Pixels pixels});
+
 class TerrainFrame {
   final Pixels frame;
   final double height;
   final String label;
   final Object camera;
   final void Function(double) zoom;
+  final TerrainPatch? patch;
+  final int widthUnits, heightUnits;
+  final void Function(
+    double w,
+    double h,
+    double zoom,
+    double dx,
+    double dy,
+    double ratio,
+  )?
+  viewport;
   const TerrainFrame(
     this.frame,
     this.height,
     this.label,
     this.camera,
-    this.zoom,
-  );
+    this.zoom, {
+    this.patch,
+    this.viewport,
+    this.widthUnits = 0,
+    this.heightUnits = 0,
+  });
   Widget widget() => SizedBox(
     height: height,
     child: PlatformSlot(terrainSlot, this, fallback: const SizedBox.shrink()),

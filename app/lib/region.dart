@@ -127,6 +127,60 @@ class Pixels {
   );
 }
 
+/// Coordinates are measured on the unscaled 2:1 projection. A patch can
+/// move with the camera even as the full-region backing image sharpens.
+class RegionCrop {
+  static bool enabled(double zoom, double ratio) =>
+      zoom >= 3.5 && zoom * ratio >= 6;
+  final int left, top, width, height, scale;
+  const RegionCrop(this.left, this.top, this.width, this.height, this.scale);
+  int get right => left + width;
+  int get bottom => top + height;
+  bool contains(RegionCrop r) =>
+      scale >= r.scale &&
+      left <= r.left &&
+      top <= r.top &&
+      right >= r.right &&
+      bottom >= r.bottom;
+
+  static RegionCrop? visible(
+    int width,
+    int height,
+    double w,
+    double h,
+    double zoom,
+    double dx,
+    double dy,
+    double ratio, {
+    bool pad = true,
+  }) {
+    if (!enabled(zoom, ratio) || w <= 0 || h <= 0) return null;
+    final fit = math.min(w / width, h / height);
+    final unit = fit * zoom;
+    final x = (dx + (w - fit * width) * zoom / 2);
+    final y = (dy + (h - fit * height) * zoom / 2);
+    final sx = w / unit, sy = h / unit;
+    final left = (-x / unit).floor().clamp(0, width);
+    final top = (-y / unit).floor().clamp(0, height);
+    final right = ((w - x) / unit).ceil().clamp(0, width);
+    final bottom = ((h - y) / unit).ceil().clamp(0, height);
+    if (right <= left || bottom <= top) return null;
+    // Extra border keeps short pans entirely on the current patch.
+    final mx = (sx * .14).ceil(), my = (sy * .14).ceil();
+    var scale = unit * ratio > 12 ? 32 : 16;
+    while (scale > 8 &&
+        (sx.ceil() + 2 * mx + 1) * (sy.ceil() + 2 * my + 1) * scale * scale >
+            6500000) {
+      scale ~/= 2;
+    }
+    final l = pad ? math.max(0, left - mx) : left,
+        t = pad ? math.max(0, top - my) : top;
+    final r = pad ? math.min(width, right + mx) : right,
+        b = pad ? math.min(height, bottom + my) : bottom;
+    return RegionCrop(l, t, r - l, b - t, scale);
+  }
+}
+
 class RegionRenderer {
   final RegionVolume area;
   final Atlas _atlas;
@@ -296,14 +350,25 @@ class RegionRenderer {
     Pixels base,
     int scale,
     int turn,
-    bool Function() current,
-  ) async {
+    bool Function() current, {
+    RegionCrop? crop,
+  }) async {
     final n = area.width;
-    if (scale != 2 && scale != 4) throw ArgumentError.value(scale);
-    final width = (2 * n + 4) * scale;
-    final height = (n + _origin + 4) * scale;
-    if (width != base.width * scale ||
-        height != base.height * scale ||
+    if (!const {2, 4, 8, 16, 32}.contains(scale)) {
+      throw ArgumentError.value(scale);
+    }
+    final bounds = crop ?? RegionCrop(0, 0, base.width, base.height, scale);
+    final width = bounds.width * scale;
+    final height = bounds.height * scale;
+    if (bounds.left < 0 ||
+        bounds.top < 0 ||
+        width <= 0 ||
+        height <= 0 ||
+        bounds.right > base.width ||
+        bounds.bottom > base.height ||
+        bounds.scale != scale ||
+        base.width != 2 * n + 4 ||
+        base.height != n + _origin + 4 ||
         width * height > 18000000 ||
         !current()) {
       return null;
@@ -315,13 +380,10 @@ class RegionRenderer {
     final water = Uint8List(area.palette.length);
     final terraces = <int, List<Uint32List>>{};
     final clock = Stopwatch()..start();
-    for (int id = 0; id < tiles.length; id++) {
-      if (air[id] != 0) continue;
-      if (clock.elapsedMilliseconds >= 7) {
-        await Future<void>.delayed(Duration.zero);
-        if (!current()) return null;
-        clock.reset();
-      }
+    // A close-up can use only a handful of a region's hundreds of states.
+    // Resolve geometry lazily, including neighbours used for occlusion.
+    void prepare(int id) {
+      if (air[id] != 0 || tiles[id] != null) return;
       final name = area.palette[id];
       final tile = _sprites.tile(name, turn, scale * 2);
       tiles[id] = tile;
@@ -346,7 +408,9 @@ class RegionRenderer {
       while ((runs[run] & 65535) > y) {
         run--;
       }
-      return terraces.containsKey(runs[run] >>> 16);
+      final id = runs[run] >>> 16;
+      prepare(id);
+      return terraces.containsKey(id);
     }
 
     // Sweep the actual solid spans in this column and its two camera-facing
@@ -359,17 +423,23 @@ class RegionRenderer {
         if (!current()) return null;
         clock.reset();
       }
-      for (int z = 0; z < n; z++) {
+      // Projected X is n + 1 + x - z. Only visit columns whose
+      // two-unit sprite overlaps this window, including clipped edges.
+      final firstZ = math.max(0, n + 2 + x - bounds.right);
+      final endZ = math.min(n, n + 3 + x - bounds.left);
+      for (int z = firstZ; z < endZ; z++) {
         final i = x * n + z;
-        int level = _levels[i];
-        if (level < 0) continue;
+        final row = (_origin - bounds.top) * scale + ((x + z - 1) * scale ~/ 2);
+        final low = math.max(0, (row - height) ~/ scale);
+        int level = math.min(_levels[i], row ~/ scale + 2);
+        if (level < low) continue;
         final south = z + 1 < n ? _levels[i + 1] : -1;
         final east = x + 1 < n ? _levels[i + n] : -1;
         int index = _visible[i], count = 0;
         int a = south < 0 ? 0 : _visible[i + 1];
         int b = east < 0 ? 0 : _visible[i + n];
         bool top = true;
-        while (level >= 0) {
+        while (level >= low) {
           while ((runs[index] & 65535) > level) {
             index--;
           }
@@ -379,6 +449,7 @@ class RegionRenderer {
             level = (entry & 65535) - 1;
             continue;
           }
+          prepare(id);
           if (!top && level <= south && level <= east) {
             while ((runs[a] & 65535) > level) {
               a--;
@@ -388,6 +459,8 @@ class RegionRenderer {
             }
             final l = runs[a], r = runs[b];
             final lId = l >>> 16, rId = r >>> 16;
+            prepare(lId);
+            prepare(rId);
             final fluid = water[id] != 0;
             if ((open[lId] == 0 || fluid && water[lId] != 0) &&
                 (open[rId] == 0 || fluid && water[rId] != 0)) {
@@ -401,8 +474,7 @@ class RegionRenderer {
           top = open[id] != 0 && (water[id] == 0 || level == (entry & 65535));
           level--;
         }
-        final left = (n + 1 + x - z) * scale;
-        final row = _origin * scale + ((x + z - 1) * scale ~/ 2);
+        final left = (n + 1 + x - z - bounds.left) * scale;
         while (count > 0) {
           final layer = layers[--count];
           final id = layer >>> 16, y = layer & 65535;
@@ -454,12 +526,38 @@ class _Sprites {
         final pixels = Uint32List(edge * edge);
         final size = sprite.width == 68 ? 64 : sprite.width;
         final margin = (sprite.width - size) ~/ 2;
-        final fluid =
-            edge <= 8 && block.split('[').first.split(':').last == 'water';
+        final material = block.split('[').first.split(':').last;
+        final fluid = edge <= 8 && material == 'water';
+        final leaves =
+            material.endsWith('_leaves') && size > edge && size % edge == 0;
         for (var i = 0; i < pixels.length; i++) {
           final x = ((i % edge + .5) * size / edge).floor();
           final y = ((i ~/ edge + .5) * size / edge).floor();
           final p = sprite.getPixel(margin + x, margin + y);
+          if (leaves) {
+            // Integrate alpha over the texel footprint. Point sampling repeats
+            // the same oversized holes on every distant leaf block.
+            final step = size ~/ edge;
+            int red = 0, green = 0, blue = 0, alpha = 0;
+            for (int v = y - step ~/ 2; v < y - step ~/ 2 + step; v++) {
+              for (int u = x - step ~/ 2; u < x - step ~/ 2 + step; u++) {
+                final sample = sprite.getPixel(margin + u, margin + v);
+                final a = sample.a.toInt();
+                alpha += a;
+                red += sample.r.toInt() * a;
+                green += sample.g.toInt() * a;
+                blue += sample.b.toInt() * a;
+              }
+            }
+            if (alpha != 0) {
+              pixels[i] =
+                  red ~/ alpha |
+                  (green ~/ alpha) << 8 |
+                  (blue ~/ alpha) << 16 |
+                  (alpha ~/ (step * step)) << 24;
+            }
+            continue;
+          }
           if (fluid && p.a > 0) {
             // A single bright texel repeated on every water block reads as
             // a dot grid. Average the covered texels, keeping the silhouette
@@ -495,10 +593,12 @@ class _Sprites {
 
 extension on Pixels {
   void blit(Uint32List sprite, int edge, int left, int top) {
-    int i = 0;
-    for (int y = 0; y < edge; y++) {
-      int pos = (top + y) * width + left;
-      for (int x = 0; x < edge; x++, i++, pos++) {
+    final x0 = math.max(0, -left), x1 = math.min(edge, width - left);
+    final y0 = math.max(0, -top), y1 = math.min(edge, height - top);
+    for (int y = y0; y < y1; y++) {
+      int pos = (top + y) * width + left + x0;
+      int i = y * edge + x0;
+      for (int x = x0; x < x1; x++, i++, pos++) {
         final pixel = sprite[i], alpha = pixel >>> 24;
         if (alpha == 0) continue;
         final back = rgba[pos];
@@ -531,7 +631,8 @@ class ChunkRenderer {
     final peak = levels.reduce(math.max);
     final base = math.max(0, levels.reduce(math.min) - 3);
     final span = math.max(16, peak - base);
-    final size = math.max(1, math.min(scale, 2048 ~/ (span + 20)));
+    // Keep full atlas resolution for tall trees even at maximum zoom.
+    final size = math.max(1, math.min(scale, 8192 ~/ (span + 20)));
     final frame = Pixels(34 * size, (span + 20) * size);
     final top = (span + peak - base) ~/ 2 + 1;
     for (int x = 0; x < 16; x++) {

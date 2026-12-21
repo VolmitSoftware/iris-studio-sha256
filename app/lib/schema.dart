@@ -135,7 +135,13 @@ class Schemas {
       if (fancy == 'Block Type' ||
           field == 'block' ||
           field == 'finalState' ||
-          (['fluid', 'deepFluid', 'fluidBlock'].contains(field) &&
+          ([
+                'fluid',
+                'deepFluid',
+                'fluidBlock',
+                'solid',
+                'accent',
+              ].contains(field) &&
               fancy == 'Text')) {
         result['x-block'] = true;
       }
@@ -143,16 +149,20 @@ class Schemas {
         result['x-registry'] = _registries[fancy];
       }
       if (field == 'attribute') result['x-registry'] = 'attribute';
-      if (field == 'particle') result['x-registry'] = 'particle_type';
+      if (field == 'particle' || field == 'particleEffect') {
+        result['x-registry'] = 'particle_type';
+      }
       if (field == 'sound') result['x-registry'] = 'sound_event';
       if (field == 'forDimension') result['x-target'] = 'dimensions';
       if (field == 'map' && fancy == 'Text' && tag == null) {
         result['x-target'] = 'image-maps';
       }
-      if (['color', 'leatherColor', 'dyeColor'].contains(field)) {
+      if (field == 'color' || field.endsWith('Color') && field != 'dyeColor') {
         result['x-color'] = true;
       }
-    } else if (node['type'] == 'array' && node['items'] == null) {
+    } else if (node['type'] == 'array' &&
+        node['items'] == null &&
+        node['x-free'] != true) {
       final itemType = fancy == 'List of Integers'
           ? 'integer'
           : fancy == 'List of Numbers'
@@ -184,12 +194,14 @@ class Schemas {
         }
       }
       if (properties.isNotEmpty) result['properties'] = properties;
-      if (['blockFallbacks', 'settings', 'colors'].contains(field)) {
+      if (['blockFallbacks', 'remap', 'settings', 'colors'].contains(field)) {
         result['additionalProperties'] = <String, dynamic>{
           'type': 'string',
-          if (field == 'blockFallbacks') 'x-block': true,
+          if (field == 'blockFallbacks' || field == 'remap') 'x-block': true,
         };
-        if (field == 'blockFallbacks') result['x-block-keys'] = true;
+        if (field == 'blockFallbacks' || field == 'remap') {
+          result['x-block-keys'] = true;
+        }
       }
     }
     if (!result.containsKey('default')) {
@@ -513,6 +525,16 @@ class Schemas {
 
   List<String> registryValues(Json node) {
     final name = node['x-registry'];
+    if (name == 'component') {
+      // @ComponentFlag declarations from Iris's mantle components.
+      return const [
+        'CARVED',
+        'FLOATING_OBJECT',
+        'JIGSAW',
+        'OBJECT',
+        'RIVER_HYDROLOGY',
+      ];
+    }
     return [
       for (final value in registry[name] ?? const [])
         if (name == 'tags/block') '#$value' else value,

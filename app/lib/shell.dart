@@ -115,9 +115,6 @@ extension _Shell on _Studio {
     drawer = '';
     dialog = null;
     dialogName = '';
-    selectOption = null;
-    pickerQuery = '';
-    targetType = null;
     message = '';
   });
   void panel(String name, Widget Function(double, double) builder) =>
@@ -210,7 +207,7 @@ extension _Shell on _Studio {
                     'R refreshes the map. G toggles the grid. S toggles shading. B toggles borders and W toggles water.',
                   ),
                   hint(
-                    'Use Ctrl or Command with Z to undo, Shift Z to redo, S to open Export, and E for world settings. Escape closes a panel.',
+                    'Use Ctrl or Command with Z to undo, Shift Z to redo, S to open Export, E for world settings and F to find nested settings. Escape closes a panel.',
                   ),
                 ], gap: 1),
                 available,
@@ -414,7 +411,6 @@ extension _Shell on _Studio {
       history!.redo();
     }
     crumbs.clear();
-    partial.clear();
     selectedKey = '';
     filter = '';
     drawer = '';
@@ -488,6 +484,10 @@ extension _Shell on _Studio {
       }
       if (key == 'Y') {
         revision(1);
+        return true;
+      }
+      if (key == 'F' && tab == 'Resources' && path.endsWith('.json')) {
+        searchNested();
         return true;
       }
       if (key == 'E') {

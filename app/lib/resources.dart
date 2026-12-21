@@ -16,7 +16,10 @@ String extensionFor(String type) => switch (type) {
 String loadKey(String file) {
   final type = Schemas.forPath(file);
   final end = file.lastIndexOf('.');
-  return file.substring(type.startsWith('snippet/') ? 0 : type.length + 1, end);
+  final prefix = type.startsWith('snippet/') || !file.contains('/')
+      ? 0
+      : type.length + 1;
+  return file.substring(prefix, end <= prefix ? file.length : end);
 }
 
 String? targetPath(String type, String value) {
@@ -291,7 +294,8 @@ class ResourceIndex {
     if (!pack.files.containsKey(path) || pack.files.containsKey(dest)) {
       throw StateError('Choose an unused resource key.');
     }
-    if (Schemas.forPath(path) != Schemas.forPath(dest)) {
+    if (path.contains('/') != dest.contains('/') ||
+        path.contains('/') && Schemas.forPath(path) != Schemas.forPath(dest)) {
       throw StateError('Keep the resource type.');
     }
     checkPath(dest);

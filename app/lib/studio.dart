@@ -11,6 +11,7 @@ import 'creation.dart';
 import 'components.dart';
 import 'host.dart';
 import 'pack.dart';
+import 'navigation.dart';
 import 'preview.dart';
 import 'schema.dart';
 import 'resources.dart';
@@ -23,6 +24,8 @@ part 'shell.dart';
 part 'views.dart';
 part 'picks.dart';
 part 'property.dart';
+part 'property_search.dart';
+part 'color.dart';
 part 'library.dart';
 
 part 'wizard.dart';
@@ -87,13 +90,7 @@ class _Studio extends State<Studio> {
       drawer = '',
       filter = '',
       browserQuery = '';
-  String look = 'Dark',
-      activity = '',
-      notice = '',
-      wizardMessage = '',
-      selectedKey = '',
-      newField = '',
-      newType = 'string';
+  String look = 'Dark', activity = '', selectedKey = '';
   String get fileType => Schemas.forPath(path);
   String? get file =>
       history != null && pack.files.containsKey(path) ? path : null;
@@ -115,14 +112,6 @@ class _Studio extends State<Studio> {
   int _writeRevision = 0;
   final folders = <String>{'dimensions'};
   final backStack = <({String path, List<dynamic> trail})>[];
-  String? movePath, newTarget;
-  bool duplicate = false;
-  String pendingKey = '';
-  String pickerQuery = '', pickerName = '';
-  List<_Option> options = [];
-  void Function(String)? selectOption;
-  bool allowCustom = false;
-  String? targetType;
   WorldMap? world;
   String? highlighted, regionPreview;
   final expandedRegions = <String, bool>{};
@@ -141,8 +130,6 @@ class _Studio extends State<Studio> {
   String get status => history == null
       ? 'Iris Studio'
       : '${pack.key}   /   ${pack.files.length} files';
-  final closedSections = <String>{};
-  final partial = <String, String>{};
   void refresh() {
     if (mounted) setState(() {});
   }
@@ -269,7 +256,6 @@ class _Studio extends State<Studio> {
     folders
       ..clear()
       ..add('dimensions');
-    partial.clear();
     scheduleMicrotask(() {
       if (mounted && history?.current == input && tab == 'Maps') renderMap();
     });

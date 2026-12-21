@@ -17,6 +17,17 @@ extension _Editor on _Studio {
       setState(() => message = 'Missing $file');
       return;
     }
+    var safeTrail = trail;
+    if (trail.isNotEmpty && file.endsWith('.json')) {
+      try {
+        safeTrail = validTrail(
+          jsonDecode(utf8.decode(pack.files[file]!)),
+          trail,
+        );
+      } on FormatException {
+        safeTrail = [];
+      }
+    }
     if (generating) setState(cancelGeneration);
     setState(() {
       if (remember && tab == 'Resources' && path != file && path.isNotEmpty) {
@@ -24,12 +35,14 @@ extension _Editor on _Studio {
       }
       path = file;
       pane = section;
+      allKeys = true;
+      referenceQuery = '';
       sideViews = false;
       mobileMenu = false;
       tab = 'Resources';
       crumbs
         ..clear()
-        ..addAll(trail);
+        ..addAll(safeTrail);
       final dirs = file.split('/')..removeLast();
       while (dirs.isNotEmpty) {
         folders.add(dirs.join('/'));
@@ -38,7 +51,6 @@ extension _Editor on _Studio {
       filter = selectedKey = placementQuery = newKey = query = message =
           drawer = '';
       dialog = null;
-      partial.clear();
       replay?.cancel();
       if (galleryPath != file) {
         models = [];
@@ -55,7 +67,11 @@ extension _Editor on _Studio {
       });
     } else if (backStack.isNotEmpty) {
       final previous = backStack.removeLast();
-      openResource(previous.path, trail: previous.trail, remember: false);
+      if (pack.files.containsKey(previous.path)) {
+        openResource(previous.path, trail: previous.trail, remember: false);
+      } else {
+        up();
+      }
     } else {
       navigate('Overview');
     }
@@ -195,6 +211,8 @@ extension _Editor on _Studio {
     final actions = Row(
       mainAxisSize: MainAxisSize.min,
       children: [
+        if (isJson)
+          tool('Find nested settings', searchNested, icon: ArcaneIcon.search),
         if (w >= 640)
           tool(
             'Duplicate resource',
@@ -418,7 +436,11 @@ extension _Editor on _Studio {
     switch (type) {
       case 'dimensions':
         return {
-          ...preset.read(preset.dimension),
+          'version': 1,
+          'fluidHeight': 63,
+          'mode': {'type': 'OVERWORLD'},
+          'dimensionHeight': {'min': -64, 'max': 320},
+          'logicalHeight': 384,
           'name': title,
           'regions': [index.firstKey('regions') ?? 'starter'],
         };
@@ -467,6 +489,7 @@ extension _Editor on _Studio {
 
   void newResource({
     String? type,
+    Json? initial,
     void Function(Pack next, String key)? linked,
   }) {
     var folder = type ?? resourceType;
@@ -483,6 +506,7 @@ extension _Editor on _Studio {
       final dest = '$folder/$name.$ext';
       final valid =
           name.split('/').every(identifier.hasMatch) &&
+          (folder != 'dimensions' || identifier.hasMatch(name)) &&
           !pack.files.containsKey(dest);
       void add(Object data) {
         final next = pack.write(dest, data);
@@ -544,7 +568,7 @@ extension _Editor on _Studio {
           if (ext == 'json')
             bar([
               tool(
-                'Starter settings',
+                initial == null ? 'Starter settings' : 'Copy current settings',
                 () => setState(() => defaults = true),
                 active: defaults,
               ),
@@ -562,7 +586,7 @@ extension _Editor on _Studio {
                   : () {
                       if (ext == 'json') {
                         final doc = defaults
-                            ? starterResource(folder, name)
+                            ? initial ?? starterResource(folder, name)
                             : widget.schemas.initial(
                                 folder,
                                 widget.schemas.root(folder),
@@ -592,11 +616,17 @@ extension _Editor on _Studio {
     var key = copy ? '$original-copy' : original;
     bool deleting = false;
     final links = index.usedBy[source] ?? [];
-    final suffix = path.substring(path.lastIndexOf('.') + 1);
+    final fileName = path.split('/').last;
+    final prefix = path.contains('/') ? '$type/' : '';
+    final suffix = fileName.lastIndexOf('.') > 0
+        ? fileName.substring(fileName.lastIndexOf('.'))
+        : '';
     panel(copy ? 'Duplicate resource' : 'Manage resource', (w, h) {
-      final dest = '$type/$key.$suffix';
+      final dest = '$prefix$key$suffix';
       final canMove =
           key.split('/').every(identifier.hasMatch) &&
+          (prefix.isNotEmpty || !key.contains('/')) &&
+          (type != 'dimensions' || identifier.hasMatch(key)) &&
           !pack.files.containsKey(dest);
       return scroll(
         stack([
@@ -920,8 +950,8 @@ extension _Editor on _Studio {
                                   before.files.containsKey(p) &&
                                   snapshot.files.containsKey(p))
                                 for (final text in compare(
-                                  before.read(p),
-                                  snapshot.read(p),
+                                  jsonDecode(utf8.decode(before.files[p]!)),
+                                  jsonDecode(utf8.decode(snapshot.files[p]!)),
                                   '',
                                 ))
                                   label(text, mono: true, size: 12, wrap: true)

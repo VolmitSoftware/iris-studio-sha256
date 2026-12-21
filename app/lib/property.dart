@@ -108,6 +108,7 @@ class _Cursor {
       withResources: withResources,
       after: () {
         app.selectedKey = '$key';
+        if (!has(key) && app.filter.isNotEmpty) app.filter = '$key';
         if (enter) {
           app.crumbs.add(key);
           app.filter = app.selectedKey = '';
@@ -185,23 +186,39 @@ extension _Properties on _Studio {
     );
   }
 
-  void chooseProperty(
-    _Cursor c,
-    dynamic key,
-    Json schema, {
-    bool editing = false,
-  }) {
+  void chooseProperty(_Cursor c, dynamic key, Json schema) {
     final existing = c.get(key);
     final caption = key is int ? 'Item ${key + 1}' : words('$key');
     final type = schema['x-target'] as String?;
     final options = schema['enum'] as List? ?? [];
     final registry = widget.schemas.registryValues(schema);
     final isBlock = schema['x-block'] == true;
+    if (schema['x-color'] == true) {
+      pickColor(
+        caption,
+        existing is String ? existing : '',
+        (color) => c.put(key, color),
+      );
+      return;
+    }
     if (isBlock && schema['x-registry'] != 'tags/block') {
       setBlock(c, key);
       return;
     }
-    if (type != null || options.isNotEmpty || registry.isNotEmpty) {
+    final roles =
+        c.type == 'procedural' &&
+            ['role', 'rootRole', 'canopyRole'].contains(key) &&
+            c.trail.firstOrNull != 'materials' &&
+            c.document['materials'] is List
+        ? [
+            for (final item in c.document['materials'])
+              if (item is Map && item['role'] is String) item['role'] as String,
+          ]
+        : <String>[];
+    if (type != null ||
+        options.isNotEmpty ||
+        schema['x-registry'] != null ||
+        roles.isNotEmpty) {
       final entries = <_Option>[
         if (type != null)
           for (final file in index.targets(type))
@@ -209,6 +226,7 @@ extension _Properties on _Studio {
         for (final o in options)
           _Option('$o', schema['x-descriptions']?['$o'] ?? ''),
         for (final id in registry) _Option(id),
+        for (final role in roles) _Option(role, 'Material role'),
       ];
       final initial = existing is Map && type != null
           ? existing[type == 'regions' ? 'region' : 'biome']
@@ -226,17 +244,37 @@ extension _Properties on _Studio {
             : () {
                 newResource(
                   type: type,
+                  initial: type.startsWith('snippet/') && existing is Json
+                      ? existing
+                      : null,
                   linked: (pack, name) => c.put(key, name, withResources: pack),
                 );
               },
       );
       return;
     }
+    if (existing is String &&
+        schema['type'] == 'object' &&
+        c.selected(key)['x-snippet'] == true) {
+      final file = targetPath(c.selected(key)['x-target'], existing);
+      if (file != null && pack.files.containsKey(file)) {
+        try {
+          c.put(key, pack.read(file), enter: true);
+          return;
+        } on FormatException catch (e) {
+          setState(() => message = 'Could not read $file. ${e.message}');
+          return;
+        }
+      }
+    }
     dynamic next = widget.schemas.initial(
       c.type,
       schema,
       reference: index.firstKey,
     );
+    if (next is Json && schema['x-label'] == 'Weighted entry') {
+      next.putIfAbsent('weight', () => 1);
+    }
     if (next is Json &&
         existing is String &&
         schema['x-label'] == 'Weighted entry') {
@@ -245,7 +283,6 @@ extension _Properties on _Studio {
               : 'biome'] =
           existing;
     }
-    if (next is bool && existing == null && !editing) next = !next;
     c.put(key, next, enter: next is List || next is Map);
   }
 
@@ -272,7 +309,7 @@ extension _Properties on _Studio {
           if (c.get(key) is List || c.get(key) is Map) descend(key);
           return;
         }
-        chooseProperty(c, key, schema, editing: true);
+        chooseProperty(c, key, schema);
       },
     );
   }
@@ -297,7 +334,11 @@ extension _Properties on _Studio {
               action(
                 'Choose source block',
                 () => browse(
-                  (id) => addKey(c, rename: rename, preset: 'minecraft:$id'),
+                  (id) => addKey(
+                    c,
+                    rename: rename,
+                    preset: id.contains(':') ? id : 'minecraft:$id',
+                  ),
                 ),
               ),
             ]),
@@ -435,8 +476,7 @@ extension _Properties on _Studio {
               filter = selectedKey = '';
             }),
           ),
-        if (crumbs.length > 1 && w > 590)
-          tool('${crumbs[crumbs.length - 2]}', up),
+
         Expanded(
           child: label(
             crumbs.isEmpty
@@ -445,7 +485,7 @@ extension _Properties on _Studio {
             bold: true,
           ),
         ),
-        if (!tall) addButton,
+        if (!tall) ...[tool('Search nested', searchNested), addButton],
       ],
     );
     final controls = Row(
@@ -472,7 +512,11 @@ extension _Properties on _Studio {
             padding: 6,
           ),
         ] else
-          label('${keys.length} entries', size: 12, muted: true),
+          label(
+            '${keys.length} ${keys.length == 1 ? "entry" : "entries"}',
+            size: 12,
+            muted: true,
+          ),
       ],
     );
     final area = math.max(1.0, h - barHeight);
@@ -486,18 +530,22 @@ extension _Properties on _Studio {
               padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
               child: stack([
                 crumbBar,
-                if (tall) bar([addButton]),
+                if (tall) bar([addButton, tool('Search nested', searchNested)]),
                 controls,
               ], gap: 5),
             ),
             rule(),
             if (rows.isEmpty)
               inset(
-                hint(
-                  q.isEmpty
-                      ? 'No entries. Use $add to begin.'
-                      : 'No matching settings at this level.',
-                ),
+                stack([
+                  hint(
+                    q.isEmpty
+                        ? 'No entries. Use $add to begin.'
+                        : 'No matching settings at this level.',
+                  ),
+                  if (q.isNotEmpty)
+                    bar([action('Search inside this branch', searchNested)]),
+                ]),
                 y: 18,
               )
             else
@@ -565,7 +613,15 @@ extension _Properties on _Studio {
         : null;
     final pick =
         block ||
-        schema['enum'] != null ||
+        schema['x-color'] == true ||
+        (c.type == 'procedural' &&
+            ['role', 'rootRole', 'canopyRole'].contains(key) &&
+            c.trail.firstOrNull != 'materials' &&
+            c.document['materials'] is List &&
+            (c.document['materials'] as List).any(
+              (item) => item is Map && item['role'] is String,
+            )) ||
+        (schema['enum'] as List? ?? []).isNotEmpty ||
         target != null ||
         schema['x-registry'] != null;
     final multi = c.choices(key).length > 1;
@@ -662,6 +718,8 @@ extension _Properties on _Studio {
                       }
                     : null,
               ),
+            if (schema['x-color'] == true && colorCode(value) != null)
+              swatch(colorCode(value)!, 20),
             if (dest != null) fileIcon(dest),
             Expanded(
               child: label(
@@ -687,7 +745,7 @@ extension _Properties on _Studio {
         value: value,
         schema: schema,
         write: (v) => c.put(key, v),
-        focus: () => setState(() => selectedKey = titleKey),
+        focus: () => setState(() => selectedKey = '$key'),
       );
     }
     final buttons = Row(
@@ -777,6 +835,7 @@ extension _Properties on _Studio {
     final dest = target != null && value is String
         ? targetPath(target, value)
         : null;
+    final snippet = choices.where((e) => e['x-snippet'] == true).firstOrNull;
     final block = value is Map
         ? value['block']
         : schema['x-block'] == true
@@ -823,6 +882,16 @@ extension _Properties on _Studio {
         ),
         label(block, mono: true, size: 11, wrap: true),
       ],
+      if (value is num &&
+          schema['minimum'] is num &&
+          schema['maximum'] is num &&
+          schema['minimum'] < schema['maximum'] &&
+          value >= schema['minimum'] &&
+          value <= schema['maximum'])
+        _RangeSetting(value, schema, (n) {
+          closePanel();
+          c.put(key, n);
+        }, key: ValueKey('$path-${c.trail}-$key')),
       if (target != null) ...[
         label('Source   $target', wrap: true, size: 12),
         if (dest != null && pack.files.containsKey(dest))
@@ -839,6 +908,51 @@ extension _Properties on _Studio {
             closePanel();
             chooseProperty(c, key, schema);
           }, primary: true),
+        if (snippet != null && value is Json)
+          action('Extract snippet', () {
+            newResource(
+              type: snippet['x-target'],
+              initial: value,
+              linked: (pack, name) => c.put(key, name, withResources: pack),
+            );
+          }),
+        if (schema['x-snippet'] == true &&
+            dest != null &&
+            pack.files.containsKey(dest))
+          action('Inline copy', () {
+            closePanel();
+            chooseProperty(
+              c,
+              key,
+              choices.firstWhere((e) => e['type'] == 'object'),
+            );
+          }),
+        if (target == 'objects' &&
+            dest != null &&
+            dest.startsWith('procedural/') &&
+            pack.files.containsKey(dest))
+          action('Select variant', () {
+            final variants = pack.read(dest)['variants'] ?? 6;
+            final root = (value as String).split('#').first;
+            pickValue(
+              'Select variant',
+              value,
+              [
+                _Option(root, 'Choose from all generated variants'),
+                if (variants is int)
+                  for (var i = 0; i < variants.clamp(0, 64); i++)
+                    _Option('$root#$i', 'Only variant $i'),
+              ],
+              (s) => c.put(key, s),
+              custom: true,
+            );
+          }),
+        if (value is String &&
+            target == null &&
+            schema['enum'] == null &&
+            schema['x-block'] != true &&
+            schema['x-registry'] == null)
+          action('Edit text', () => editText(c, key, value)),
         if (choices.length > 1)
           action('Value format', () => changeForm(c, key)),
         if (has && key is int) ...[
@@ -894,6 +1008,37 @@ extension _Properties on _Studio {
           ),
       ],
     ], gap: 10);
+  }
+
+  void editText(_Cursor c, dynamic key, String original) {
+    var text = original;
+    panel(
+      'Edit text',
+      (w, h) => scroll(
+        stack([
+          TextArea(
+            label: '$key',
+            rows: 9,
+            value: text,
+            autofocus: true,
+            onChanged: (s) => text = s,
+          ),
+          bar([
+            action('Set text', () {
+              try {
+                final value = Schemas.parse(text, 'string', c.selected(key));
+                closePanel();
+                c.put(key, value);
+              } on FormatException catch (e) {
+                setState(() => message = e.message);
+              }
+            }, primary: true),
+            action('Cancel', closePanel, quiet: true),
+          ]),
+        ]),
+        h,
+      ),
+    );
   }
 
   Widget scalarRoot(double w, double h, dynamic value) {
@@ -955,6 +1100,13 @@ class _Scalar extends StatefulWidget {
 
 class _ScalarState extends State<_Scalar> {
   String? text, error;
+  @override
+  void didUpdateWidget(_Scalar oldWidget) {
+    if (oldWidget.name != widget.name || oldWidget.value != widget.value) {
+      text = error = null;
+    }
+  }
+
   void save() {
     if (text == null) return;
     try {
@@ -990,21 +1142,76 @@ class _ScalarState extends State<_Scalar> {
           }),
           onSubmitted: (_) => save(),
           onFocus: widget.focus,
-          onBlur: save,
+          onBlur: () {
+            if (mounted) save();
+          },
         ),
       ),
       if (text != null && error == null) tool('Set', save, active: true),
       if (error != null)
-        Tooltip(
-          message: error!,
-          child: tool(
-            'Reset',
-            () => setState(() {
-              text = null;
-              error = null;
-            }),
+        _Press(
+          'Reset',
+          () => setState(() {
+            text = error = null;
+          }),
+          tip: 'Reset to ${widget.value}',
+          padding: 3,
+          child: Row(
+            mainAxisSize: MainAxisSize.min,
+            spacing: 4,
+            children: [
+              Container(
+                constraints: const BoxConstraints(maxWidth: 112),
+                child: label(error!, size: 11, color: const Color(0xffe66870)),
+              ),
+              ArcaneIcon.undo2(size: IconSize.xs),
+            ],
           ),
         ),
     ],
   );
+}
+
+class _RangeSetting extends StatefulWidget {
+  final num value;
+  final Json schema;
+  final void Function(num) write;
+  const _RangeSetting(this.value, this.schema, this.write, {super.key});
+  @override
+  State<_RangeSetting> createState() => _RangeSettingState();
+}
+
+class _RangeSettingState extends State<_RangeSetting> {
+  num? updated;
+  @override
+  void didUpdateWidget(_RangeSetting oldWidget) {
+    if (oldWidget.value != widget.value) updated = null;
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final value = updated ?? widget.value;
+    final min = (widget.schema['minimum'] as num).toDouble();
+    final max = (widget.schema['maximum'] as num).toDouble();
+    return stack([
+      Slider(
+        label: 'Adjust value',
+        min: min,
+        max: max,
+        value: value.toDouble(),
+        onChanged: (n) => setState(
+          () => updated = widget.schema['type'] == 'integer'
+              ? n.round()
+              : double.parse(n.toStringAsPrecision(5)),
+        ),
+      ),
+      Row(
+        children: [
+          Expanded(child: label('$value', mono: true)),
+          if (updated != null)
+            tool('Apply value', () => widget.write(updated!), active: true),
+        ],
+      ),
+    ], gap: 4);
+  }
 }

@@ -221,6 +221,28 @@ extension _World on _Studio {
       display: ['BIOME', 'REGION'].contains(type) ? display : 'PICKS',
     );
     final source = pack;
+    // Keep the first frame useful while the desktop engine validates and
+    // stages a large pack. The map labels distinguish the sketch from Iris.
+    if (world == null && host.hasEngine) {
+      try {
+        world = sketch(
+          source,
+          MapRequest(
+            type,
+            x: mapX,
+            z: mapZ,
+            size: 320,
+            scale: mapScale * 2,
+            visibleWidth: width / size,
+            visibleHeight: height / size,
+            region: request.region,
+          ),
+          seed,
+        );
+      } on Object {
+        // Invalid input is diagnosed by the engine, which is authoritative.
+      }
+    }
     generateView<WorldMap>(
       (report) async {
         if (host.hasEngine) {
@@ -490,7 +512,14 @@ extension _World on _Studio {
               top: 6,
               child: island(
                 inset(
-                  label('Assignment sketch  ·  offline', size: 12),
+                  label(
+                    host.hasEngine
+                        ? (generating
+                              ? 'Draft sketch  ·  Loading Iris…'
+                              : 'Draft sketch')
+                        : 'Assignment sketch  ·  offline',
+                    size: 12,
+                  ),
                   x: 5,
                   y: 3,
                 ),

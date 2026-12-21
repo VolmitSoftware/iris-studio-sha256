@@ -29,6 +29,7 @@ import 'surface.dart';
 import 'sketch.dart';
 
 part 'chrome.dart';
+part 'resume.dart';
 part 'companion.dart';
 part 'shell.dart';
 part 'views.dart';
@@ -171,6 +172,7 @@ class _Studio extends State<Studio> {
   void dispose() {
     wheelTimer?.cancel();
     tick?.cancel();
+    host.onCheckpoint = null;
     host.onKey = null;
     host.onAppearance = null;
     replay?.cancel();
@@ -189,6 +191,7 @@ class _Studio extends State<Studio> {
   void initState() {
     super.initState();
     host.onKey = shortcut;
+    host.onCheckpoint = checkpoint;
     host.onAppearance = refresh;
     if (widget.initialPack != null) load(widget.initialPack!, 'preview-check');
     restore();
@@ -216,6 +219,7 @@ class _Studio extends State<Studio> {
       if (value != null && mounted) {
         final stored = Map<String, String>.from(jsonDecode(value));
         setState(() => recent.addAll(stored));
+        await resumeSavedView();
       }
     } catch (_) {
       if (mounted) {

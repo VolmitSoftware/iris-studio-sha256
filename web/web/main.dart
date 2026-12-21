@@ -16,6 +16,9 @@ import 'surface.dart';
 import 'package:jaspr/client.dart';
 import 'package:web/web.dart' as web;
 
+@JS('irisCheckpoint')
+external set irisCheckpoint(JSFunction callback);
+
 @JS('volmitAtlas')
 external String get atlasData;
 @JS('irisNoise')
@@ -44,7 +47,20 @@ class Browser extends StudioHost {
   final preference = web.window.matchMedia('(prefers-color-scheme: dark)');
   @override
   bool get systemDark => preference.matches;
+  bool get localPreview =>
+      web.window.location.protocol == 'file:' &&
+      web.document.documentElement?.hasAttribute('data-studio-preview') == true;
+  @override
+  String? takeCheckpoint() {
+    if (!localPreview) return null;
+    final storage = web.window.sessionStorage;
+    final key = storage.getItem('iris.reload');
+    storage.removeItem('iris.reload');
+    return key;
+  }
+
   Browser() {
+    if (localPreview) irisCheckpoint = (() => onCheckpoint?.call()).toJS;
     preference.addEventListener(
       'change',
       ((web.Event _) {

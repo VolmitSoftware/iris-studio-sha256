@@ -179,6 +179,10 @@ class StudioWindow {
 abstract class StudioHost {
   bool Function(String key, bool command, bool shift)? onKey;
   void Function()? onAppearance;
+
+  /// A local browser preview may resume the last saved workspace after a rebuild.
+  String? Function()? onCheckpoint;
+  String? takeCheckpoint() => null;
   bool get systemDark => true;
   Future<Pack?> open({bool folder = false});
   Future<Uint8List?> pick(String extension);

@@ -33,6 +33,12 @@ node tool/design.cjs && python3 tool/check-design.py
 (cd app && dart run tool/check_pack.dart /path/to/pack)
 ```
 
+## Local development
+
+Use `tool/develop.sh` from a Mac development checkout to run Flutter in debug mode with the bundled runtime in the app's sandbox cache. Press `r` in its terminal after a Dart change. The debugger uses a dynamically assigned loopback port. The DevTools and DDS servers are disabled.
+
+Run `tool/web.sh && python3 tool/preview.py` after a successful web change. Open `build/preview/index.html` directly. This separate development copy checks a local build stamp and reloads when input, the current wizard and draft writes finish. An open project resumes its saved resource, tool and map position from IndexedDB. Use `node tool/check-preview.cjs` to exercise refresh in an isolated offline Chromium tab. The public client under `build/hosting` has no refresh script or build stamp.
+
 ## Updating offline data
 
 The original VolmitAtlas archive includes its credits and GPL license. Its pinned SHA-256 matches the Iris Studio map source. The atlas tests render every default model. To refresh the schema archive after an engine update, use the Java tools with an empty pack and review the changes.

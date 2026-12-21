@@ -36,7 +36,7 @@ extension _Connection on _Studio {
             wrap: true,
           ),
           hint(
-            'Click the message in game to copy the code, or open the .pair file named by the console. The code works once for ten minutes.',
+            'Click the message in game to copy the code, or open the .pair file named by the console. The code works once for ten minutes. For reviewed writes, add apply=true in the local console.',
           ),
           if (active == null) ...[
             TextInput(
@@ -89,7 +89,9 @@ extension _Connection on _Studio {
                 wrap: true,
               ),
             hint(
-              'Only connect to a server you trust. Your edits stay in a new local draft. Closing the project forgets the connection.',
+              (active?.writable ?? code!.writable)
+                  ? 'Apply enabled. Only connect to a trusted server. Your edits stay local until you review and apply them.'
+                  : 'Read only. Only connect to a trusted server. Closing the project forgets the connection.',
             ),
           ],
           bar([
@@ -126,6 +128,207 @@ extension _Connection on _Studio {
     );
   }
 
+  void serverDiagnostics() {
+    final client = session!;
+    ServerStatus? current;
+    var error = '';
+    String updated = '';
+    panel(
+      'Server diagnostics',
+      (w, h) => scroll(
+        stack([
+          if (error.isNotEmpty) ...[
+            hint(error),
+            action('Retry', serverDiagnostics),
+          ] else if (current case final status?) ...[
+            heading('${client.key}   /   Iris ${status.version}'),
+            hint(
+              'Checked $updated. Updates every three seconds while this panel is open.',
+            ),
+            group('Authoring pack'),
+            label(
+              status.active
+                  ? 'In use by a running engine'
+                  : 'No active engine using this pack',
+              wrap: true,
+            ),
+            label(
+              status.studio ? 'In-game Studio open' : 'In-game Studio closed',
+            ),
+            label(
+              status.busy
+                  ? 'Server operation in progress'
+                  : 'No pending server operations',
+              wrap: true,
+            ),
+            if (status.validated case final checked?) ...[
+              group('Last server validation'),
+              label(
+                '${status.errors} errors   ·   ${status.warnings} warnings',
+              ),
+              hint(checked.toString().substring(0, 19)),
+            ] else
+              hint('No server validation recorded for this pack.'),
+            rule(),
+            group('Server pregeneration'),
+            if (status.pregen case final task?) ...[
+              label(
+                '${task.paused ? "Paused" : "Running"}   ·   ${(task.fraction * 100).toStringAsFixed(1)}%',
+              ),
+              ProgressBar(value: task.fraction, height: 5),
+              label(
+                '${task.generated} of ${task.total} chunks   ·   ${task.pending} in flight   ·   ${task.failed} failed',
+                wrap: true,
+              ),
+              label(
+                '${task.rate.toStringAsFixed(1)} chunks per second',
+                wrap: true,
+              ),
+              if (!task.paused && task.eta > 0)
+                hint(
+                  'Time remaining   ${Duration(milliseconds: task.eta).toString().split(".").first}',
+                ),
+            ] else
+              hint('No active pregeneration job.'),
+            hint(
+              'This is the server-wide job. Manage it in the Iris window or server console.',
+            ),
+          ] else
+            hint('Reading server status…'),
+          action('Back', serverPanel),
+        ]),
+        h,
+      ),
+    );
+    final view = dialog;
+    bool active() => mounted && dialog == view && client == session;
+    Future<void> refresh() async {
+      if (!active()) return;
+      try {
+        final snapshot = await client.status();
+        if (!active()) return;
+        setState(() {
+          current = snapshot;
+          updated = DateTime.now().toString().substring(11, 19);
+        });
+        Timer(const Duration(seconds: 3), refresh);
+      } on FormatException catch (e) {
+        if (active()) setState(() => error = e.message);
+      }
+    }
+
+    unawaited(refresh());
+  }
+
+  void reviewApply() {
+    final client = session!;
+    final base = serverCopy!;
+    final draft = pack;
+    final changes = journal.changed(base.source, draft);
+    if (changes.isEmpty || !client.writable) return;
+    var selected = changes.first;
+    var shown = 12;
+    final issues = index.exportErrors;
+    var confirmed = false;
+    panel(
+      'Review Apply',
+      (w, h) => scroll(
+        stack([
+          heading(client.key),
+          label(
+            '${client.address}   /   ${base.revision.substring(0, 12)}',
+            mono: true,
+            wrap: true,
+          ),
+          hint(
+            'This replaces the listed files in the server authoring pack. Iris checks the revision and validates a staged copy, then keeps the previous pack in packs/.backups. Running worlds stay unchanged.',
+          ),
+          group('Outgoing changes   ·   ${changes.length}'),
+          ListView.builder(
+            itemCount: changes.length,
+            itemExtent: 32,
+            height: math.min(192, 32.0 * changes.length),
+            itemBuilder: (_, i) {
+              final file = changes[i];
+              return rowItem(
+                'Review $file',
+                () => setState(() {
+                  selected = file;
+                  shown = 12;
+                }),
+                text: file,
+                leading: fileIcon(file),
+                active: selected == file,
+                trailing: label(
+                  !draft.files.containsKey(file)
+                      ? 'Delete'
+                      : base.source.files.containsKey(file)
+                      ? 'Replace'
+                      : 'Add',
+                  size: 11,
+                ),
+              );
+            },
+          ),
+          hint('Server → local draft'),
+          ...comparisonDetails(
+            selected,
+            base.source.files[selected],
+            draft.files[selected],
+            shown,
+            () => setState(() => shown += 30),
+          ),
+          rule(),
+          if (issues.isNotEmpty || invalid.isNotEmpty) ...[
+            hint(
+              'Fix the highlighted fields and project errors before applying.',
+            ),
+            for (final issue in issues.take(6)) healthRow(issue),
+          ] else
+            Checkbox(
+              label: 'Replace these files on the server',
+              value: confirmed,
+              onChanged: (value) {
+                if (!busy) setState(() => confirmed = value);
+              },
+            ),
+          bar([
+            action(
+              busy ? 'Applying…' : 'Apply to server',
+              busy || !confirmed || issues.isNotEmpty || invalid.isNotEmpty
+                  ? null
+                  : () => run(() async {
+                      if (pack != draft ||
+                          client != session ||
+                          base != serverCopy) {
+                        throw const FormatException(
+                          'The draft changed. Review it again.',
+                        );
+                      }
+                      final view = dialog;
+                      final (verified, backup) = await client.apply(
+                        base,
+                        draft,
+                        journal,
+                      );
+                      if (!mounted || session != client) return;
+                      if (dialog == view) closePanel();
+                      setState(() {
+                        serverCopy = verified;
+                        message =
+                            'Iris verified ${verified.revision.substring(0, 12)}. Backup saved in packs/.backups/$backup.';
+                      });
+                    }),
+              primary: true,
+            ),
+            action('Back', busy ? null : serverPanel),
+          ]),
+        ]),
+        h,
+      ),
+    );
+  }
+
   void serverPanel() {
     final client = session!;
     final original = serverCopy!;
@@ -143,7 +346,7 @@ extension _Connection on _Studio {
           heading(client.key),
           label('${client.address}', mono: true, wrap: true),
           hint(
-            'Read only   /   Session ends ${client.expires.toLocal().toString().substring(0, 16)}',
+            '${client.writable ? 'Apply enabled' : 'Read only'}   /   Session ends ${client.expires.toLocal().toString().substring(0, 16)}',
           ),
           label('Revision   ${original.revision.substring(0, 12)}', mono: true),
           hint(
@@ -180,6 +383,16 @@ extension _Connection on _Studio {
                       });
                     }),
             ),
+            if (client.writable && count > 0)
+              action(
+                'Review Apply',
+                busy ||
+                        (latest != null &&
+                            latest!.revision != original.revision)
+                    ? null
+                    : reviewApply,
+              ),
+            action('Server diagnostics', busy ? null : serverDiagnostics),
             action(
               'Disconnect',
               busy

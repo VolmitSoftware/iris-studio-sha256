@@ -54,7 +54,17 @@ app=$(cat build/app-path)
 IRIS_STUDIO_CHECK=pair "$app/Contents/MacOS/iris_studio_desktop" < /path/to/another.pair
 ```
 
-The browser check opens the local build and exercises pairing, snapshot refresh, draft persistence and export. The native check generates a chunk from the received pack. Close the listener with `iris studio editor stop=true`. A connected browser draft suspends development refresh until disconnected.
+The browser check opens the local build and exercises pairing, snapshot refresh, draft persistence and export. The native check generates a chunk from the received pack. Use a separate one-use code with `IRIS_PREGEN_CHECK=1` for the live progress check while an isolated test job is running. Close the listener with `iris studio editor stop=true`. A connected browser draft suspends development refresh until disconnected.
+
+### Verify a visual project from Blank
+
+Set `IRIS_MODEL` to a valid local IOB file. This exercise uses the visual controls to build a dimension, save the ZIP, reopen the local draft and generate terrain with Iris. The second check compiles the exported pack and reopens it for generation.
+
+```sh
+IRIS_FROM_BLANK=1 IRIS_WEB_ROOT=build/hosting IRIS_MODEL=/path/to/model.iob node tool/browser.cjs
+tool/verify-export.sh
+(cd desktop && dart run check_export.dart browser)
+```
 
 ## Rebuild the template library
 

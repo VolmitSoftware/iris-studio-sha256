@@ -35,12 +35,20 @@ async function check() {
     await click('Create dimension');
     await fill('Dimension name','Test Valley');
     await click('Foundation');
-    await click('Rolling hills');
+    if (process.env.IRIS_FROM_BLANK) {
+      assert(process.env.IRIS_MODEL,'The full blank workflow requires a fixed model.');
+      await click('Blank');
+    } else await click('Rolling hills');
     await click('World settings');
     await fill('Sea level','66');
     await click('Geography');
     await fill('High offset','48');
+    if (process.env.IRIS_FROM_BLANK) {
+      await fill('Low offset','-5');
+      await fill('Terrain scale','1.25');
+    }
     await click('Regions');
+    await fill('Rainfall','1.45');
     await fill('Region identifier','uplands');
     await click('Add region');
     await click('Biomes');

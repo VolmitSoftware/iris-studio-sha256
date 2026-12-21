@@ -40,6 +40,19 @@ async function main() {
     await click('Open server draft');
     await click('Server snapshot');
     assert(!existsSync(file));
+    await click('Server diagnostics');
+    if(process.env.IRIS_PREGEN_CHECK) {
+      await page.getByText(/(Running|Paused).*%/).first().waitFor();
+      const refresh=page.waitForResponse(r=>r.url()===directUrl+'/iris/v1/status' && r.status()===200);
+      await refresh;
+      await page.screenshot({path:'build/pair-pregen.png'});
+      assert.deepEqual(errors,[]);
+      console.log('Verified live pregeneration panel and automatic refresh.');
+      return;
+    }
+    await page.getByText('No active pregeneration job.',{exact:true}).waitFor();
+    await page.screenshot({path:'build/pair-diagnostics.png'});
+    await click('Back');
     await click('Check for updates');
     await page.getByText('Your draft includes the latest server changes.').waitFor();
     const replay=await fetch(directUrl+'/iris/v1/pair',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({tokenId,secret})});
@@ -49,10 +62,49 @@ async function main() {
     await click('Mark reviewed');
     await click('World settings');
     const input = page.locator('input[name="name"]').first();
-    await input.fill('Local Highlands');
+    const localName=await input.inputValue()==='Local Highlands'?'Birch Highlands':'Local Highlands';
+    await input.fill(localName);
     await input.press('Enter');
     await page.getByText('Draft saved',{exact:true}).first().waitFor();
     await click('Server snapshot');
+    const writable=process.env.IRIS_APPLY_FIXTURE;
+    if (writable) {
+      assert.equal(key,'blank');
+      const root=resolve(writable);
+      assert.equal(root,resolve(dirname(file),'packs/blank'));
+      assert(root.includes('/instances/iris-editor-paper-26-4/'));
+      const dimension=resolve(root,'dimensions/blank.json');
+      const before=readFileSync(dimension);
+      const headers={Authorization:'Bearer '+bearer,'Content-Type':'application/json'};
+      const snapshot=await (await fetch(directUrl+'/iris/v1/project',{headers})).json();
+      const send=async(revision,files)=>fetch(directUrl+'/iris/v1/apply',{
+        method:'POST',headers,body:JSON.stringify({revision,files})
+      });
+      const invalid={'dimensions/blank.json':Buffer.from(JSON.stringify({...JSON.parse(before),regions:['absent']})).toString('base64')};
+      assert.equal((await send('outdated',invalid)).status,409);
+      assert.equal((await send(snapshot.revision,invalid)).status,422);
+      assert.deepEqual(readFileSync(dimension),before);
+      await click('Review Apply');
+      assert.equal(await button('Apply to server').count(),0);
+      await page.getByText('Replace these files on the server',{exact:true}).first().click();
+      await page.screenshot({path:'build/apply-review.png'});
+      await click('Apply to server');
+      const message=page.getByText(/Iris verified .*Backup saved/).first();
+      await message.waitFor({timeout:45000});
+      const backup=(await message.innerText()).match(/blank-[a-f0-9-]{36}/)[0];
+      assert.deepEqual(readFileSync(resolve(root,'../.backups',backup,'dimensions/blank.json')),before);
+      assert.equal(JSON.parse(readFileSync(dimension)).name,localName);
+      assert.equal((await send(snapshot.revision,invalid)).status,409);
+      await click('Server snapshot');
+      await page.getByText(/0 local file changes/).first().waitFor();
+      await click('Check for updates');
+      await page.getByText('Your draft includes the latest server changes.').waitFor();
+      console.log('Verified stale revision, validation refusal, reviewed Apply, backup and activation.');
+    } else {
+      assert.equal(await button('Review Apply').count(),0);
+      const response=await fetch(directUrl+'/iris/v1/apply',{method:'POST',headers:{Authorization:'Bearer '+bearer,'Content-Type':'application/json'},body:'{}'});
+      assert.equal(response.status,403);
+    }
     const fixture=process.env.IRIS_DISPOSABLE_FIXTURE;
     if (fixture) {
       // Only opt into writes for a disposable, explicitly selected test copy.
@@ -85,7 +137,7 @@ async function main() {
     await click('Save ZIP');
     const zip=await (await download).path();
     const read=entry=>execFileSync('unzip',['-p',zip,...entry],{maxBuffer:256<<20});
-    assert.equal(JSON.parse(read([key+'/dimensions/'+key+'.json'])).name,'Local Highlands');
+    assert.equal(JSON.parse(read([key+'/dimensions/'+key+'.json'])).name,localName);
     if(fixture) assert.equal(JSON.parse(read([key+'/regions/starter.json'])).name,'Incoming Highlands');
     const files=read([]);
     assert(bearer && [secret,bearer,tokenId].every(value=>!files.includes(value)));
@@ -94,7 +146,7 @@ async function main() {
     await page.reload();
     await page.getByText(new RegExp(key)).first().click();
     await click('World settings');
-    assert.equal(await input.inputValue(),'Local Highlands');
+    assert.equal(await input.inputValue(),localName);
     assert.equal(await button('Server snapshot').count(),0);
     console.log('Single-use pairing, snapshot refresh, local save and clean ZIP passed.');
     assert.deepEqual(errors,[]);

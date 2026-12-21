@@ -122,6 +122,88 @@ void main() {
     expect(copy.source.read(dimension), base.read(dimension));
     expect(copy.revision, sha256.convert(bytes).toString());
   });
+  test('Apply requires a matching grant and verified readback', () async {
+    final grant = code({
+      'scopes': ['read', 'apply'],
+    });
+    await expectLater(grant.exchange(request()), throwsFormatException);
+    final original = ServerCopy(base, sha256.convert(bytes).toString());
+    final journal = RevisionJournal();
+    final draft = base.write(dimension, {'name': 'New'});
+    final readOnly = await code().exchange(request());
+    await expectLater(
+      readOnly.apply(original, draft, journal),
+      throwsFormatException,
+    );
+    final next = draft.zip();
+    final revision = sha256.convert(next).toString();
+    var stale = false;
+    final session = await grant.exchange((uri, {body, bearer}) async {
+      if (uri.path.endsWith('/pair')) {
+        final result = await request()(uri, body: body, bearer: bearer);
+        return (
+          200,
+          jsonEncode({...jsonDecode(result.$2) as Map, 'apply': true}),
+        );
+      }
+      expect(bearer, token);
+      if (uri.path.endsWith('/apply')) {
+        expect(jsonDecode(body!), {
+          'revision': original.revision,
+          'files': {dimension: base64Encode(draft.files[dimension]!)},
+        });
+        return (
+          200,
+          jsonEncode({
+            'pack': 'demo',
+            'backup': 'demo-123',
+            'revision': revision,
+          }),
+        );
+      }
+      if (stale) return request()(uri, bearer: bearer);
+      return (
+        200,
+        jsonEncode({
+          'pack': 'demo',
+          'revision': revision,
+          'archive': base64Encode(next),
+        }),
+      );
+    });
+    final (verified, backup) = await session.apply(original, draft, journal);
+    expect(backup, 'demo-123');
+    expect(verified.revision, revision);
+    stale = true;
+    await expectLater(
+      session.apply(original, draft, journal),
+      throwsFormatException,
+    );
+  });
+  test('reports aggregate pregen progress and server validation', () {
+    final status = ServerStatus.from({
+      'version': '4',
+      'active': false,
+      'studio': true,
+      'busy': false,
+      'validated': 12345,
+      'errors': 1,
+      'warnings': 2,
+      'pregen': {
+        'generated': 15,
+        'total': 20,
+        'pending': 2,
+        'failed': 1,
+        'paused': true,
+        'eta': 10,
+        'rate': 8.7,
+      },
+    });
+    expect(status.pregen!.fraction, .75);
+    expect(status.pregen!.paused, isTrue);
+    expect(status.errors, 1);
+    expect(status.validated!.millisecondsSinceEpoch, 12345);
+  });
   test('three-way review handles additions, concurrent edits and deletes', () {
     final original = base
         .write('biomes/old.json', {})

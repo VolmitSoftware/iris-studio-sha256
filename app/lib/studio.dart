@@ -27,6 +27,7 @@ import 'jigsaw_kits.dart';
 import 'recipes.dart';
 import 'preview.dart';
 import 'preview_link.dart';
+import 'preview_map.dart';
 import 'noise.dart';
 import 'image_map.dart';
 import 'caves.dart';
@@ -133,7 +134,14 @@ class _Studio extends State<Studio> {
     previewShare = null;
     final link = previewLink;
     previewLink = null;
-    if (link != null) unawaited(link.close());
+    if (link != null) {
+      unawaited(link.close());
+      world = null;
+      waterUI.map = null;
+      chunk = null;
+      picture = null;
+      hover = viewError = '';
+    }
   }
 
   Uint8List? picture;
@@ -192,6 +200,7 @@ class _Studio extends State<Studio> {
   final folders = <String>{'dimensions'};
   final backStack = <({String path, List<dynamic> trail})>[];
   WorldMap? world;
+  int? worldSeed;
   String? highlighted, regionPreview;
   final expandedRegions = <String, bool>{};
   bool shading = true, borders = true, water = true, grid = false;

@@ -69,7 +69,7 @@ extension _WaterEditor on _Studio {
   }
 
   void sampleWater() {
-    final source = pack, ui = waterUI, key = ui.key;
+    final ui = waterUI, key = ui.key;
     final request = MapRequest(
       'RIVER',
       x: mapX,
@@ -80,20 +80,12 @@ extension _WaterEditor on _Studio {
       shading: shading,
     );
     setState(() => ui.view = 'Map');
-    generateView<WorldMap>(
-      (report) async {
-        if (host.hasEngine) {
-          return host.map(source, seed, request, report: report);
-        }
-        return sketch(source, request, seed);
-      },
-      (next) {
-        if (ui.key == key) {
-          ui.map = next;
-          ui.point = '';
-        }
-      },
-    );
+    generateView<WorldMap>((report) => sampleMap(request, report), (next) {
+      if (ui.key == key) {
+        ui.map = next;
+        ui.point = '';
+      }
+    });
   }
 
   void editWaterAt(String file) {
@@ -154,9 +146,9 @@ extension _WaterEditor on _Studio {
           action('Rivers map', () => showView('Rivers')),
           if (dim == pack.dimension)
             action(
-              host.hasEngine ? 'Sample water' : 'Sketch water',
+              canRenderMaps ? 'Sample water' : 'Sketch water',
               generating ? null : sampleWater,
-              primary: host.hasEngine,
+              primary: canRenderMaps,
             ),
         ]),
         bar([
@@ -263,14 +255,16 @@ extension _WaterEditor on _Studio {
                                       map.request.size *
                                       map.request.scale /
                                       side)
-                              .round();
+                              .round()
+                              .clamp(-30000000, 30000000);
                       mapZ =
                           (map.request.z -
                                   dy *
                                       map.request.size *
                                       map.request.scale /
                                       side)
-                              .round();
+                              .round()
+                              .clamp(-30000000, 30000000);
                       ui.prepare(this);
                       sampleWater();
                     },

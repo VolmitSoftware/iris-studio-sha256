@@ -34,18 +34,7 @@ const _views = [
   _View('Diagnostics', 'Decorator Load', 'profiler', 'F7'),
   _View('Diagnostics', 'Layer Load', 'profiler', 'F8'),
 ];
-const _tiles = {
-  'Biomes': 'BIOME',
-  'Regions': 'REGION',
-  'Height': 'HEIGHT',
-  'Rivers': 'RIVER',
-  'Land biomes': 'BIOME_LAND',
-  'Sea biomes': 'BIOME_SEA',
-  'Cave land': 'CAVE_LAND',
-  'Object Load': 'OBJECT_LOAD',
-  'Decorator Load': 'DECORATOR_LOAD',
-  'Layer Load': 'LAYER_LOAD',
-};
+const _tiles = mapLayers;
 
 extension _World on _Studio {
   Widget sidebar(double w, double h) {
@@ -135,17 +124,18 @@ extension _World on _Studio {
       hover = '';
     });
     if (_tiles.containsKey(name)) {
-      if (world?.request.layer != _tiles[name] ||
-          world == null ||
-          world?.request.region != regionPreview ||
-          world?.request.highlight != highlighted) {
+      final cached = world;
+      if (cached == null ||
+          worldSeed != seed ||
+          cached.exact != canRenderMaps ||
+          !cached.request.matches(mapRequest(_tiles[name]!))) {
         renderMap();
       }
     } else if (name == '3D world' || name == 'Pregeneration') {
       if (generating) setState(cancelGeneration);
       if (name == '3D world' &&
           (host.hasEngine || previewLink != null) &&
-          chunk == null) {
+          (chunk?.seed != '$seed' || chunk?.x != cx || chunk?.z != cz)) {
         generateChunk();
       }
     } else {
@@ -160,6 +150,7 @@ extension _World on _Studio {
     tick = null;
     wheelTimer?.cancel();
     watch.stop();
+    previewLink?.cancel();
     host.cancelPreview();
     fraction = null;
     activity = '';
@@ -210,13 +201,27 @@ extension _World on _Studio {
     }
   }
 
-  void renderMap() {
-    final type = _tiles[view];
-    if (type == null || history == null) return;
+  bool get canRenderMaps => host.hasEngine || previewLink?.supportsMaps == true;
+
+  Future<WorldMap> sampleMap(MapRequest request, Report report) async {
+    final source = pack, targetSeed = seed, link = previewLink;
+    if (host.hasEngine) {
+      return host.map(source, targetSeed, request, report: report);
+    }
+    if (link != null && link.supportsMaps) {
+      report('Rendering $view on desktop');
+      return link.map(source, targetSeed, request);
+    }
+    report('Drawing assignment sketch');
+    await Future<void>.delayed(Duration.zero);
+    return sketch(source, request, targetSeed);
+  }
+
+  MapRequest mapRequest(String type) {
     final width = winWidth - inspectorWidth(winWidth);
     final height = math.max(1.0, winHeight - 64);
     final size = math.max(height, width);
-    final request = MapRequest(
+    return MapRequest(
       type,
       visibleWidth: width / size,
       visibleHeight: height / size,
@@ -225,27 +230,39 @@ extension _World on _Studio {
       x: mapX,
       z: mapZ,
       scale: mapScale,
-      size: host.hasEngine ? 640 : 320,
+      size: canRenderMaps ? 640 : 320,
       shading: shading,
       borders: borders,
       water: water,
       display: ['BIOME', 'REGION'].contains(type) ? display : 'PICKS',
     );
-    final source = pack;
+  }
+
+  void renderMap() {
+    final type = _tiles[view];
+    if (type == null || history == null) return;
+    final request = mapRequest(type);
+    final targetSeed = seed;
+    if (world?.request.layer != type ||
+        world?.request.region != request.region ||
+        worldSeed != seed) {
+      world = null;
+      hover = '';
+    }
     // Keep the first frame useful while the desktop engine validates and
     // stages a large pack. The map labels distinguish the sketch from Iris.
-    if (world == null && host.hasEngine) {
+    if (world == null && canRenderMaps) {
       try {
         world = sketch(
-          source,
+          pack,
           MapRequest(
             type,
             x: mapX,
             z: mapZ,
             size: 320,
             scale: mapScale * 2,
-            visibleWidth: width / size,
-            visibleHeight: height / size,
+            visibleWidth: request.visibleWidth,
+            visibleHeight: request.visibleHeight,
             region: request.region,
           ),
           seed,
@@ -254,21 +271,11 @@ extension _World on _Studio {
         // Invalid input is diagnosed by the engine, which is authoritative.
       }
     }
-    generateView<WorldMap>(
-      (report) async {
-        if (host.hasEngine) {
-          return host.map(source, seed, request, report: report);
-        }
-        report('Drawing assignment sketch');
-        await Future<void>.delayed(Duration.zero);
-        return sketch(source, request, seed);
-      },
-      (map) {
-        world = map;
-
-        hover = '';
-      },
-    );
+    generateView<WorldMap>((report) => sampleMap(request, report), (map) {
+      world = map;
+      worldSeed = targetSeed;
+      hover = '';
+    });
   }
 
   void toggleOverlay(String key) {
@@ -325,7 +332,7 @@ extension _World on _Studio {
             ),
           ]),
           bar([
-            if (host.hasEngine && ['Biomes', 'Regions'].contains(view))
+            if (canRenderMaps && ['Biomes', 'Regions'].contains(view))
               for (final choice in ['PICKS', 'NOISE', 'BOTH'])
                 tool(
                   words(choice.toLowerCase()),
@@ -368,6 +375,12 @@ extension _World on _Studio {
                 }),
               ),
           ]),
+          if (host.hasEngine)
+            ...shareControls()
+          else if (previewLink == null)
+            bar([action('Pair desktop preview', busy ? null : pairPreview)])
+          else
+            bar([action('End preview link', disconnectPreview)]),
           hint(
             'Drag the map to pan. Use the wheel to zoom. Click a sample to edit its source file.',
           ),
@@ -411,8 +424,12 @@ extension _World on _Studio {
                 }
               },
               drag: (dx, dy) {
-                mapX = (map.request.x - dx * step * map.request.scale).round();
-                mapZ = (map.request.z - dy * step * map.request.scale).round();
+                mapX = (map.request.x - dx * step * map.request.scale)
+                    .round()
+                    .clamp(-30000000, 30000000);
+                mapZ = (map.request.z - dy * step * map.request.scale)
+                    .round()
+                    .clamp(-30000000, 30000000);
                 renderMap();
               },
               wheel: (v) {
@@ -519,14 +536,16 @@ extension _World on _Studio {
               ),
             ),
           ),
-          if (!map.exact)
+          if (!map.exact || previewLink != null)
             Positioned(
               left: left + 6,
               top: 6,
               child: island(
                 inset(
                   label(
-                    host.hasEngine
+                    map.exact
+                        ? 'Iris · Desktop'
+                        : canRenderMaps
                         ? (generating
                               ? 'Draft sketch  ·  Loading Iris…'
                               : 'Draft sketch')
@@ -593,13 +612,13 @@ extension _World on _Studio {
   }
 
   void disconnectPreview() {
-    if (previewLink != null && generating && view == '3D world') {
-      cancelGeneration();
-    }
+    final remote = previewLink != null;
+    if (remote && generating) cancelGeneration();
     setState(stopSharing);
+    if (remote && tab == 'Maps' && _tiles.containsKey(view)) renderMap();
   }
 
-  void shareChunkPreview() => run(() async {
+  void shareWorldPreview() => run(() async {
     final source = pack;
     final share = await host.sharePreview(source, () {
       if (!mounted || history?.current != source) return;
@@ -624,10 +643,10 @@ extension _World on _Studio {
       (w, h) => scroll(
         stack([
           hint(
-            'Open the same project ZIP in Studio desktop. In 3D world, choose Share preview and paste the one-use code here.',
+            'Open the same project ZIP in Studio desktop. In Position or 3D world, choose Share preview and paste the one-use code here.',
           ),
           hint(
-            'Only the project fingerprint, seed and coordinates go to this computer. Editing either project ends the link.',
+            'Only the project fingerprint, seed, coordinates and map options go to this computer. Editing either project ends the link.',
           ),
           TextInput(
             label: 'Preview code',
@@ -664,8 +683,14 @@ extension _World on _Studio {
                           link.expires.difference(DateTime.now()),
                           disconnectPreview,
                         );
+                        world = null;
+                        waterUI.map = null;
                         closePanel();
-                        generateChunk();
+                        if (_tiles.containsKey(view)) {
+                          renderMap();
+                        } else {
+                          generateChunk();
+                        }
                       } on FormatException catch (e) {
                         problem = e.message;
                       }
@@ -728,15 +753,12 @@ extension _World on _Studio {
     );
   }
 
-  Widget generation(double width, double height) {
-    final current = chunk;
-    final batch = view == 'Pregeneration';
+  List<Widget> shareControls() {
     final share = previewShare;
-    final ui = stack([
-      bar([heading(view), hint('${pack.key}   /   isolated preview')]),
-      if (host.hasEngine && !batch && share == null)
+    return [
+      if (share == null)
         bar([
-          action('Share preview', busy ? null : shareChunkPreview),
+          action('Share preview', busy ? null : shareWorldPreview),
           hint('Let a browser on this computer preview this revision.'),
         ]),
       if (share != null) ...[
@@ -744,12 +766,21 @@ extension _World on _Studio {
           hint('Browser connected. Editing this project ends sharing.')
         else ...[
           hint(
-            'Copy this one-use code into 3D world → Pair desktop preview on this computer. Expires in 10 minutes.',
+            'Copy this one-use code into Pair desktop preview in the browser on this computer. Expires in 10 minutes.',
           ),
           label(share.code, mono: true, selectable: true, wrap: true),
         ],
         bar([action('Stop sharing', disconnectPreview)]),
       ],
+    ];
+  }
+
+  Widget generation(double width, double height) {
+    final current = chunk;
+    final batch = view == 'Pregeneration';
+    final ui = stack([
+      bar([heading(view), hint('${pack.key}   /   isolated preview')]),
+      if (host.hasEngine && !batch) ...shareControls(),
       if (!host.hasEngine && (previewLink == null || batch)) ...[
         hint(
           batch ? 'Use Studio desktop for batch generation.' : 'Pair the same project on this computer to generate exact chunks with Iris.',

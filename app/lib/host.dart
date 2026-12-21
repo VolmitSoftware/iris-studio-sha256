@@ -6,7 +6,6 @@ import 'atlas.dart';
 import 'pack.dart';
 import 'distribution.dart';
 import 'preview.dart';
-import 'preview_link.dart';
 import 'caves.dart';
 
 typedef Report = void Function(String activity, [double? fraction]);
@@ -40,6 +39,21 @@ class MapRequest {
     this.water = true,
     this.display = 'PICKS',
   });
+
+  bool matches(MapRequest other) =>
+      layer == other.layer &&
+      display == other.display &&
+      region == other.region &&
+      highlight == other.highlight &&
+      visibleWidth == other.visibleWidth &&
+      visibleHeight == other.visibleHeight &&
+      x == other.x &&
+      z == other.z &&
+      size == other.size &&
+      scale == other.scale &&
+      shading == other.shading &&
+      borders == other.borders &&
+      water == other.water;
 }
 
 class NoiseRequest {
@@ -176,6 +190,14 @@ class StudioWindow {
     required this.closed,
     this.capture,
   });
+}
+
+/// Desktop owns an isolated, read-only snapshot for a limited time.
+abstract interface class PreviewShare {
+  String get code;
+  bool get connected;
+  DateTime get expires;
+  void stop();
 }
 
 abstract class StudioHost {

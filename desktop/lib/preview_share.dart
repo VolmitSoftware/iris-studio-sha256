@@ -4,13 +4,16 @@ import 'dart:io';
 import 'dart:math';
 
 import 'package:iris_studio/pack.dart';
-import 'package:iris_studio/preview_link.dart';
+import 'package:iris_studio/host.dart';
+import 'package:iris_studio/preview_link.dart' show PreviewLink;
+import 'package:iris_studio/preview_map.dart';
+import 'package:iris_studio/atlas.dart' show Json;
 import 'package:iris_studio/samples.dart';
 
 import 'engine.dart';
 
-/// Never accepts a path, pack or edit. The browser can only choose a seed and
-/// chunk coordinates for the exact revision shared by the desktop author.
+/// Accepts chunk coordinates and map options for the shared revision only.
+/// No route can upload a pack or change the desktop project.
 class LocalPreview implements PreviewShare {
   final HttpServer _http;
   final Engine _engine;
@@ -141,6 +144,7 @@ class LocalPreview implements PreviewShare {
         _timer = Timer(const Duration(hours: 1), _expire);
         _refresh();
         await send(200, {
+          'maps': true,
           'token': _session,
           'expires': expires.toUtc().toIso8601String(),
         });
@@ -152,15 +156,26 @@ class LocalPreview implements PreviewShare {
         return;
       }
       final x = body['x'], z = body['z'], seed = body['seed'];
-      if (x is! int ||
+      MapRequest? grid;
+      if (seed is! int || seed < -9007199254740991 || seed > 9007199254740991) {
+        await send(400);
+        return;
+      }
+      if (body.containsKey('map')) {
+        try {
+          final fields = body['map'];
+          if (fields is! Json) throw const FormatException();
+          grid = PreviewMap.request(_pack, fields);
+        } on FormatException {
+          await send(400);
+          return;
+        }
+      } else if (x is! int ||
           z is! int ||
-          seed is! int ||
           x < -1875000 ||
           x > 1875000 ||
           z < -1875000 ||
-          z > 1875000 ||
-          seed < -9007199254740991 ||
-          seed > 9007199254740991) {
+          z > 1875000) {
         await send(400);
         return;
       }
@@ -170,6 +185,11 @@ class LocalPreview implements PreviewShare {
       }
       _busy = true;
       try {
+        if (grid != null) {
+          final result = await _engine.map(_pack, seed, grid);
+          if (!_closed) await send(200, PreviewMap.encode(result, seed));
+          return;
+        }
         final chunk = await _engine.generate(_pack, seed, x, z);
         if (!_closed) {
           await send(200, {

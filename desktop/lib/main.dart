@@ -65,7 +65,9 @@ Future<void> main() async {
       exit(1);
     };
   }
-  final slots = nativeSlots()..register(surfaceSlot, desktopSurface);
+  final slots = nativeSlots()
+    ..register(surfaceSlot, desktopSurface)
+    ..register(terrainSlot, NativeTerrain.new);
   WidgetsBinding.instance.addObserver(host);
   HardwareKeyboard.instance.addHandler((event) {
     if (event is! KeyDownEvent) return false;
@@ -163,6 +165,18 @@ Future<void> main() async {
 }
 
 class Desktop extends StudioHost with WidgetsBindingObserver {
+  @override
+  Future<Uint8List> sampleRegion(String name) async {
+    final bytes = Uint8List.sublistView(
+      await rootBundle.load('packages/iris_studio/assets/regions/$name.gz'),
+    );
+    return Isolate.run(() => Uint8List.fromList(gzip.decode(bytes)));
+  }
+
+  @override
+  Future<Uint8List> generateRegion(Pack pack, int seed, int x, int z, {Report? report}) =>
+      engine.generateRegion(pack, seed, x, z, report: report);
+
   final _launch = PairingLaunch();
   @override
   void watchPairing(void Function(String code)? show) =>

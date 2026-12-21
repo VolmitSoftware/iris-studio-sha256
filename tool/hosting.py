@@ -15,6 +15,10 @@ assets = (
     "packages/arcane_ui_jaspr/fonts/LICENSE.txt",
     "packages/iris_studio/icons/LICENSE-APACHE-2.0.txt",
     "packages/iris_studio/icons/NOTICE.txt",
+    *(f"packages/iris_studio/regions/{key}.js" for key in (
+        "blank", "overworld", "desert", "frozen", "volcanic", "islands", "standard",
+        "continental", "skylands", "cavernous", "tropical", "fantasy", "underworld",
+    )),
 )
 if json.loads((root / "firebase.json").read_text())["hosting"]["public"] != "build/hosting":
     raise SystemExit("Unexpected Hosting public directory")

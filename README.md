@@ -95,12 +95,14 @@ To regenerate, put those checkouts under a common directory as `overworld` and `
 ```sh
 (cd app && dart run tool/landscapes.dart /path/to/IrisDimensions)
 (cd desktop && dart run check_foundations.dart --samples)
-(cd app && dart run tool/samples.dart && dart test test/landscapes_test.dart)
+(cd app && dart run tool/samples.dart)
+(cd desktop && dart run check_regions.dart --write)
+(cd app && dart run tool/samples.dart --regions-only && dart test test/landscapes_test.dart test/region_test.dart)
 ```
 
 The wizard’s optional surface landmarks use separate copies of 43 models grouped into 17 editable jigsaw pools. The catalog builder expands undersized model bounds while keeping the original block and tile data. Run `cd desktop && dart run check_landmarks.dart` to compile and assemble the sets. Run `node tool/landmarks.cjs` from the repository root against a staged web build to exercise selection, rotation, mixed sources and export.
 
-The sample builder uses the bundled engine at seed 1337. It keeps 112 chunk volumes and their thumbnails in `app/lib/assets/samples.zip`. The test compares each foundation with the source fingerprint recorded during generation. Run the two sample steps again after changing foundation output.
+The sample builder uses the bundled engine at seed 1337. Each of the 13 foundations has a 32 × 32 chunk region in `app/lib/assets/regions/`. The browser loads only the selected region. `app/lib/assets/samples.zip` holds region thumbnails, 110 individual chunk samples and their thumbnails. These previews stay outside authoring exports. Regenerate both sets after changing a foundation. Run `cd desktop && dart run check_regions.dart standard overworld` to compare the engine’s regions with standalone chunks without replacing the bundled files.
 
 ## Updating offline data
 

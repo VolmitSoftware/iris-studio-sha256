@@ -10,6 +10,7 @@ import 'atlas.dart';
 import 'creation.dart';
 import 'landscapes.dart';
 import 'samples.dart';
+import 'region.dart';
 import 'components.dart';
 import 'host.dart';
 import 'pack.dart';
@@ -47,6 +48,7 @@ part 'companion.dart';
 part 'connection.dart';
 part 'shell.dart';
 part 'views.dart';
+part 'region_view.dart';
 part 'picks.dart';
 part 'property.dart';
 part 'property_search.dart';
@@ -107,6 +109,11 @@ class _Studio extends State<Studio> {
   final foundationCounts = <Foundation, String>{};
   int galleryRegion = -2, galleryBiome = 0;
   final gallery = GalleryView();
+  (Foundation, RegionVolume)? galleryArea;
+  (RegionVolume, int)? generatedArea;
+  int regionRequest = 0;
+  bool wholeSample = true, regionMode = false;
+  String regionError = '';
   final recent = <String, String>{};
   var message = '',
       draftId = '',
@@ -123,7 +130,6 @@ class _Studio extends State<Studio> {
   final crumbs = <dynamic>[];
   final state = <String, String>{};
   int page = 0, step = 0, seed = 1337, cx = 0, cz = 0;
-  int? cut;
   Chunk? chunk;
   PreviewShare? previewShare;
   PreviewLink? previewLink;
@@ -139,12 +145,14 @@ class _Studio extends State<Studio> {
       world = null;
       waterUI.map = null;
       chunk = null;
+      generatedArea = null;
+      regionMode = false;
       picture = null;
       hover = viewError = '';
     }
   }
 
-  Uint8List? picture;
+  Pixels? picture;
   var wizardUI = _WizardState();
   Creation? draft;
   String region = '', biome = '';
@@ -208,7 +216,7 @@ class _Studio extends State<Studio> {
   Timer? wheelTimer;
   int batchRadius = 1;
   bool legend = true;
-  int mapX = 0, mapZ = 0, rotation = 0;
+  int mapX = 0, mapZ = 0;
   double mapScale = 4;
   String hover = '', viewError = '';
   bool get generating => tick != null;
@@ -248,6 +256,9 @@ class _Studio extends State<Studio> {
   @override
   void initState() {
     super.initState();
+    if (widget.samples != null) {
+      unawaited(loadRegion(Foundation.values[templateIndex]));
+    }
     host.onKey = shortcut;
     host.onCheckpoint = checkpoint;
     host.onAppearance = refresh;
@@ -441,6 +452,8 @@ class _Studio extends State<Studio> {
     galleryPath = '';
     replay?.cancel();
     chunk = null;
+    generatedArea = null;
+    regionMode = false;
     if (id == null) persist();
   }
 
@@ -462,6 +475,8 @@ class _Studio extends State<Studio> {
       galleryPath = '';
       replay?.cancel();
       chunk = null;
+      generatedArea = null;
+      regionMode = false;
       picture = null;
       message = '';
     });
@@ -492,6 +507,7 @@ class _Studio extends State<Studio> {
   }
 
   void start(Foundation template) => setState(() {
+    selectTemplate(template);
     wizardUI = _WizardState();
     draft = Creation(template, catalog: widget.catalog);
     step = 0;

@@ -2,7 +2,10 @@ import 'dart:io';
 import 'dart:typed_data';
 
 import 'package:iris_studio/atlas.dart';
+import 'package:iris_studio/region.dart';
 import 'package:test/test.dart';
+
+import 'region_test.dart' show volume;
 
 void main() {
   final bytes = File('lib/assets/VolmitAtlas.zip').readAsBytesSync();
@@ -54,4 +57,40 @@ void main() {
       );
     },
   );
+  test('flowers retain cutouts and fluid fills only the gaps', () {
+    for (final id in ['poppy', 'brown_mushroom', 'allium']) {
+      final tile = atlas.render(id);
+      expect(tile.where((p) => p.a > 0).length, inExclusiveRange(0, 800));
+    }
+    final water = atlas.render('water').getBytes();
+    for (final id in ['oak_slab', 'oak_fence']) {
+      final dry = atlas.render(id);
+      final wet = atlas.render(id, {'waterlogged': 'true'});
+      expect(wet.where((p) => p.a == 255).length,
+          dry.where((p) => p.a == 255).length);
+      expect(wet.where((p) => p.a > 0 && p.a < 255 && p.b > p.r), isNotEmpty);
+      expect(wet.getBytes(), isNot(equals(water)));
+    }
+    expect(atlas.render('water').getBytes(), water);
+  });
+
+  test('a gap exposes a block behind the canopy at both resolutions', () async {
+    final snow = RegionVolume.read(volume('snow_block')).renderer(atlas);
+    final dirt = RegionVolume.read(volume('dirt')).renderer(atlas);
+    final first = snow.render();
+    final second = dirt.render();
+    // The same leaf blocks cover both samples. The exposed interior differs.
+    final pos = (28 + 50 - 16 + 1) * first.width + 65;
+    expect(first.rgba[pos], isNot(second.rgba[pos]));
+    final high = await snow.detail(first, 4, 0, () => true);
+    final other = await dirt.detail(second, 4, 0, () => true);
+    expect(high!.width, first.width * 4);
+    expect(high.rgba, isNot(equals(other!.rgba)));
+    expect(await snow.detail(first, 2, 0, () => false), isNull);
+    for (final y in [-16, 5, -8, 10, -2, 7]) {
+      snow.render(cut: y, turn: 1, stride: 2);
+    }
+    expect(snow.render(turn: 4).rgba, first.rgba);
+    expect(snow.render(turn: 1).rgba, isNot(equals(first.rgba)));
+  });
 }

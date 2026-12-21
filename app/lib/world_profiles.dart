@@ -4,7 +4,7 @@ part of 'creation.dart';
 /// belong here. A change of landscape never depends on a remote template.
 extension WorldProfile on Foundation {
   List<String> get habitats => switch (this) {
-    Foundation.blank || Foundation.sandbox => [],
+    Foundation.blank => [],
     Foundation.overworld => ['orchards', 'redwoods'],
     Foundation.standard => [
       'orchards',
@@ -38,7 +38,6 @@ extension WorldProfile on Foundation {
     Foundation.desert => 'Sand dunes over sandstone',
     Foundation.fantasy => 'Pink trees, ledges and spires',
     Foundation.underworld => 'Emberbark, soul glass and lava',
-    Foundation.sandbox => 'Level building ground',
   };
   bool get roof =>
       this == Foundation.cavernous || this == Foundation.underworld;
@@ -53,7 +52,7 @@ extension WorldProfile on Foundation {
   ].contains(this);
   double get chance => switch (this) {
     Foundation.islands => .31,
-    Foundation.skylands || Foundation.sandbox || Foundation.cavernous => 1,
+    Foundation.skylands || Foundation.cavernous => 1,
     Foundation.desert => .94,
     Foundation.underworld => .54,
     Foundation.continental => .83,

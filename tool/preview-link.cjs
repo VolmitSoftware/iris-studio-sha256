@@ -51,10 +51,10 @@ async function main() {
     await page.getByText('Desktop connected',{exact:true}).first().waitFor();
     assert.equal((await request()).status,401);
     await wait(/Chunk 0, 0.*Seed 1337/);
-    const image = page.locator('img[alt="Generated chunk"]').first();
-    const before=await image.getAttribute('src');
+    const image = page.locator('[aria-label^="Iris chunk at Y"] canvas').first();
+    const before=await image.evaluate(c=>c.toDataURL());
     await click('Rotate');
-    assert(before!==await image.getAttribute('src'));
+    await page.waitForFunction(data => document.querySelector('canvas')?.toDataURL() !== data,before);
     const fill=(name,value)=>page.getByLabel(name,{exact:true}).last().fill(value);
     await fill('Slice at Y','22');
     await click('Surface');

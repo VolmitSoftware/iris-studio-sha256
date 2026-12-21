@@ -24,8 +24,7 @@ enum Foundation {
   cavernous('Cavernous', 'moss_block', 'lush_caves', 6, 31),
   tropical('Tropical', 'grass_block', 'jungle', 1, 49),
   fantasy('Fantasy', 'moss_block', 'cherry_grove', 18, 108),
-  underworld('Underworld', 'crimson_nylium', 'crimson_forest', 1, 43),
-  sandbox('Flat Sandbox', 'grass_block', 'plains', 4, 4);
+  underworld('Underworld', 'crimson_nylium', 'crimson_forest', 1, 43);
 
   final String title, surface, derivative;
   final int low, high;
@@ -281,12 +280,6 @@ class Creation {
           'ambientLight': base == Foundation.cavernous ? .13 : .08,
         },
       },
-      if (base == Foundation.sandbox &&
-          habitats.isEmpty &&
-          !flowers &&
-          !trees &&
-          biomes.isEmpty)
-        'decorate': false,
       if (fluid != 'water') 'fluidPalette': palette(fluid),
       if (scale != 1) 'continentZoom': scale,
       if (rock != 'stone' || rockState.isNotEmpty)

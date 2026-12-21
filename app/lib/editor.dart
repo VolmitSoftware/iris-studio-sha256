@@ -889,7 +889,10 @@ extension _Editor on _Studio {
                 action(
                   'Save screenshot',
                   () => run(() async {
-                    await host.save('${pack.key}.png', picture ?? world!.image);
+                    await host.save(
+                      '${pack.key}.png',
+                      picture?.png() ?? world!.image,
+                    );
                   }),
                 ),
             ]),

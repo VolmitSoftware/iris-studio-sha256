@@ -91,6 +91,7 @@ public final class StudioPreview {
                     int z = Integer.parseInt(request[2]);
                     switch (request[0]) {
                         case "chunk" -> preview.chunk(x, z);
+                        case "region" -> StudioRegion.write(preview.engine, x, z, Integer.parseInt(request[3]), RESULT);
                         case "map" -> preview.map(x, z, request);
                         case "noise" -> preview.noise(x, z, request);
                         case "cave" -> preview.cave(x, z, request);

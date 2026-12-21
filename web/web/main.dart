@@ -39,7 +39,9 @@ void main() {
   Jaspr.initializeApp();
   runApp(
     ArcaneApp(
-      slots: webSlots()..register(surfaceSlot, BrowserSurface.new),
+      slots: webSlots()
+        ..register(surfaceSlot, BrowserSurface.new)
+        ..register(terrainSlot, BrowserTerrain.new),
       child: Studio(
         Atlas(base64Decode(atlasData)),
         Schemas(base64Decode(schemaData), base64Decode(registryData)),
@@ -52,7 +54,14 @@ void main() {
   );
 }
 
+@JS('irisRegion')
+external JSPromise<JSUint8Array> _region(JSString name);
+
 class Browser extends StudioHost {
+  @override
+  Future<Uint8List> sampleRegion(String name) async =>
+      (await _region(name.toJS).toDart).toDart;
+
   JSFunction? _pairingListener;
 
   @override

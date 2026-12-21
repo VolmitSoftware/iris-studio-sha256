@@ -133,7 +133,14 @@ class Atlas {
   /// Orthographic block view. Each face's basis rotates with the model so
   /// partial elements, crossed foliage and directional grain keep their UVs.
   im.Image render(String block, [Map<String, String> state = const {}]) {
-    final target = im.Image(width: 68, height: 68, numChannels: 4);
+    // Water fills the gaps, tints recessed faces and leaves flush solid
+    // faces exposed. Never modify the cached fluid sprite.
+    final water = state['waterlogged'] == 'true' && block != 'water'
+        ? (_water ??= render('water'))
+        : null;
+    final target = water == null
+        ? im.Image(width: 68, height: 68, numChannels: 4)
+        : im.Image.from(water);
     final surfaces = <_Surface>[];
     for (final spec in models(block, state)) {
       final model = _read('models/${spec["model"].split(":").last}');
@@ -184,10 +191,12 @@ class Atlas {
     }
     surfaces.sort((a, b) => a.depth.compareTo(b.depth));
     for (final surface in surfaces) {
-      surface.draw(target);
+      surface.draw(target, water);
     }
     return target;
   }
+
+  im.Image? _water;
 }
 
 class _Point {
@@ -217,7 +226,7 @@ class _Surface {
   double get depth => (b.depth + c.depth) / 2;
   double get det => (b.u - a.u) * (c.v - a.v) - (c.u - a.u) * (b.v - a.v);
 
-  void draw(im.Image target) {
+  void draw(im.Image target, im.Image? water) {
     final light =
         !shade || (c.u - a.u).abs() > 0.001 && (b.u - a.u).abs() > 0.001
         ? 1.0
@@ -240,12 +249,24 @@ class _Surface {
       final alpha = p.aNormalized;
       if (alpha == 0) continue;
       final back = pixel.aNormalized * (1 - alpha), out = alpha + back;
-      num blend(num front, num base, double color) =>
-          (front * light * alpha * color + base * back) / out;
+      im.Pixel? fluid;
+      if (water != null) {
+        double at(double x, double y, double z) => x + u * (y - x) + v * (z - x);
+        if (at(a.x, b.x, c.x) < 7.999 &&
+            at(a.y, b.y, c.y) < 7.999 &&
+            at(a.z, b.z, c.z) < 7.999) {
+          fluid = water.getPixel(pixel.x, pixel.y);
+        }
+      }
+      final wet = fluid?.aNormalized ?? 0;
+      num blend(num front, num base, double color, num tint) {
+        final value = front * light * color * (1 - wet) + tint * wet;
+        return (value * alpha + base * back) / out;
+      }
       pixel.setRgba(
-        blend(p.r, pixel.r, red),
-        blend(p.g, pixel.g, green),
-        blend(p.b, pixel.b, blue),
+        blend(p.r, pixel.r, red, fluid?.r ?? 0),
+        blend(p.g, pixel.g, green, fluid?.g ?? 0),
+        blend(p.b, pixel.b, blue, fluid?.b ?? 0),
         255 * out,
       );
     }

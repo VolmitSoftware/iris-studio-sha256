@@ -1,0 +1,458 @@
+import 'dart:convert';
+import 'dart:math' as math;
+import 'dart:typed_data';
+
+import 'package:image/image.dart' as im;
+
+import 'atlas.dart';
+import 'preview.dart';
+
+/// One chunk-aligned area. Runs start at the inclusive floor of each material,
+/// including air. A slice can therefore expose caves without re-running Iris.
+class RegionVolume {
+  final int x, z, floor, height, chunks;
+  final List<String> palette;
+  final Uint32List _runs, _offsets;
+  late final int width = chunks * 16;
+  late final _air = Uint8List.fromList([
+    for (final id in palette) isAir(id) ? 1 : 0,
+  ]);
+
+  RegionVolume._(
+    this.x,
+    this.z,
+    this.floor,
+    this.height,
+    this.chunks,
+    this.palette,
+    this._runs,
+    this._offsets,
+  );
+
+  factory RegionVolume.read(Uint8List bytes) {
+    const error = FormatException('Invalid Iris region');
+    if (bytes.length < 24) throw error;
+    final data = ByteData.sublistView(bytes);
+    final x = data.getInt32(4), z = data.getInt32(8);
+    final floor = data.getInt32(12);
+    final height = data.getUint16(16), chunks = data.getUint16(18);
+    final count = data.getUint32(20);
+    if (data.getUint32(0) != 0x49525331 ||
+        height < 1 ||
+        height > 4064 ||
+        ![4, 8, 32].contains(chunks) ||
+        x % chunks != 0 ||
+        z % chunks != 0 ||
+        count < 1 ||
+        count > 65535) {
+      throw error;
+    }
+    int pos = 24;
+    final palette = <String>[];
+    for (int i = 0; i < count; i++) {
+      if (pos + 2 > bytes.length) throw error;
+      final size = data.getUint16(pos);
+      pos += 2;
+      if (size == 0 || pos + size > bytes.length) throw error;
+      palette.add(utf8.decode(Uint8List.sublistView(bytes, pos, pos + size)));
+      pos += size;
+    }
+    if ((bytes.length - pos) % 4 != 0) throw error;
+    final raw = Uint8List.sublistView(bytes, pos);
+    final runs = Uint32List.sublistView(
+      raw.offsetInBytes % 4 == 0 ? raw : Uint8List.fromList(raw),
+    );
+    final width = chunks * 16;
+    final offsets = Uint32List(width * width + 1);
+    int column = 0, last = -1;
+    for (var i = 0; i < runs.length; i++) {
+      final entry = runs[i], y = entry & 65535;
+      if (y == 0) {
+        if (column == offsets.length - 1) throw error;
+        offsets[column++] = i;
+      } else if (column == 0 || y <= last) {
+        throw error;
+      }
+      if (y >= height || entry >>> 16 >= count) throw error;
+      last = y;
+    }
+    if (column != offsets.length - 1) throw error;
+    offsets[column] = runs.length;
+    return RegionVolume._(x, z, floor, height, chunks, palette, runs, offsets);
+  }
+
+  int _column(int u, int v) =>
+      (((u >> 4) * chunks + (v >> 4)) << 8) + ((u & 15) << 4) + (v & 15);
+
+  int _run(int column, int y) {
+    int lo = _offsets[column], hi = _offsets[column + 1];
+    while (hi - lo > 1) {
+      final mid = (hi + lo) >> 1;
+      if ((_runs[mid] & 65535) > y) {
+        hi = mid;
+      } else {
+        lo = mid;
+      }
+    }
+    return lo;
+  }
+
+  String block(int u, int v, int y) {
+    RangeError.checkValidIndex(u, this, 'x', width);
+    RangeError.checkValidIndex(v, this, 'z', width);
+    RangeError.checkValueInInterval(y, floor, floor + height - 1);
+    return palette[_runs[_run(_column(u, v), y - floor)] >>> 16];
+  }
+
+  /// One stateful renderer per visible area. The cursor for a column only
+  /// crosses the runs between the previous and requested heights.
+  RegionRenderer renderer(Atlas atlas) => RegionRenderer._(this, atlas);
+}
+
+class Pixels {
+  final int width, height;
+  final Uint32List rgba;
+  Pixels(this.width, this.height) : rgba = Uint32List(width * height);
+  Uint8List png() => im.encodePng(
+    im.Image.fromBytes(
+      width: width,
+      height: height,
+      bytes: rgba.buffer,
+      numChannels: 4,
+    ),
+  );
+}
+
+class RegionRenderer {
+  final RegionVolume area;
+  final Atlas _atlas;
+  final _colors = <String, int>{};
+  late final _base = Uint32List(area.palette.length);
+  late final _cursor = Uint32List.fromList(area._offsets);
+  late final _visible = Uint32List(area.width * area.width);
+  late final _levels = Int32List(area.width * area.width);
+
+  RegionRenderer._(this.area, this._atlas);
+
+  late final _sprites = _Sprites(_atlas);
+  late final int _origin = _extent();
+  int _extent() {
+    int peak = 0;
+    for (int i = 1; i < area._offsets.length; i++) {
+      final last = area._runs[area._offsets[i] - 1];
+      if (area._air[last >>> 16] == 0) return area.height + 2;
+      peak = math.max(peak, last & 65535);
+    }
+    return (peak + 3) & ~1;
+  }
+
+  int _color(int id) {
+    if (_base[id] != 0) return _base[id];
+    final name = area.palette[id].split('[').first.split(':').last;
+    return _base[id] = _colors.putIfAbsent(name, () {
+      int r = 0, g = 0, b = 0, count = 0;
+      if (_atlas.blocks.contains(name)) {
+        final tile = _atlas.render(name);
+        for (final p in tile) {
+          if (p.a == 0 || p.y >= 34) continue;
+          r += p.r.toInt();
+          g += p.g.toInt();
+          b += p.b.toInt();
+          count++;
+        }
+      }
+      if (count == 0) {
+        final rgb = Model.materialColor(name);
+        return 0xff000000 | (rgb >> 16) | (rgb & 0xff00) | ((rgb & 255) << 16);
+      }
+      return 0xff000000 |
+          (r ~/ count) |
+          ((g ~/ count) << 8) |
+          ((b ~/ count) << 16);
+    });
+  }
+
+  static int _shade(int c, int light) =>
+      0xff000000 |
+      ((((c & 0xff00ff) * light) >>> 8) & 0xff00ff) |
+      ((((c & 0xff00) * light) >>> 8) & 0xff00);
+
+  Pixels render({int? cut, int turn = 0, int stride = 1}) {
+    if (stride != 1 && stride != 2) throw ArgumentError.value(stride);
+    final n = area.width ~/ stride;
+    final limit = cut == null
+        ? area.height - 1
+        : (cut - area.floor).clamp(0, area.height - 1);
+    final runs = area._runs, starts = area._offsets, air = area._air;
+    final heights = _levels, visible = _visible, cursor = _cursor;
+    final end = area.width - 1;
+    for (int x = 0; x < n; x++) {
+      for (int z = 0; z < n; z++) {
+        final u = x * stride, v = z * stride;
+        final column = switch (turn & 3) {
+          1 => area._column(v, end - u),
+          2 => area._column(end - u, end - v),
+          3 => area._column(end - v, u),
+          _ => area._column(u, v),
+        };
+        final bottom = starts[column], stop = starts[column + 1];
+        int index = cursor[column];
+        while (index > bottom && (runs[index] & 65535) > limit) {
+          index--;
+        }
+        while (index + 1 < stop && (runs[index + 1] & 65535) <= limit) {
+          index++;
+        }
+        cursor[column] = index;
+        int y = limit;
+        while (air[runs[index] >>> 16] == 1) {
+          y = (runs[index] & 65535) - 1;
+          if (index == bottom) break;
+          index--;
+        }
+        final i = x * n + z;
+        heights[i] = y;
+        visible[i] = index;
+      }
+    }
+
+    // A 2:1 projection. Keep the footprint fixed during slicing. Paint only
+    // exposed walls, walking down to the next column or the region floor.
+    final width = (2 * area.width + 4) ~/ stride;
+    final result = Pixels(width, n + ((_origin + 4) ~/ stride));
+    final pixels = result.rgba;
+    final origin = _origin ~/ stride;
+    for (int x = 0; x < n; x++) {
+      for (int z = 0; z < n; z++) {
+        final i = x * n + z;
+        final y = heights[i];
+        if (y < 0) continue;
+        final row = origin + ((x + z) >> 1) - y ~/ stride;
+        final offset = row * width + n + x - z + (stride == 1 ? 1 : 0);
+        final a = z + 1 < n ? heights[i + 1] : -1;
+        final b = x + 1 < n ? heights[i + n] : -1;
+        final shadow =
+            (x > 0 ? heights[i - n] - y : 0).clamp(0, 4) +
+            (z > 0 ? heights[i - 1] - y : 0).clamp(0, 4);
+        int index = visible[i];
+        final color = _color(runs[index] >>> 16);
+        final light = 254 - shadow * 12 - ((x * 13 ^ z * 37) & 7);
+        pixels[offset] = pixels[offset + 1] = _shade(color, light);
+        final depth = math.min(a, b);
+        for (
+          int level = y, pos = offset + width;
+          level > depth;
+          level -= stride, pos += width
+        ) {
+          while ((runs[index] & 65535) > level) {
+            index--;
+          }
+          final id = runs[index] >>> 16;
+          if (air[id] != 0) {
+            final inner = _through(x, z, level, n, stride);
+            if (inner < 0) continue;
+            final color = _color(inner);
+            if (level > a) pixels[pos] = _shade(color, 175);
+            if (level > b) pixels[pos + 1] = _shade(color, 156);
+            continue;
+          }
+          final side = _color(id);
+          if (level > a) pixels[pos] = _shade(side, 196);
+          if (level > b) pixels[pos + 1] = _shade(side, 152);
+        }
+      }
+    }
+    return result;
+  }
+
+  // A step along (-1, -1, -1) preserves both projection coordinates.
+  // Trace only the gaps in exposed walls. A ray leaving the region without
+  // hitting a block remains transparent, including under floating islands.
+  int _through(int x, int z, int y, int n, int stride) {
+    final runs = area._runs, air = area._air;
+    int i = x * n + z;
+    for (int d = math.min(x, z); d > 0; d--) {
+      i -= n + 1;
+      y -= stride;
+      if (y < 0) break;
+      if (_levels[i] < y) continue;
+      int run = _visible[i];
+      while ((runs[run] & 65535) > y) {
+        run--;
+      }
+      final id = runs[run] >>> 16;
+      if (air[id] == 0) return id;
+    }
+    return -1;
+  }
+
+  /// Refine the last full slice without traversing the volume again. Yield
+  /// between strips so a change of level, template or camera can cancel it.
+  Future<Pixels?> detail(
+    Pixels base,
+    int scale,
+    int turn,
+    bool Function() current,
+  ) async {
+    final n = area.width;
+    if (scale != 2 && scale != 4) throw ArgumentError.value(scale);
+    final width = (2 * n + 4) * scale;
+    final height = (n + _origin + 4) * scale;
+    if (width != base.width * scale ||
+        height != base.height * scale ||
+        width * height > 18000000 ||
+        !current()) {
+      return null;
+    }
+    final result = Pixels(width, height);
+    // Behind translucent leaves and fluids retain the opaque terrain from the
+    // fast pass. Work in strips to allow cancellation before publishing.
+    for (int y = 0; y < base.height; y++) {
+      if (y % 64 == 0) {
+        await Future<void>.delayed(Duration.zero);
+        if (!current()) return null;
+      }
+      final offset = y * scale * width;
+      for (int x = 0; x < base.width; x++) {
+        final color = base.rgba[y * base.width + x];
+        for (int j = 0; j < scale; j++) {
+          result.rgba[offset + x * scale + j] = color;
+        }
+      }
+      for (int j = 1; j < scale; j++) {
+        final start = offset + j * width;
+        result.rgba.setRange(start, start + width, result.rgba, offset);
+      }
+    }
+    final runs = area._runs, air = area._air;
+    final tiles = List<Uint32List?>.filled(area.palette.length, null);
+    final clock = Stopwatch()..start();
+    for (int x = 0; x < n; x++) {
+      if (clock.elapsedMilliseconds >= 6) {
+        await Future<void>.delayed(Duration.zero);
+        if (!current()) return null;
+        clock.reset();
+      }
+      for (int z = 0; z < n; z++) {
+        final i = x * n + z, y = _levels[i];
+        if (y < 0) continue;
+        final a = z + 1 < n ? _levels[i + 1] : -1;
+        final b = x + 1 < n ? _levels[i + n] : -1;
+        final bottom = math.max(0, math.min(y - 1, math.min(a, b)));
+        int index = _visible[i];
+        while ((runs[index] & 65535) > bottom) {
+          index--;
+        }
+        final left = (n + 1 + x - z) * scale;
+        final row = _origin * scale + ((x + z - 1) * scale ~/ 2);
+        for (int level = bottom; level <= y; level++) {
+          while (index < _visible[i] && (runs[index + 1] & 65535) <= level) {
+            index++;
+          }
+          var id = runs[index] >>> 16;
+          if (air[id] != 0) {
+            id = _through(x, z, level, n, 1);
+            if (id < 0) continue;
+          }
+          final tile = tiles[id] ??= _sprites.tile(
+            area.palette[id],
+            turn,
+            scale * 2,
+          );
+          result.blit(tile, scale * 2, left, row - level * scale);
+        }
+      }
+    }
+    return result;
+  }
+}
+
+/// Atlas faces are oriented and scaled once per material and zoom tier.
+class _Sprites {
+  final Atlas atlas;
+  _Sprites(this.atlas);
+  final _cache = <(String, int, int), Uint32List>{};
+  Uint32List tile(String block, int turn, int edge) =>
+      _cache.putIfAbsent((block, turn & 3, edge), () {
+        final sprite = Model.blockSprite(atlas, block, turn, fallback: true);
+        final pixels = Uint32List(edge * edge);
+        final size = sprite.width == 68 ? 64 : sprite.width;
+        final margin = (sprite.width - size) ~/ 2;
+        for (var i = 0; i < pixels.length; i++) {
+          final x = ((i % edge + .5) * size / edge).floor();
+          final y = ((i ~/ edge + .5) * size / edge).floor();
+          final p = sprite.getPixel(margin + x, margin + y);
+          pixels[i] =
+              p.r.toInt() |
+              p.g.toInt() << 8 |
+              p.b.toInt() << 16 |
+              p.a.toInt() << 24;
+        }
+        return pixels;
+      });
+}
+
+extension on Pixels {
+  void blit(Uint32List sprite, int edge, int left, int top) {
+    int i = 0;
+    for (int y = 0; y < edge; y++) {
+      int pos = (top + y) * width + left;
+      for (int x = 0; x < edge; x++, i++, pos++) {
+        final pixel = sprite[i], alpha = pixel >>> 24;
+        if (alpha == 0) continue;
+        final back = rgba[pos];
+        if (alpha == 255 || back == 0) {
+          rgba[pos] = pixel;
+        } else {
+          final behind = (back >>> 24) * (255 - alpha) ~/ 255;
+          final total = alpha + behind;
+          int channel(int shift) =>
+              (((pixel >>> shift) & 255) * alpha +
+                  ((back >>> shift) & 255) * behind) ~/
+              total;
+          rgba[pos] =
+              channel(0) | channel(8) << 8 | channel(16) << 16 | total << 24;
+        }
+      }
+    }
+  }
+}
+
+/// Small textured location previews use the same persistent sprite cache as
+/// zoomed regions. The viewport follows the cut, with a fixed block scale.
+class ChunkRenderer {
+  final Chunk chunk;
+  final _Sprites _sprites;
+  ChunkRenderer(this.chunk, Atlas atlas) : _sprites = _Sprites(atlas);
+
+  Pixels render({int? cut, int turn = 0, int scale = 16}) {
+    final levels = List.generate(256, (i) => chunk.surface(i, cut));
+    final peak = levels.reduce(math.max);
+    final base = math.max(0, levels.reduce(math.min) - 3);
+    final span = math.max(16, peak - base);
+    final size = math.max(1, math.min(scale, 2048 ~/ (span + 20)));
+    final frame = Pixels(34 * size, (span + 20) * size);
+    final top = (span + peak - base) ~/ 2 + 1;
+    for (int x = 0; x < 16; x++) {
+      for (int z = 0; z < 16; z++) {
+        final i = switch (turn & 3) {
+          1 => z * 16 + 15 - x,
+          2 => 255 - x * 16 - z,
+          3 => (15 - z) * 16 + x,
+          _ => x * 16 + z,
+        };
+        for (int y = base; y <= levels[i]; y++) {
+          final block = chunk.block(i, y);
+          if (isAir(block)) continue;
+          frame.blit(
+            _sprites.tile(block, turn, 2 * size),
+            2 * size,
+            (16 + x - z) * size,
+            (top - y + base) * size + ((x + z) * size ~/ 2),
+          );
+        }
+      }
+    }
+    return frame;
+  }
+}

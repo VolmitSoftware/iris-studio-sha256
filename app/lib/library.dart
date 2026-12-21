@@ -85,10 +85,7 @@ extension _Library on _Studio {
         _Press(
           type.title,
           () => setState(() {
-            templateIndex = i;
-            galleryRegion = -2;
-            galleryBiome = 0;
-            gallery.select(0);
+            selectTemplate(type);
           }),
           fill: true,
           height: 49,
@@ -100,7 +97,7 @@ extension _Library on _Studio {
                 blockIcon(type.surface, 34)
               else
                 Image.memory(
-                  samples.icon(type, 0),
+                  samples.regionIcon(type),
                   alt: '${type.title} sample',
                   width: 41,
                   height: 41,
@@ -134,9 +131,12 @@ extension _Library on _Studio {
     final scene = galleryRegion == -2 && samples != null
         ? gallery.load(samples, chosen)
         : null;
-    final level = gallery.level ?? (chosen.roof ? draft.sea + 49 : null);
+    final level = chosen.roof ? draft.sea + 49 : null;
+    final full = scene != null && wholeSample && galleryArea?.$1 == chosen
+        ? galleryArea!.$2
+        : null;
     final sample = scene != null
-        ? gallery.render(landscape, scene, level)
+        ? null
         : region == null || key == null
         ? thumbnails.putIfAbsent(chosen, () => landscape.diagram(draft))
         : biomeThumbnails.putIfAbsent((region.source, key), () {
@@ -191,23 +191,57 @@ extension _Library on _Studio {
               ),
             ),
         ], gap: 3),
-      Image.memory(
-        sample,
-        alt: scene != null
-            ? '${chosen.title} Iris chunk ${scene.x}, ${scene.z}'
-            : region == null
-            ? '${chosen.title} terrain sketch'
-            : '${region.title(key!)} biome sketch',
-        height: (h * .43).clamp(190, 490),
-        fillWidth: true,
-      ),
+      if (full != null)
+        regionalView(
+          full,
+          (h * .48).clamp(214, 550),
+          1337,
+          chosen.name,
+          level: level,
+          example: true,
+        )
+      else if (scene != null && wholeSample && regionError.isEmpty)
+        Image.memory(
+          samples!.regionIcon(chosen),
+          alt: '${chosen.title} region',
+          height: (h * .48).clamp(214, 550),
+          fillWidth: true,
+        )
+      else if (scene != null)
+        chunkView(
+          scene,
+          (h * .48).clamp(214, 550),
+          chosen.name,
+          level: level,
+          example: true,
+        )
+      else
+        Image.memory(
+          sample!,
+          alt: region == null
+              ? '${chosen.title} terrain sketch'
+              : '${region.title(key!)} biome sketch',
+          height: (h * .43).clamp(190, 490),
+          fillWidth: true,
+        ),
       if (scene != null && samples != null) ...[
         bar([
+          tool(
+            'Region 32 × 32',
+            () => setState(() {
+              wholeSample = true;
+              unawaited(loadRegion(chosen));
+            }),
+            active: full != null,
+          ),
           for (var i = 0; i < samples.count(chosen); i++)
             _Press(
               'Location ${i + 1}',
-              () => setState(() => gallery.select(i)),
-              active: gallery.location == i,
+              () => setState(() {
+                wholeSample = false;
+                gallery.select(i);
+              }),
+              active: !wholeSample && gallery.location == i,
               height: 48,
               padding: 4,
               child: Image.memory(
@@ -218,50 +252,8 @@ extension _Library on _Studio {
               ),
             ),
         ], gap: 3),
-        Row(
-          spacing: 6,
-          children: [
-            tool(
-              'Rotate sample',
-              () => setState(() => gallery.turn++),
-              icon: ArcaneIcon.rotateCw,
-            ),
-            tool(
-              'Surface',
-              () => setState(() => gallery.level = null),
-              active: gallery.level == null,
-            ),
-            Expanded(
-              child: Slider(
-                label: 'Sample slice',
-                min: scene.minY.toDouble(),
-                max: (scene.minY + scene.height - 1).toDouble(),
-                value: (level ?? scene.minY + scene.height - 1).toDouble(),
-                onChanged: (y) => setState(() => gallery.level = y.round()),
-              ),
-            ),
-            label(
-              'Y ${level ?? scene.minY + scene.height - 1}',
-              mono: true,
-              size: 12,
-            ),
-            tool(
-              'Save sample PNG',
-              busy
-                  ? null
-                  : () => run(() async {
-                      await host.save(
-                        '${chosen.name}-${scene.x}-${scene.z}.png',
-                        sample,
-                      );
-                    }),
-              icon: ArcaneIcon.download,
-            ),
-          ],
-        ),
-        hint(
-          'Generated by Iris   /   Seed 1337   /   Chunk ${scene.x}, ${scene.z}${chosen.roof && gallery.level == null ? "   /   Roof cut away" : ""}',
-        ),
+        if (full == null && wholeSample)
+          hint(regionError.isEmpty ? 'Loading region…' : regionError),
       ] else if (region != null) ...[
         bar([
           for (final (i, name) in region.land.indexed)

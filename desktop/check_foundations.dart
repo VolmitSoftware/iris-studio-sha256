@@ -136,8 +136,8 @@ Future<void> main(List<String> args) async {
       if (preset.caves && air == 0) failures.add('$preset no carving');
       if (preset.fluid == 'lava' && lava == 0) failures.add('$preset no lava');
       if (preset == Foundation.islands && water == 0) failures.add('no ocean');
-      if (preset == Foundation.sandbox && surfaces.length != 1) {
-        failures.add('sandbox varies');
+      if (preset == Foundation.blank && surfaces.length != 1) {
+        failures.add('blank varies');
       }
     } catch (e) {
       failures.add('$preset $e');

@@ -24,6 +24,9 @@ class TerrainSamples {
         .toString();
   }
 
+  Uint8List regionIcon(Foundation type) =>
+      _archive.findFile('${type.name}/region.png')?.content ?? icon(type, 0);
+
   Uint8List icon(Foundation type, int index) =>
       _archive.findFile('${type.name}/$index.png')!.content;
   int count(Foundation type) => _archive
@@ -39,28 +42,14 @@ class TerrainSamples {
 }
 
 class GalleryView {
-  int location = 0, turn = 0;
-  int? level;
-  Object? _last;
-  Uint8List? _rendered;
+  int location = 0;
   Chunk? _chunk;
 
   void select(int next) {
     location = next;
-    level = null;
-    turn = 0;
     _chunk = null;
   }
 
   Chunk load(TerrainSamples samples, Foundation preset) =>
       _chunk ??= samples.chunk(preset, location);
-
-  Uint8List render(Landscape renderer, Chunk chunk, int? cut) {
-    final version = (chunk, turn % 4, cut);
-    if (_last != version) {
-      _rendered = renderer.surface(chunk, angle: turn, cut: cut);
-      _last = version;
-    }
-    return _rendered!;
-  }
 }

@@ -740,11 +740,9 @@ extension _World on _Studio {
         return center!;
       },
       (result) {
+        regionMode = false;
         chunk = result;
-        cut = null;
-        numbers.remove('Slice at Y');
-        rotation = 0;
-        picture = landscape.surface(result);
+        picture = null;
         if (batch) {
           message =
               'Generated $count isolated chunks in ${watch.elapsed.inSeconds}s. Showing the center.';
@@ -776,8 +774,8 @@ extension _World on _Studio {
   }
 
   Widget generation(double width, double height) {
-    final current = chunk;
     final batch = view == 'Pregeneration';
+    final current = regionMode && !batch ? null : chunk;
     final ui = stack([
       bar([heading(view), hint('${pack.key}   /   isolated preview')]),
       if (host.hasEngine && !batch) ...shareControls(),
@@ -834,44 +832,17 @@ extension _World on _Studio {
               invalid.isEmpty ? () => generateChunk(batch: batch) : null,
               primary: true,
             ),
+          if (host.hasEngine && !batch && !generating)
+            action(
+              'Generate region 32 × 32',
+              invalid.isEmpty ? generateArea : null,
+            ),
+          if (!batch && generatedArea != null && chunk != null)
+            tool(
+              regionMode ? 'Show chunk' : 'Show region',
+              () => setState(() => regionMode = !regionMode),
+            ),
           if (generating) hint('$activity   ${watch.elapsed.inSeconds}s'),
-          if (current != null) ...[
-            action(
-              'Rotate',
-              () => setState(() {
-                rotation++;
-                picture = landscape.surface(current, cut: cut, angle: rotation);
-              }),
-            ),
-            action(
-              'Surface',
-              () => setState(() {
-                cut = null;
-                numbers.remove('Slice at Y');
-                invalid.remove('Slice at Y');
-                picture = landscape.surface(current, angle: rotation);
-              }),
-            ),
-            number(
-              'Slice at Y',
-              cut ?? current.minY + current.height - 1,
-              (v) {
-                cut = v.toInt();
-                picture = landscape.surface(current, cut: cut, angle: rotation);
-              },
-              min: current.minY,
-              max: current.minY + current.height - 1,
-            ),
-            action(
-              'Save screenshot',
-              () => run(() async {
-                await host.save(
-                  '${pack.key}-${current.x}-${current.z}.png',
-                  picture!,
-                );
-              }),
-            ),
-          ],
         ]),
         if (generating)
           ProgressBar(
@@ -881,13 +852,15 @@ extension _World on _Studio {
           ),
         if (viewError.isNotEmpty)
           label(viewError, wrap: true, selectable: true),
-        if (current != null) ...[
-          Image.memory(
-            picture!,
-            alt: 'Generated chunk',
-            height: math.max(250.0, height - 246),
-            fillWidth: true,
-          ),
+        if (regionMode && generatedArea != null && !batch)
+          regionalView(
+            generatedArea!.$1,
+            math.max(250.0, height - 260),
+            generatedArea!.$2,
+            pack.key,
+          )
+        else if (current != null) ...[
+          chunkView(current, math.max(250.0, height - 320), pack.key),
           heading(
             'Chunk ${current.x}, ${current.z}  ·  Seed ${current.seed}  ·  ${current.height} levels  ·  ${current.palette.length} blocks',
           ),

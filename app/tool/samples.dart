@@ -1,6 +1,7 @@
 import 'dart:convert';
 import 'dart:io';
 import 'dart:math' as math;
+import 'dart:typed_data';
 
 import 'package:archive/archive.dart';
 import 'package:image/image.dart' as im;
@@ -10,12 +11,17 @@ import 'package:iris_studio/landscapes.dart';
 import 'package:iris_studio/pack.dart';
 import 'package:iris_studio/preview.dart';
 import 'package:iris_studio/revisions.dart';
+import 'package:iris_studio/region.dart';
 import 'package:iris_studio/samples.dart';
 
 /// Build the small offline gallery after desktop/check_foundations.dart --samples.
-void main() {
+void main(List<String> args) {
   const path = '../build/foundations';
-  final archive = Archive();
+  final file = File('lib/assets/samples.zip');
+  final iconsOnly = args.contains('--regions-only');
+  final archive = iconsOnly
+      ? ZipDecoder().decodeBytes(file.readAsBytesSync())
+      : Archive();
   final atlas = Atlas(File('lib/assets/VolmitAtlas.zip').readAsBytesSync());
   final catalog = LandscapeCatalog(
     File('lib/assets/landscapes.zip').readAsBytesSync(),
@@ -23,6 +29,29 @@ void main() {
   final renderer = Landscape(atlas);
   for (final type in Foundation.values) {
     final key = type.name;
+    if (iconsOnly) {
+      final data = File('lib/assets/regions/$key.gz').readAsBytesSync();
+      final region = RegionVolume.read(Uint8List.fromList(gzip.decode(data)));
+      final frame = region
+          .renderer(atlas)
+          .render(cut: type.roof ? type.sea + 49 : null);
+      final thumbnail = im.copyResize(
+        im.Image.fromBytes(
+          width: frame.width,
+          height: frame.height,
+          bytes: frame.rgba.buffer,
+          numChannels: 4,
+        ),
+        width: 128,
+        height: 128,
+        maintainAspect: true,
+        interpolation: im.Interpolation.average,
+      );
+      archive.add(
+        ArchiveFile.bytes('$key/region.png', im.encodePng(thumbnail)),
+      );
+      continue;
+    }
     final draft = Creation(type, catalog: catalog)
       ..key = key
       ..name = type.title;
@@ -91,6 +120,5 @@ void main() {
     }
     stdout.writeln('$key   ${scenes.length} locations');
   }
-  File('lib/assets/samples.zip')
-      .writeAsBytesSync(ZipEncoder().encodeBytes(archive));
+  file.writeAsBytesSync(ZipEncoder().encodeBytes(archive));
 }

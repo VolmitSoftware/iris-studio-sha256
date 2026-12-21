@@ -272,30 +272,7 @@ class Model {
     // A partially textured model keeps its original transparent faces.
     for (final p in visible) {
       tiles.putIfAbsent(p.block, () {
-        final id = p.block.split(':').last.split('[').first;
-        final state = <String, String>{};
-        if (p.block.contains('[')) {
-          for (final pair
-              in p.block.split('[').last.replaceAll(']', '').split(',')) {
-            state[pair.split('=').first] = pair.split('=').last;
-          }
-        }
-        const cardinals = ['north', 'east', 'south', 'west'];
-        String rotate(String name) => cardinals.contains(name)
-            ? cardinals[(cardinals.indexOf(name) + angle) % 4]
-            : name;
-        final oriented = <String, String>{
-          for (final e in state.entries)
-            rotate(
-              e.key,
-            ): e.key == 'axis' && angle.isOdd && ['x', 'z'].contains(e.value)
-                ? (e.value == 'x' ? 'z' : 'x')
-                : rotate(e.value),
-        };
-        final sprite = atlas.render(
-          atlas.blocks.contains(id) ? id : 'stone',
-          oriented,
-        );
+        final sprite = blockSprite(atlas, p.block, angle);
         return im.copyResize(sprite, width: edge, height: edge);
       });
     }
@@ -327,18 +304,41 @@ class Model {
     return im.encodePng(canvas);
   }
 
-  static im.Image _diagramBlock(String id) {
-    const edge = 32;
-    final tile = im.Image(width: edge, height: edge, numChannels: 4);
-    if (isAir(id) ||
-        const {
-          'barrier',
-          'structure_void',
-          'light',
-          'moving_piston',
-        }.contains(id)) {
-      return tile;
+  static im.Image blockSprite(
+    Atlas atlas,
+    String block,
+    int angle, {
+    bool fallback = false,
+  }) {
+    final id = block.split(':').last.split('[').first;
+    final state = <String, String>{};
+    if (block.contains('[')) {
+      for (final pair in block.split('[').last.replaceAll(']', '').split(',')) {
+        state[pair.split('=').first] = pair.split('=').last;
+      }
     }
+    const cardinals = ['north', 'east', 'south', 'west'];
+    String rotate(String name) => cardinals.contains(name)
+        ? cardinals[(cardinals.indexOf(name) + angle) % 4]
+        : name;
+    final oriented = <String, String>{
+      for (final e in state.entries)
+        rotate(
+          e.key,
+        ): e.key == 'axis' && angle.isOdd && ['x', 'z'].contains(e.value)
+            ? (e.value == 'x' ? 'z' : 'x')
+            : rotate(e.value),
+    };
+    final sprite = atlas.render(
+      atlas.blocks.contains(id) ? id : 'stone',
+      oriented,
+    );
+
+    if (fallback && !sprite.any((p) => p.a > 0)) return _diagramBlock(id);
+    return sprite;
+  }
+
+  static int materialColor(String id) {
     const palette = {
       0x7eaa60: ['moss', 'leaves', 'grass'],
       0xe2a8bf: ['cherry', 'pink'],
@@ -354,10 +354,25 @@ class Model {
       0xc8945d: ['planks', 'oak', 'wood'],
       0x565365: ['basalt', 'deepslate', 'black', 'obsidian'],
     };
-    final color = palette.keys.firstWhere(
+    return palette.keys.firstWhere(
       (key) => palette[key]!.any(id.contains),
       orElse: () => 0xa0a9b8,
     );
+  }
+
+  static im.Image _diagramBlock(String id) {
+    const edge = 32;
+    final tile = im.Image(width: edge, height: edge, numChannels: 4);
+    if (isAir(id) ||
+        const {
+          'barrier',
+          'structure_void',
+          'light',
+          'moving_piston',
+        }.contains(id)) {
+      return tile;
+    }
+    final color = materialColor(id);
     for (final pixel in tile) {
       final dx = (pixel.x + .5 - edge / 2).abs() / 2;
       if (pixel.y + .5 < dx || pixel.y + .5 > edge - dx) continue;

@@ -22,5 +22,18 @@ flutter:
     - packages/iris_studio/assets/noise.zip
     - packages/iris_studio/assets/landscapes.zip
     - packages/iris_studio/assets/samples.zip
+    - packages/iris_studio/assets/regions/blank.gz
+    - packages/iris_studio/assets/regions/cavernous.gz
+    - packages/iris_studio/assets/regions/continental.gz
+    - packages/iris_studio/assets/regions/desert.gz
+    - packages/iris_studio/assets/regions/fantasy.gz
+    - packages/iris_studio/assets/regions/frozen.gz
+    - packages/iris_studio/assets/regions/islands.gz
+    - packages/iris_studio/assets/regions/overworld.gz
+    - packages/iris_studio/assets/regions/skylands.gz
+    - packages/iris_studio/assets/regions/standard.gz
+    - packages/iris_studio/assets/regions/tropical.gz
+    - packages/iris_studio/assets/regions/underworld.gz
+    - packages/iris_studio/assets/regions/volcanic.gz
     - packages/iris_studio/assets/icons/NOTICE.txt
     - packages/iris_studio/assets/icons/LICENSE-APACHE-2.0.txt

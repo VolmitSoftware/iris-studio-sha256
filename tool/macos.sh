@@ -4,6 +4,12 @@ cd "$(dirname "$0")/.."
 export DEVELOPER_DIR=${DEVELOPER_DIR:-/Applications/Xcode.app/Contents/Developer}
 if [[ ! -f build/engine-path ]]; then tool/engine.sh; fi
 engine=$(cat build/engine-path)
+for source in tool/Studio*.java; do
+  if [[ "$source" -nt "$engine/lib/studio-objects.jar" ]]; then
+    tool/objects.sh
+    break
+  fi
+done
 tool/mac-libraries.sh "$engine"
 cd desktop
 flutter pub get --offline --enforce-lockfile

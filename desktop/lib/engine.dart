@@ -88,6 +88,9 @@ class Engine {
         return chunk;
       });
 
+  Future<Uint8List> generateRegion(Pack pack, int seed, int x, int z, {Report? report}) =>
+      _request(pack, seed, 'region $x $z 32', report, (_, bytes) async => bytes);
+
   Future<WorldMap> map(
     Pack pack,
     int seed,

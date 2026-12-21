@@ -272,7 +272,10 @@ extension _WizardPreview on _Studio {
         d.model == null) {
       ui.landmark = d.catalog!.landmarks[d.landmarks.first];
     }
-    ui.draw(this, d, step);
+    final sample = step <= 1 && galleryArea?.$1 == d.base
+        ? galleryArea!.$2
+        : null;
+    if (sample == null) ui.draw(this, d, step);
     final preview = ui.bytes;
     final source = ui.pack;
     final names = [
@@ -285,7 +288,8 @@ extension _WizardPreview on _Studio {
       Row(
         children: [
           Expanded(child: heading(d.name.isEmpty ? d.base.title : d.name)),
-          if (![2, 4, 5, 7].contains(step) &&
+          if (sample == null &&
+              ![2, 4, 5, 7].contains(step) &&
               ui.exact == null &&
               !(step == 10 && ui.distribution))
             tool(
@@ -301,27 +305,39 @@ extension _WizardPreview on _Studio {
           ui.distribution ? 'Distribution' : 'Model',
           (s) => ui.distribution = s == 'Distribution',
         ),
-      if (preview != null)
-        Image.memory(
-          preview,
-          alt: ui.description,
-          height: step == 2 || ui.legends.isNotEmpty ? 298 : 245,
-          fillWidth: true,
-        ),
-      hint(ui.description),
-      if (ui.error.isNotEmpty) hint(ui.error),
+      if (sample != null)
+        regionalView(
+          sample,
+          265,
+          1337,
+          d.base.name,
+          level: d.base.roof ? d.base.sea + 49 : null,
+          example: true,
+        )
+      else ...[
+        if (preview != null)
+          Image.memory(
+            preview,
+            alt: ui.description,
+            height: step == 2 || ui.legends.isNotEmpty ? 298 : 245,
+            fillWidth: true,
+          ),
+        hint(ui.description),
+        if (ui.error.isNotEmpty) hint(ui.error),
+      ],
       if (step == 10 && ui.distribution)
         hint(
           'Illustrative spacing. Iris also checks terrain, biomes and water before placing a start.',
         ),
-      for (final e in ui.legends.entries)
-        Row(
-          spacing: 7,
-          children: [
-            swatch(e.key),
-            Expanded(child: label(e.value, size: 12)),
-          ],
-        ),
+      if (sample == null)
+        for (final e in ui.legends.entries)
+          Row(
+            spacing: 7,
+            children: [
+              swatch(e.key),
+              Expanded(child: label(e.value, size: 12)),
+            ],
+          ),
       if (step == 11 && host.hasEngine && source != null)
         bar([
           action(

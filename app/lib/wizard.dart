@@ -129,6 +129,7 @@ extension _Wizard on _Studio {
                 t.title,
                 () => setState(() {
                   d.preset(t);
+                  selectTemplate(t);
                   ui.regionQuery = '';
                   for (final key in [
                     'Low offset',

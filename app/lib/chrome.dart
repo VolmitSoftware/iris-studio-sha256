@@ -1,32 +1,6 @@
 part of 'studio.dart';
 
-// StudioTheme.java, StudioToolbar.java and IslandPanel.java in Iris are the
-// visual reference. Keep the 28 px view rows and reserve blue for selection.
-const _theme = ArcaneTheme(
-  'Iris Studio',
-  columns: ArcaneTheme.grid,
-  radius: 4,
-  gap: 8,
-  targetSize: 28,
-  bodySize: 13,
-  headingSize: 14,
-  colors: Palette(
-    0xffffffff,
-    0xfff7f8fa,
-    0xff000000,
-    0xff6c707e,
-    0xff3574f0,
-    0xffffffff,
-  ),
-  darkColors: Palette(
-    0xff1e1f22,
-    0xff2b2d30,
-    0xffdfe1e5,
-    0xff9da0a8,
-    0xff3574f0,
-    0xffffffff,
-  ),
-);
+const _theme = ArcaneTheme.minimalism;
 
 class _Paint {
   final bool dark;
@@ -37,13 +11,13 @@ class _Paint {
   Color get ink => Color(palette.ink);
   Color get muted => Color(palette.muted);
   Color get accent => Color(palette.accent);
-  Color get border => Color(dark ? 0xff4e5157 : 0xffc9ccd6);
-  Color get inset => Color(dark ? 0xff36383a : 0xfff7f8fa);
-  Color get divider => Color(dark ? 0xff393b40 : 0xffebecf0);
-  Color get selected => Color(dark ? 0xff424549 : 0xffd4e2ff);
-  Color get pressed => Color(dark ? 0xff43454a : 0xffdfe1e5);
-  Color get hover => Color(dark ? 0xff393b40 : 0xffdfe1e5);
-  Color get link => Color(dark ? 0xff80aaff : 0xff315fbd);
+  Color get border => Color(dark ? 0xff49494e : 0xffd0d0ca);
+  Color get inset => Color(dark ? 0xff303035 : 0xfff8f7f4);
+  Color get divider => Color(dark ? 0xff37373d : 0xffe9e9e3);
+  Color get selected => Color(dark ? 0xff46464c : 0xffdceae3);
+  Color get pressed => Color(dark ? 0xff505056 : 0xffd7e4dd);
+  Color get hover => Color(dark ? 0xff37373d : 0xffe6ede9);
+  Color get link => Color(dark ? 0xffe9e8e3 : 0xff305848);
 }
 
 Widget label(
@@ -128,14 +102,16 @@ class _Press extends StatelessWidget {
             name,
             muted: !enabled,
             bold: primary || (tab && active),
-            color: primary && enabled ? const Color(0xffffffff) : null,
+            color: primary && enabled ? Color(colors.palette.onAccent) : null,
           );
       final box = Container(
         height: height,
         padding: EdgeInsets.symmetric(horizontal: padding),
         decoration: BoxDecoration(
           color: primary && enabled
-              ? (hover ? const Color(0xff245fc6) : colors.accent)
+              ? (hover
+                    ? Color(colors.dark ? 0xffffffff : 0xff224336)
+                    : colors.accent)
               : active && !tab
               ? colors.selected
               : hover

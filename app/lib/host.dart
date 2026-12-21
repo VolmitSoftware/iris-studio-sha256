@@ -237,6 +237,15 @@ abstract class StudioHost {
     ExportRequest request, {
     Report? report,
   }) => throw UnsupportedError('Requires desktop');
+  Future<Uint8List> sampleRegion(String name) =>
+      throw UnsupportedError('No bundled regions');
+  Future<Uint8List> generateRegion(
+    Pack pack,
+    int seed,
+    int x,
+    int z, {
+    Report? report,
+  }) => throw UnsupportedError('Requires desktop');
   bool get hasEngine => false;
   Future<PreviewShare> sharePreview(Pack source, void Function() refresh) =>
       throw UnsupportedError('Requires desktop');

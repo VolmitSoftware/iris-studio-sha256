@@ -9,6 +9,10 @@ import 'package:iris_studio/host.dart';
 import 'package:iris_studio/pack.dart';
 import 'package:iris_studio/schema.dart';
 import 'package:iris_studio/studio.dart';
+import 'package:iris_studio/surface.dart';
+
+import 'surface.dart';
+
 import 'package:jaspr/client.dart';
 import 'package:web/web.dart' as web;
 
@@ -23,6 +27,7 @@ void main() {
   Jaspr.initializeApp();
   runApp(
     ArcaneApp(
+      slots: webSlots()..register(surfaceSlot, BrowserSurface.new),
       child: Studio(
         Atlas(base64Decode(atlasData)),
         Schemas(base64Decode(schemaData), base64Decode(registryData)),
@@ -33,6 +38,30 @@ void main() {
 }
 
 class Browser extends StudioHost {
+  final preference = web.window.matchMedia('(prefers-color-scheme: dark)');
+  @override
+  bool get systemDark => preference.matches;
+  Browser() {
+    preference.addEventListener(
+      'change',
+      ((web.Event _) {
+        onAppearance?.call();
+      }).toJS,
+    );
+    web.window.onKeyDown.listen((event) {
+      final key = event.key.toUpperCase();
+      if (key != 'ESCAPE' &&
+          [
+            'INPUT',
+            'TEXTAREA',
+            'SELECT',
+          ].contains(web.document.activeElement?.tagName))
+        return;
+      if (onKey?.call(key, event.ctrlKey || event.metaKey, event.shiftKey) ==
+          true)
+        event.preventDefault();
+    });
+  }
   Future<List<web.File>> files(String extension, {bool folder = false}) {
     final result = Completer<List<web.File>>();
     final input = web.HTMLInputElement()
@@ -92,17 +121,104 @@ class Browser extends StudioHost {
   late final Future<web.IDBDatabase> db = _connect();
   Future<web.IDBDatabase> _connect() {
     final ready = Completer<web.IDBDatabase>();
-    final request = web.window.indexedDB.open('iris-studio', 1);
+    final request = web.window.indexedDB.open('iris-studio', 2);
     request.onupgradeneeded = ((web.Event _) {
-      (request.result as web.IDBDatabase).createObjectStore('drafts');
+      final db = request.result as web.IDBDatabase;
+      if (!db.objectStoreNames.contains('drafts'))
+        db.createObjectStore('drafts');
+      if (!db.objectStoreNames.contains('files')) db.createObjectStore('files');
     }).toJS;
-    request.onsuccess = ((web.Event _) => ready.complete(
-      request.result as web.IDBDatabase,
-    )).toJS;
+    request.onsuccess = ((web.Event _) {
+      final db = request.result as web.IDBDatabase;
+      db.onversionchange = ((web.Event _) => db.close()).toJS;
+      ready.complete(db);
+    }).toJS;
     request.onerror = ((web.Event _) => ready.completeError(
       StateError('Draft storage unavailable'),
     )).toJS;
     return ready.future;
+  }
+
+  // Files and the manifest commit together. A single property edit writes only
+  // that file. Keeping the old archive reader allows opening earlier drafts.
+  String? _loadedId;
+  Pack? _previous;
+  static web.IDBKeyRange _range(String id) =>
+      web.IDBKeyRange.bound('$id/'.toJS, '${id}0'.toJS, false, true);
+
+  Future<void> _complete(web.IDBTransaction tx) {
+    final result = Completer<void>();
+    tx.oncomplete = ((web.Event _) => result.complete()).toJS;
+    tx.onabort = ((web.Event _) => result.completeError(
+      StateError(tx.error?.message ?? 'Could not commit the draft'),
+    )).toJS;
+    return result.future;
+  }
+
+  @override
+  Future<void> saveDraft(String key, Pack pack) async {
+    final database = await db;
+    final old = key == _loadedId ? _previous : null;
+    final tx = database.transaction(
+      ['drafts'.toJS, 'files'.toJS].toJS,
+      'readwrite',
+    );
+    final done = _complete(tx);
+    final store = tx.objectStore('files');
+    try {
+      if (old == null) {
+        store.delete(_range(key));
+      } else {
+        for (final path in old.files.keys) {
+          if (!pack.files.containsKey(path)) store.delete('$key/$path'.toJS);
+        }
+      }
+      for (final entry in pack.files.entries) {
+        if (old?.files[entry.key] == entry.value) continue;
+        final data = entry.value;
+        final compact = data.buffer.lengthInBytes == data.length
+            ? data
+            : Uint8List.fromList(data);
+        store.put(compact.toJS, '$key/${entry.key}'.toJS);
+      }
+      tx.objectStore('drafts').put('files:${pack.key}'.toJS, key.toJS);
+    } catch (_) {
+      tx.abort();
+      await done;
+      rethrow;
+    }
+    await done;
+    _previous = pack;
+    _loadedId = key;
+  }
+
+  @override
+  Future<Pack> loadDraft(String key) async {
+    final database = await db;
+    final tx = database.transaction(
+      ['drafts'.toJS, 'files'.toJS].toJS,
+      'readonly',
+    );
+    final done = _complete(tx);
+    final manifest = tx.objectStore('drafts').get(key.toJS);
+    final store = tx.objectStore('files');
+    final names = store.getAllKeys(_range(key));
+    final values = store.getAll(_range(key));
+    await done;
+    final descriptor = (manifest.result as JSString?)?.toDart;
+    if (descriptor == null) throw StateError('Draft is missing');
+    if (!descriptor.startsWith('files:')) return Pack.fromDraft(descriptor);
+    final keys = (names.result as JSArray<JSString>).toDart;
+    final data = (values.result as JSArray<JSUint8Array>).toDart;
+    final pack = Pack(descriptor.substring(6), {
+      for (final (i, name) in keys.indexed)
+        name.toDart.substring(key.length + 1): data[i].toDart,
+    });
+    if (!pack.files.containsKey(pack.dimension))
+      throw StateError('Draft dimension is missing');
+    _previous = pack;
+    _loadedId = key;
+    return pack;
   }
 
   Future<String?> _draft(String key, [String? value]) async {

@@ -1,622 +1,967 @@
 part of 'studio.dart';
 
+class _Option {
+  final String key, detail;
+  final String? file;
+  const _Option(this.key, [this.detail = '', this.file]);
+}
+
 extension _Editor on _Studio {
-  void openResource(String file) {
+  void openResource(
+    String file, {
+    List<dynamic> trail = const [],
+    String section = 'Settings',
+    bool remember = true,
+  }) {
+    if (!pack.files.containsKey(file)) {
+      setState(() => message = 'Missing $file');
+      return;
+    }
+    if (generating) setState(cancelGeneration);
     setState(() {
+      if (remember && tab == 'Resources' && path != file && path.isNotEmpty) {
+        backStack.add((path: path, trail: List.of(crumbs)));
+      }
       path = file;
-      placementQuery = '';
-      newKey = '';
+      pane = section;
+      sideViews = false;
+      mobileMenu = false;
       tab = 'Resources';
-      query = '';
-      crumbs.clear();
-      message = '';
+      crumbs
+        ..clear()
+        ..addAll(trail);
+      final dirs = file.split('/')..removeLast();
+      while (dirs.isNotEmpty) {
+        folders.add(dirs.join('/'));
+        dirs.removeLast();
+      }
+      filter = selectedKey = placementQuery = newKey = query = message =
+          drawer = '';
+      dialog = null;
+      partial.clear();
+      replay?.cancel();
+      if (galleryPath != file) {
+        models = [];
+        galleryPath = '';
+      }
     });
   }
 
-  Widget workspace(double width) {
-    final h = history!;
-    final health = pack.health;
+  void up() {
+    if (crumbs.isNotEmpty) {
+      setState(() {
+        selectedKey = '${crumbs.removeLast()}';
+        filter = '';
+      });
+    } else if (backStack.isNotEmpty) {
+      final previous = backStack.removeLast();
+      openResource(previous.path, trail: previous.trail, remember: false);
+    } else {
+      navigate('Overview');
+    }
+  }
+
+  Widget browser(double w, double h) {
+    final q = browserQuery.toLowerCase().trim();
+    final rows = <({String path, int level, bool folder})>[];
+    if (q.isNotEmpty) {
+      for (final p in index.files) {
+        if (p.toLowerCase().contains(q)) {
+          rows.add((path: p, level: 0, folder: false));
+        }
+      }
+    } else {
+      void visit(String dir, int level) {
+        for (final entry in index.children[dir] ?? const <String>[]) {
+          final branch = index.children.containsKey(entry);
+          rows.add((path: entry, level: level, folder: branch));
+          if (branch && folders.contains(entry)) visit(entry, level + 1);
+        }
+      }
+
+      visit('', 0);
+    }
     return stack([
-      bar([
-        action(
-          'Projects',
-          busy
-              ? null
-              : () => setState(() {
-                  history = null;
-                  message = '';
-                }),
+      inset(
+        searchBox(
+          'Search pack',
+          browserQuery,
+          (s) => setState(() => browserQuery = s),
         ),
-        title(pack.key),
-        action(
-          'Undo',
-          h.canUndo
-              ? () => change(() {
-                  h.undo();
-                  crumbs.clear();
-                })
-              : null,
-        ),
-        action(
-          'Redo',
-          h.canRedo
-              ? () => change(() {
-                  h.redo();
-                  crumbs.clear();
-                })
-              : null,
-        ),
-        action(
-          advanced ? 'Advanced' : 'Guided',
-          () => setState(() => advanced = !advanced),
-        ),
-        action(
-          'Export dimension',
-          () => setState(() => tab = 'Export'),
-          primary: true,
-        ),
-      ]),
-      bar([
-        for (final name in [
-          'Overview',
-          'Resources',
-          'History',
-          'Preview',
-          'Export',
-        ])
-          action(
-            name,
-            () => setState(() {
-              tab = name;
-              message = '';
-              query = '';
-              if (name == 'Resources') path = '';
-            }),
-            quiet: tab != name,
-            primary: tab == name,
+        x: 5,
+        y: 6,
+      ),
+      Row(
+        children: [
+          Expanded(
+            child: tool('World settings', () => openResource(pack.dimension)),
           ),
-      ]),
-      switch (tab) {
-        'Resources' => pack.files.containsKey(path) ? editor() : resources(),
-        'History' => versions(),
-        'Preview' => generation(),
-        'Export' => stack([
-          heading('Export ${pack.key}.zip'),
-          hint(
-            'The ZIP contains the entire pack under ${pack.key}/. Extract it into an unused Iris packs directory.',
+          tool(
+            'Collapse folders',
+            () => setState(folders.clear),
+            icon: ArcaneIcon.chevronsUp,
           ),
-          diagnostics(health),
+        ],
+      ),
+      if (rows.isEmpty)
+        inset(hint('No files match this path.'))
+      else
+        ListView.builder(
+          key: ValueKey('files-$q'),
+          height: math.max(1, h - 81),
+          itemExtent: 28,
+          itemCount: rows.length,
+          itemBuilder: (_, i) {
+            final row = rows[i], file = row.path;
+            final isOpen = folders.contains(file);
+            return rowItem(
+              file,
+              row.folder
+                  ? () => setState(() {
+                      if (!folders.add(file)) folders.remove(file);
+                    })
+                  : () => openResource(file),
+              leading: row.folder
+                  ? (isOpen ? ArcaneIcon.folderOpen : ArcaneIcon.folderClosed)(
+                      size: IconSize.sm,
+                    )
+                  : fileIcon(file),
+              text: q.isNotEmpty ? file : file.split('/').last,
+              indent: math.min(row.level * 10.0, w * .44),
+              tip: file,
+              active: !row.folder && path == file,
+              trailing: row.folder
+                  ? label(
+                      '${index.children[file]!.length}',
+                      size: 11,
+                      muted: true,
+                    )
+                  : null,
+            );
+          },
+        ),
+    ], gap: 0);
+  }
+
+  Widget workspace(double w, double h) {
+    return switch (tab) {
+      'Maps' => worldView(w, h),
+      'Resources' => resource(w, h),
+      'References' => references(w, h, global: true),
+      'History' => versions(w, h),
+      'Tool' => specialist(w, h),
+      _ => overview(w, h, export: tab == 'Export'),
+    };
+  }
+
+  Widget resource(double w, double h) {
+    final bytes = pack.files[path];
+    if (bytes == null) return overview(w, h);
+    dynamic doc;
+    String? parseError;
+    if (path.endsWith('.json')) {
+      try {
+        doc = jsonDecode(utf8.decode(bytes));
+      } on FormatException catch (e) {
+        parseError = e.message;
+      }
+    }
+    final isJson = path.endsWith('.json') && parseError == null;
+    final isModel = path.endsWith('.iob');
+    final sections = [
+      if (isJson) 'Settings',
+      if (crumbs.isEmpty &&
+          [
+            'dimensions',
+            'regions',
+            'biomes',
+            'generators',
+            'caves',
+            'procedural',
+            'structures',
+            'jigsaw-pools',
+            'jigsaw-pieces',
+            'entities',
+            'loot',
+            'spawners',
+            'image-maps',
+            'expressions',
+          ].contains(fileType))
+        'Design',
+      if (!isJson) 'File',
+      'References',
+    ];
+    final current = sections.contains(pane) ? pane : sections.first;
+    final actions = Row(
+      mainAxisSize: MainAxisSize.min,
+      children: [
+        if (w >= 640)
+          tool(
+            'Duplicate resource',
+            () => manageResource(true),
+            icon: ArcaneIcon.copy,
+          ),
+        tool(
+          'Manage resource',
+          () => manageResource(false),
+          icon: ArcaneIcon.ellipsis,
+        ),
+      ],
+    );
+    return stack([
+      Container(
+        height: 39,
+        color: paint.panel,
+        padding: const EdgeInsets.symmetric(horizontal: 6),
+        child: Row(
+          spacing: 6,
+          children: [
+            tool('Back', up, icon: ArcaneIcon.arrowLeft),
+            fileIcon(path),
+            Expanded(
+              child: Tooltip(
+                message: path,
+                child: label(w < 540 ? path.split('/').last : path, bold: true),
+              ),
+            ),
+            if (w >= 615)
+              for (final item in sections)
+                tool(
+                  item,
+                  () => setState(() => pane = item),
+                  active: current == item,
+                  tab: true,
+                  height: 32,
+                ),
+            actions,
+          ],
+        ),
+      ),
+      if (w < 615)
+        Container(
+          height: 32,
+          color: paint.panel,
+          child: Row(
+            children: [
+              for (final item in sections)
+                tool(
+                  item,
+                  () => setState(() => pane = item),
+                  active: current == item,
+                  tab: true,
+                ),
+            ],
+          ),
+        ),
+      ((double height) {
+        if (current == 'References') return references(w, height);
+        if (current == 'Design' && doc is Json) return design(w, height, doc);
+        if (isJson) return properties(w, height, doc);
+        return scroll(
+          inset(
+            stack([
+              heading(path),
+              hint('${bytes.length} bytes'),
+              if (parseError != null)
+                Text('Cannot read JSON. $parseError', color: TextColor.error),
+              if (isModel) lab(),
+              if (path.endsWith('.png'))
+                Image.memory(
+                  bytes,
+                  alt: path,
+                  height: math.min(height * .6, 560.0),
+                  fillWidth: true,
+                ),
+              if (RegExp(r'\.(md|txt|csv|properties|yml|yaml)$').hasMatch(path))
+                label(
+                  utf8.decode(bytes, allowMalformed: true),
+                  mono: true,
+                  selectable: true,
+                  wrap: true,
+                ),
+              bar([
+                action(
+                  'Save file',
+                  () => run(() async {
+                    await host.save(path.split('/').last, bytes);
+                  }),
+                ),
+              ]),
+            ]),
+          ),
+          height,
+          id: path,
+        );
+      })(h - (w < 615 ? 71 : 39)),
+    ], gap: 0);
+  }
+
+  void pickValue(
+    String title,
+    String value,
+    List<_Option> entries,
+    void Function(String) onSelect, {
+    bool custom = false,
+    String? type,
+    void Function()? create,
+  }) {
+    var term = '';
+    var typed = value;
+    void select(String key) {
+      closePanel();
+      onSelect(key);
+    }
+
+    panel(title, (w, h) {
+      final result = term.isEmpty
+          ? entries
+          : entries
+                .where(
+                  (e) => '${e.key} ${e.detail}'.toLowerCase().contains(
+                    term.toLowerCase(),
+                  ),
+                )
+                .toList();
+      final height = h - 68 - (custom ? 76 : 0) - (create != null ? 38 : 0);
+      final lineHeight = entries.any((e) => e.detail.isNotEmpty) ? 50.0 : 30.0;
+      return stack([
+        searchBox(
+          'Search choices',
+          term,
+          (s) => setState(() => term = s),
+          autofocus: true,
+        ),
+        label(
+          '${result.length} choices   /   ${value.isEmpty ? "No selection" : value}',
+          size: 11,
+          muted: true,
+        ),
+        if (result.isNotEmpty)
+          ListView.builder(
+            key: ValueKey('choices-$term'),
+            height: math.max(28, height),
+            itemExtent: lineHeight,
+            itemCount: result.length,
+            itemBuilder: (_, i) {
+              final entry = result[i];
+              return _Press(
+                entry.key,
+                () => select(entry.key),
+                fill: true,
+                active: entry.key == value,
+                height: lineHeight,
+                child: Row(
+                  spacing: 8,
+                  children: [
+                    if (entry.file != null) fileIcon(entry.file!),
+                    Expanded(
+                      child: stack([
+                        label(
+                          entry.key.isEmpty ? 'Empty string' : entry.key,
+                          mono: true,
+                          size: 12,
+                        ),
+                        if (entry.detail.isNotEmpty)
+                          label(entry.detail, muted: true, size: 11),
+                      ], gap: 2),
+                    ),
+                    if (entry.key == value) ArcaneIcon.check(size: IconSize.sm),
+                  ],
+                ),
+              );
+            },
+          )
+        else
+          SizedBox(
+            height: math.max(height, 28),
+            child: inset(hint('No matching choices.')),
+          ),
+        if (create != null)
+          bar([action('Create ${type ?? "resource"}', create)]),
+        if (custom)
+          Row(
+            spacing: 6,
+            children: [
+              Expanded(
+                child: TextInput(
+                  label: 'Custom value',
+                  size: ComponentSize.sm,
+                  value: typed,
+                  onChanged: (s) => setState(() => typed = s),
+                  onSubmitted: select,
+                ),
+              ),
+              action('Use value', () => select(typed)),
+            ],
+          ),
+      ], gap: 5);
+    });
+  }
+
+  Json starterResource(String type, String id) {
+    final current = widget.schemas;
+    final base = current.initial(
+      type,
+      current.root(type),
+      reference: index.firstKey,
+    ) as Json;
+    final title = words(id.split('/').last);
+    if (base.containsKey('name')) base['name'] = title;
+    final preset =
+        (Creation(Foundation.overworld)
+              ..name = 'Starter'
+              ..key = 'sample'
+              ..caves = true
+              ..trees = true
+              ..spawns = true)
+            .build();
+    switch (type) {
+      case 'dimensions':
+        return {
+          ...preset.read(preset.dimension),
+          'name': title,
+          'regions': [index.firstKey('regions') ?? 'starter'],
+        };
+      case 'regions':
+        return {
+          'name': title,
+          'landBiomes': [index.firstKey('biomes') ?? 'starter'],
+        };
+      case 'biomes':
+        final biome = preset.read('biomes/starter.json');
+        return {
+          'name': title,
+          'derivative': biome['derivative'],
+          'vanillaDerivative': biome['vanillaDerivative'],
+          'layers': biome['layers'],
+          'generators': [
+            {
+              'generator': index.firstKey('generators') ?? 'terrain',
+              'min': 3,
+              'max': 32,
+            },
+          ],
+        };
+      case 'generators':
+        return preset.read('generators/terrain.json');
+      case 'caves':
+        return preset.read('caves/halls.json');
+      case 'procedural':
+        return preset.read('procedural/trees/canopy.json');
+      case 'blocks':
+        return {'block': 'minecraft:stone'};
+      case 'entities':
+        return {'type': 'minecraft:zombie', 'surface': 'LAND'};
+      case 'loot':
+        return {...preset.read('loot/drops.json'), 'name': title};
+      case 'expressions':
+        return {'expression': '0'};
+      case 'image-maps':
+        return {'source': index.firstKey('images') ?? ''};
+      case 'spawners':
+        return {'group': 'NORMAL', 'maxEntitiesPerChunk': 3};
+      default:
+        return base;
+    }
+  }
+
+  void newResource({
+    String? type,
+    void Function(Pack next, String key)? linked,
+  }) {
+    var folder = type ?? resourceType;
+    var name = '';
+    bool defaults = true;
+    final types = [
+      ...widget.schemas.types,
+      'objects',
+      'images',
+      ...(widget.schemas.snippets.keys.toList()..sort()),
+    ];
+    panel('New resource', (w, h) {
+      final ext = extensionFor(folder);
+      final dest = '$folder/$name.$ext';
+      final valid =
+          name.split('/').every(identifier.hasMatch) &&
+          !pack.files.containsKey(dest);
+      void add(Object data) {
+        final next = pack.write(dest, data);
+        closePanel();
+        if (linked != null) {
+          linked(next, referenceKey(type!, dest));
+        } else {
+          change(() => history!.edit(next));
+          openResource(dest);
+        }
+      }
+
+      return scroll(
+        stack([
+          if (type == null || type == 'objects') ...[
+            heading('Resource type'),
+            bar([
+              for (final t
+                  in type == 'objects'
+                      ? ['objects', 'procedural']
+                      : types.where((e) => !e.startsWith('snippet/')))
+                tool(
+                  t,
+                  () => setState(() {
+                    folder = t;
+                    resourceType = t;
+                  }),
+                  active: folder == t,
+                ),
+            ]),
+            if (type == null)
+              bar([
+                action(
+                  folder.startsWith('snippet/')
+                      ? folder
+                      : 'Choose snippet type',
+                  () {
+                    final all = widget.schemas.snippets.keys.toList()..sort();
+                    pickValue('Snippet type', '', [
+                      for (final item in all) _Option(item),
+                    ], (key) => newResource(type: key));
+                  },
+                ),
+              ]),
+          ] else
+            heading(folder),
+          TextInput(
+            label: 'Resource key',
+            value: name,
+            placeholder: 'forest/canopy',
+            size: ComponentSize.sm,
+            onChanged: (s) => setState(() => name = s),
+          ),
+          label(dest, mono: true, size: 12, muted: true),
+          if (!valid && name.isNotEmpty)
+            hint(
+              pack.files.containsKey(dest) ? 'A file already uses this key.' : 'Use lowercase letters, digits, underscores, hyphens and / between folders.',
+            ),
+          if (ext == 'json')
+            bar([
+              tool(
+                'Starter settings',
+                () => setState(() => defaults = true),
+                active: defaults,
+              ),
+              tool(
+                'Required fields only',
+                () => setState(() => defaults = false),
+                active: !defaults,
+              ),
+            ]),
           bar([
             action(
-              'Save ZIP',
-              health.errors.isEmpty ? () => saveZip() : null,
+              ext == 'json' ? 'Create $folder' : 'Import .$ext',
+              !valid || busy
+                  ? null
+                  : () {
+                      if (ext == 'json') {
+                        final doc = defaults
+                            ? starterResource(folder, name)
+                            : widget.schemas.initial(
+                                folder,
+                                widget.schemas.root(folder),
+                                reference: index.firstKey,
+                              );
+                        add(doc);
+                      } else {
+                        run(() async {
+                          final data = await host.pick(ext);
+                          if (data != null) add(data);
+                        });
+                      }
+                    },
               primary: true,
             ),
-            if (host.canExportFolder)
+            action('Cancel', closePanel, quiet: true),
+          ]),
+        ]),
+        h,
+      );
+    });
+  }
+
+  void manageResource(bool copy) {
+    final source = path, type = fileType;
+    final original = loadKey(path).replaceFirst(RegExp('^snippet/[^/]+/'), '');
+    var key = copy ? '$original-copy' : original;
+    bool deleting = false;
+    final links = index.usedBy[source] ?? [];
+    final suffix = path.substring(path.lastIndexOf('.') + 1);
+    panel(copy ? 'Duplicate resource' : 'Manage resource', (w, h) {
+      final dest = '$type/$key.$suffix';
+      final canMove =
+          key.split('/').every(identifier.hasMatch) &&
+          !pack.files.containsKey(dest);
+      return scroll(
+        stack([
+          label(source, bold: true, wrap: true),
+          if (!deleting) ...[
+            TextInput(
+              label: 'New key',
+              value: key,
+              onChanged: (s) => setState(() => key = s),
+            ),
+            label(dest, mono: true, size: 12),
+            if (links.isNotEmpty && !copy)
+              hint('Rename updates ${links.length} references in this draft.'),
+            bar([
               action(
-                'Export pack folder',
-                health.errors.isEmpty
-                    ? () => run(() async {
-                        final source = pack;
-                        if (await host.exportFolder(source)) {
-                          message =
-                              'Exported ${source.key}/ for Iris or a Git handoff.';
+                copy ? 'Duplicate' : 'Rename',
+                canMove
+                    ? () {
+                        try {
+                          final next = index.rename(
+                            source,
+                            dest,
+                            duplicate: copy,
+                          );
+                          closePanel();
+                          change(() => history!.edit(next));
+                          openResource(dest, remember: copy);
+                        } catch (e) {
+                          setState(() => message = e.toString());
                         }
-                      })
+                      }
                     : null,
+                primary: true,
               ),
-            action('Save as template', () => saveZip(template: true)),
-            if (picture != null)
-              action(
-                'Save screenshot',
-                () => run(() async {
-                  await host.save('${pack.key}.png', picture!);
+              if (!copy) action('Duplicate', () => manageResource(true)),
+              if (!copy)
+                action(
+                  'Save file',
+                  () => run(() async {
+                    await host.save(path.split('/').last, pack.files[path]!);
+                  }),
+                ),
+              if (!copy && source != pack.dimension)
+                action('Delete', () => setState(() => deleting = true)),
+            ]),
+            if (!copy &&
+                source.startsWith('dimensions/') &&
+                source != pack.dimension)
+              bar([
+                action('Use for preview', () {
+                  closePanel();
+                  change(() => history!.edit(Pack(original, pack.files)));
+                  showView('Biomes');
                 }),
-              ),
-          ]),
-          hint(
-            'A template is a complete copy. Open its ZIP to edit an independent draft.',
-          ),
-        ]),
-        _ => stack([
-          heading('Dimension overview'),
-          bar([
-            for (final count in health.counts.entries)
-              action(
-                '${count.value} ${count.key}',
-                () => setState(() {
-                  tab = 'Resources';
-                  path = '';
-                  query = '${count.key}/';
-                }),
-              ),
-          ]),
-          bar([
-            action(
-              'World settings',
-              () => openResource(pack.dimension),
-              primary: true,
-            ),
-            action(
-              'New resource',
-              () => setState(() {
-                tab = 'Resources';
-                path = '';
-                query = '';
+              ]),
+          ] else ...[
+            heading('Delete from the draft?'),
+            if (links.isNotEmpty)
+              hint('This will leave ${links.length} broken references.'),
+            bar([
+              action('Delete resource', () {
+                closePanel();
+                change(() => history!.edit(pack.remove(source)));
+                openResource(pack.dimension, remember: false);
               }),
+              action('Cancel', closePanel),
+            ]),
+          ],
+          if (links.isNotEmpty) group('Used by'),
+          for (final e in links)
+            rowItem(
+              e.from,
+              () => openResource(
+                e.from,
+                trail: e.trail.take(e.trail.length - 1).toList(),
+              ),
+              leading: fileIcon(e.from),
             ),
-          ]),
-          diagnostics(health),
         ]),
-      },
-    ], gap: 22);
+        h,
+      );
+    });
+  }
+
+  Widget references(double w, double h, {bool global = false}) {
+    final outgoing = index.uses[path] ?? [],
+        incoming = index.usedBy[path] ?? [];
+    final q = referenceQuery.toLowerCase();
+    final links =
+        (global
+                ? index.uses.values.expand((v) => v)
+                : [...outgoing, ...incoming])
+            .where(
+              (e) =>
+                  q.isEmpty ||
+                  e.from.toLowerCase().contains(q) ||
+                  e.to.toLowerCase().contains(q) ||
+                  e.key.toLowerCase().contains(q),
+            )
+            .toList();
+    return inset(
+      stack([
+        heading(global ? 'Pack references' : 'References for $path'),
+        searchBox(
+          'Filter references',
+          referenceQuery,
+          (s) => setState(() => referenceQuery = s),
+        ),
+        hint(
+          global
+              ? '${links.length} links in this pack'
+              : '${incoming.length} incoming  ·  ${outgoing.length} outgoing',
+        ),
+        if (links.isEmpty)
+          hint('No links match. Choose another file or clear the search.')
+        else
+          ListView.builder(
+            key: ValueKey('links-$path-$q'),
+            itemExtent: 57,
+            itemCount: links.length,
+            height: math.max(28, h - 132),
+            itemBuilder: (_, i) {
+              final link = links[i];
+              final exists = pack.files.containsKey(link.to);
+              return Row(
+                spacing: 6,
+                children: [
+                  Expanded(
+                    child: _Press(
+                      'Edit ${link.from} ${link.trail.join("/")}',
+                      () => openResource(
+                        link.from,
+                        trail: link.trail.take(link.trail.length - 1).toList(),
+                      ),
+                      fill: true,
+                      height: 50,
+                      child: stack([
+                        label(link.from),
+                        label(link.trail.join(' › '), size: 11, muted: true),
+                      ], gap: 2),
+                    ),
+                  ),
+                  ArcaneIcon.arrowRight(size: IconSize.sm),
+                  Expanded(
+                    child: rowItem(
+                      link.to,
+                      exists ? () => openResource(link.to) : null,
+                      color: exists ? paint.link : const Color(0xffef636f),
+                      leading: fileIcon(link.to),
+                    ),
+                  ),
+                ],
+              );
+            },
+          ),
+      ], gap: 8),
+      x: 12,
+      y: 10,
+    );
   }
 
   void saveZip({bool template = false}) => run(() async {
-    final name = '${pack.key}${template ? "-template" : ""}.zip';
-    if (await host.save(name, pack.zip())) message = 'Exported $name';
+    final source = pack;
+    final name = '${source.key}${template ? "-template" : ""}.zip';
+    if (await host.save(name, source.zip())) message = 'Exported $name';
   });
 
-  Widget diagnostics(Health health) => stack([
-    heading('Project health'),
-    if (health.errors.isEmpty)
-      const Text('Local reference checks passed.', color: TextColor.success),
-    for (final error in health.errors.take(24))
-      Text(error, color: TextColor.error),
-    if (health.notes.isNotEmpty) heading('Design observations · optional'),
-    for (final note in health.notes.take(16)) hint(note),
-    hint(
-      'Local checks cover build limits and common references. Verify generation with Iris before distributing the pack.',
-    ),
-  ], gap: 8);
-
-  Widget versions() {
-    final h = history!;
-    return stack([
-      heading('Session history'),
-      for (final (i, snapshot) in h.versions.indexed.toList().reversed)
-        bar([
-          action(
-            'Revision ${i + 1}',
-            () => change(() {
-              h.index = i;
-              crumbs.clear();
-            }),
-            primary: i == h.index,
-          ),
-          if (i == 0)
-            hint('Opened project')
-          else
+  Widget overview(double w, double h, {bool export = false}) {
+    final health = pack.health;
+    final errors = {...health.errors, ...index.errors};
+    final notes = {...health.notes, ...index.notes};
+    final ready = errors.isEmpty;
+    final unused = index.files
+        .where(
+          (p) =>
+              !index.reachable.contains(p) &&
+              p.endsWith('.json') &&
+              !p.startsWith('.') &&
+              p.contains('/'),
+        )
+        .toList();
+    return scroll(
+      inset(
+        stack([
+          heading(export ? 'Export ${pack.key}.zip' : 'Dimension overview'),
+          if (export) ...[
             hint(
-              {...snapshot.files.keys, ...h.versions[i - 1].files.keys}
-                  .where((p) => snapshot.files[p] != h.versions[i - 1].files[p])
-                  .join(', '),
+              'The ZIP contains the complete ${pack.key}/ folder. Extract it into the Iris packs directory.',
             ),
-        ]),
-    ]);
-  }
-
-  Widget generation() {
-    if (!host.hasEngine) {
-      return stack([
-        heading('Iris generation'),
-        hint(
-          'Export a ZIP and open it in Iris Studio desktop with the generation engine installed.',
-        ),
-        action('Export dimension ZIP', () => saveZip()),
-      ]);
-    }
-    return stack([
-      heading('Iris chunk preview'),
-      hint('Generation uses a temporary copy of this draft.'),
-      bar([
-        number('World seed', seed, (v) => seed = v.toInt()),
-        number('Chunk X', cx, (v) => cx = v.toInt()),
-        number('Chunk Z', cz, (v) => cz = v.toInt()),
-      ]),
-      bar([
-        action(
-          'Generate chunk',
-          busy || pack.health.errors.isNotEmpty || invalid.isNotEmpty
-              ? null
-              : () => run(() async {
-                  final source = pack;
-                  final result = await host.generate(source, seed, cx, cz);
-                  if (history?.current != source) return;
-                  chunk = result;
-                  cut = null;
-                  picture = landscape.surface(result);
-                }),
-          primary: true,
-        ),
-      ]),
-      if (chunk case final result?) ...[
-        bar([
-          action(
-            'Surface',
-            () => setState(() {
-              cut = null;
-              picture = landscape.surface(result);
-            }),
-          ),
-          for (final y in [64, 32, 0, -32])
-            if (y >= result.minY && y < result.minY + result.height)
+            bar([
+              action('Save ZIP', ready ? () => saveZip() : null, primary: true),
+              if (host.canExportFolder)
+                action(
+                  'Export pack folder',
+                  ready
+                      ? () => run(() async {
+                          final source = pack;
+                          if (await host.exportFolder(source)) {
+                            message =
+                                'Exported ${source.key}/. The directory is ready for a Git handoff.';
+                          }
+                        })
+                      : null,
+                ),
+              action('Save as template', () => saveZip(template: true)),
+              if (picture != null || world != null)
+                action(
+                  'Save screenshot',
+                  () => run(() async {
+                    await host.save('${pack.key}.png', picture ?? world!.image);
+                  }),
+                ),
+            ]),
+            hint(
+              'A template is an independent pack. Open its ZIP as a fresh draft.',
+            ),
+          ] else ...[
+            bar([
               action(
-                'Y $y',
-                () => setState(() {
-                  cut = y;
-                  picture = landscape.surface(result, cut: y);
-                }),
-                primary: y == cut,
+                'World settings',
+                () => openResource(pack.dimension),
+                primary: true,
               ),
-        ]),
-        Image.memory(picture!, alt: 'Generated chunk', height: 360),
-        hint('Generated palette · ${result.palette.join(', ')}'),
-        action(
-          'Save screenshot',
-          () => run(() async {
-            await host.save('${pack.key}.png', picture!);
-          }),
-        ),
-      ],
-    ]);
-  }
-
-  Widget resources() {
-    final files =
-        pack.files.keys
-            .where((p) => p.toLowerCase().contains(query.toLowerCase()))
-            .toList()
-          ..sort();
-    final next = '$resourceType/$newKey.json';
-    return stack([
-      heading('Resources'),
-      TextInput(
-        label: 'Filter by path',
-        value: query,
-        onChanged: (s) => setState(() => query = s),
-      ),
-      bar([
-        for (final name in files.take(60))
-          action(name, () => openResource(name)),
-      ]),
-      if (files.length > 60)
-        hint('Showing 60 of ${files.length}. Narrow the search to see more.'),
-      heading('New resource'),
-      bar([
-        for (final type in widget.schemas.types)
-          action(
-            type,
-            () => setState(() => resourceType = type),
-            primary: type == resourceType,
-            quiet: type != resourceType,
+              action('New resource', () => newResource()),
+              action('Pack references', () => navigateReferences()),
+              action('History', () => navigate('History')),
+              action('Export dimension', () => navigate('Export dimension')),
+              action('Projects', () => navigate('Projects')),
+            ]),
+            rule(),
+            group('Resources'),
+            for (final entry in index.byType.entries)
+              rowItem(
+                entry.key,
+                () {
+                  setState(() {
+                    browserQuery = '${entry.key}/';
+                    sideViews = false;
+                    showSide = true;
+                    mobileMenu = narrow;
+                  });
+                },
+                leading: fileIcon(entry.key),
+                trailing: label('${entry.value.length}', muted: true),
+              ),
+          ],
+          rule(),
+          heading('Project health'),
+          if (ready)
+            const Text(
+              'Local reference checks passed.',
+              color: TextColor.success,
+            ),
+          if (errors.isNotEmpty) ...[
+            for (final error in errors) Text(error, color: TextColor.error),
+            bar([action('Inspect references', navigateReferences)]),
+          ],
+          if (notes.isNotEmpty)
+            rowItem(
+              'Design observations (${notes.length})',
+              () => panel(
+                'Design observations',
+                (w, h) =>
+                    scroll(stack([for (final note in notes) hint(note)]), h),
+              ),
+              leading: ArcaneIcon.info(size: IconSize.sm),
+            ),
+          if (unused.isNotEmpty)
+            rowItem('Outside the dimension graph (${unused.length})', () {
+              pickValue('Outside the dimension graph', '', [
+                for (final p in unused) _Option(p, '', p),
+              ], openResource);
+            }, leading: ArcaneIcon.folderClosed(size: IconSize.sm)),
+          hint(
+            '${index.reachable.length} linked files. Minecraft ${widget.schemas.registry["version"]} reference catalog. Verify generation against the Iris and Minecraft versions you plan to use.',
           ),
-      ]),
-      TextInput(
-        label: 'Resource key',
-        value: newKey,
-        onChanged: (s) => setState(() => newKey = s),
+        ], gap: 8),
+        x: 18,
+        y: 16,
       ),
-      bar([
-        action(
-          'Create $resourceType',
-          newKey.split('/').every(identifier.hasMatch) &&
-                  !pack.files.containsKey(next)
-              ? () {
-                  final value = widget.schemas.initial(
-                    resourceType,
-                    widget.schemas.root(resourceType),
-                  );
-                  change(() => history!.edit(pack.write(next, value)));
-                  newKey = '';
-                  openResource(next);
-                }
-              : null,
-          primary: true,
-        ),
-        for (final ext in ['iob', 'png'])
-          action(
-            'Import .$ext',
-            identifier.hasMatch(newKey)
-                ? () => run(() async {
-                    final dest =
-                        '${ext == "png" ? "images" : "objects"}/$newKey.$ext';
-                    if (pack.files.containsKey(dest)) {
-                      throw StateError('Choose a new key');
-                    }
-                    final data = await host.pick(ext);
-                    if (data != null) {
-                      change(() => history!.edit(pack.write(dest, data)));
-                      newKey = '';
-                      openResource(dest);
-                    }
-                  })
-                : null,
-          ),
-      ]),
-    ]);
-  }
-
-  Widget editor() {
-    final back = action(
-      'All resources',
-      () => setState(() {
-        path = '';
-        query = '';
-      }),
+      h,
+      id: tab,
     );
-    final file = pack.files[path]!;
-    Json? root;
-    if (path.endsWith('.json')) {
-      try {
-        root = pack.read(path);
-      } on FormatException {
-        root = null;
-      }
-    }
-    if (root == null) {
-      return stack([
-        back,
-        heading(path),
-        if (path.startsWith('objects/') && path.endsWith('.iob')) lab(),
-        hint('${file.length} bytes'),
-        if (path.endsWith('.png')) Image.memory(file, alt: path, height: 320),
-        action(
-          'Save file',
-          () => run(() async {
-            await host.save(path.split('/').last, file);
-          }),
-        ),
-      ]);
-    }
-    final doc = root;
-    final type = path.split('/').first, schemas = widget.schemas;
-    Json schema = schemas.root(type);
-    dynamic value = doc;
-    for (final key in crumbs) {
-      value = value[key];
-      schema = schemas.resolve(
-        type,
-        (key is int ? schema['items'] : schema['properties']?[key]) ??
-            <String, dynamic>{},
-        value,
-      );
-    }
-    void commit(void Function() update) {
-      change(() {
-        update();
-        history!.edit(pack.write(path, doc));
-      });
-    }
+  }
 
-    void enter(dynamic key) => setState(() {
-      crumbs.add(key);
-      query = '';
-    });
-    String label(dynamic key) => key is int
-        ? 'Item ${key + 1}'
-        : advanced
-        ? '$key'
-        : '$key'.replaceAllMapped(
-            RegExp('[A-Z]'),
-            (m) => ' ${m[0]!.toLowerCase()}',
-          );
-    final available = <String, dynamic>{...?(schema['properties'] as Json?)};
-    final keys = value is List
-        ? List.generate(value.length, (i) => i)
-        : (value as Map).keys.toList();
-    return stack([
-      bar([
-        back,
-        action(path, () => openResource(path), primary: crumbs.isEmpty),
-        for (final (i, key) in crumbs.indexed)
-          action(
-            label(key),
-            () => setState(() {
-              crumbs.length = i + 1;
-              query = '';
-            }),
-            primary: i == crumbs.length - 1,
+  void navigateReferences() => showView('Pack references');
+
+  Widget versions(double w, double h) {
+    final history = this.history!;
+    final all = history.versions;
+    return scroll(
+      inset(
+        stack([
+          heading('Session history'),
+          hint(
+            'Select a revision to restore it. Editing an earlier revision replaces the later revisions.',
           ),
-      ]),
-      if (!advanced && crumbs.isEmpty && ['regions', 'biomes'].contains(type))
-        assistant(type),
-      if (crumbs.isEmpty && type == 'procedural') lab(recipe: doc),
-      if (crumbs.isEmpty && (pack.health.links[path]?.isNotEmpty ?? false))
-        bar([
-          hint('Uses'),
-          for (final target in pack.health.links[path]!)
-            action(
-              target,
-              pack.files.containsKey(target)
-                  ? () => openResource(target)
-                  : null,
-              quiet: true,
-            ),
-        ]),
-      if (keys.length + available.length > 10)
-        TextInput(
-          label: 'Find a setting',
-          value: query,
-          onChanged: (s) => setState(() => query = s),
-        ),
-      for (final key in keys.where(
-        (k) => '$k'.toLowerCase().contains(query.toLowerCase()),
-      ))
-        field(
-          label(key),
-          key,
-          value[key],
-          schemas.resolve(
-            type,
-            (key is int ? schema['items'] : available[key]) ??
-                <String, dynamic>{},
-            value[key],
-          ),
-          () => enter(key),
-          (v) => commit(() {
-            value[key] = v;
-            if (key == 'block' && available.containsKey('data')) {
-              if (state.isEmpty) {
-                value.remove('data');
-              } else {
-                value['data'] = Map<String, String>.of(state);
-              }
-            }
-          }),
-          key == 'block' && available.containsKey('data')
-              ? {
-                  if (value['data'] is Map)
-                    for (final e in (value['data'] as Map).entries)
-                      '${e.key}': '${e.value}',
-                }
-              : null,
-          () => commit(() {
-            if (key is int) {
-              value.removeAt(key);
-            } else {
-              value.remove(key);
-            }
-          }),
-        ),
-      if (value is List)
-        bar([
-          action(
-            'Add item',
-            () => commit(
-              () => value.add(
-                schemas.initial(type, schema['items'] ?? <String, dynamic>{}),
-              ),
-            ),
-            primary: true,
-          ),
-          if (value.isNotEmpty)
-            action(
-              'Duplicate last',
-              () => commit(() => value.add(jsonDecode(jsonEncode(value.last)))),
-            ),
-        ]),
-      if (value is Json && available.isNotEmpty) ...[
-        heading('Add setting'),
-        bar([
-          for (final entry in available.entries.where(
-            (e) =>
-                !value.containsKey(e.key) &&
-                e.key.toLowerCase().contains(query.toLowerCase()),
-          ))
-            action(
-              label(entry.key),
-              () => commit(() {
-                value[entry.key] = schemas.initial(type, entry.value);
-                query = '';
+          for (final (i, snapshot) in all.indexed.toList().reversed)
+            rowItem(
+              'Revision ${i + 1}',
+              () => change(() {
+                history.index = i;
+                crumbs.clear();
               }),
+              active: i == history.index,
+              trailing: i == 0
+                  ? hint('Opened project')
+                  : tool('Compare revision ${i + 1}', () {
+                      final before = all[i - 1];
+                      final changed = {
+                        ...snapshot.files.keys,
+                        ...before.files.keys,
+                      }.where((p) => snapshot.files[p] != before.files[p]);
+                      panel(
+                        'Revision $i to ${i + 1}',
+                        (w, h) => scroll(
+                          stack([
+                            for (final p in changed) ...[
+                              heading(p),
+                              if (p.endsWith('.json') &&
+                                  before.files.containsKey(p) &&
+                                  snapshot.files.containsKey(p))
+                                for (final text in compare(
+                                  before.read(p),
+                                  snapshot.read(p),
+                                  '',
+                                ))
+                                  label(text, mono: true, size: 12, wrap: true)
+                              else
+                                hint(
+                                  before.files.containsKey(p)
+                                      ? snapshot.files.containsKey(p)
+                                            ? 'Replaced'
+                                            : 'Removed'
+                                      : 'Added',
+                                ),
+                            ],
+                          ]),
+                          h,
+                        ),
+                      );
+                    }, icon: ArcaneIcon.gitCompare),
             ),
         ]),
-      ],
-    ]);
-  }
-
-  Widget field(
-    String label,
-    dynamic key,
-    dynamic value,
-    Json schema,
-    void Function() enter,
-    void Function(dynamic) write,
-    Map<String, String>? data,
-    void Function() remove,
-  ) {
-    final complex = value is Map || value is List;
-    final options = [
-      ...?schema['enum'] as List?,
-      for (final o in schema['oneOf'] ?? [])
-        if (o['const'] != null) o['const'],
-    ];
-    final description = (schema['description'] as String?)
-        ?.split('\n')
-        .elementAtOrNull(1);
-    final id = '$path/$crumbs/$key';
-    return Card(
-      fillWidth: true,
-      padding: const EdgeInsets.all(14),
-      child: stack([
-        bar([
-          if (complex)
-            action('$label  ·  ${value.length}', enter)
-          else if (value is bool)
-            Checkbox(label: label, value: value, onChanged: write)
-          else if (key == 'block' && value is String)
-            action(
-              '$label  ·  $value',
-              () => browse((s) => write('minecraft:$s'), value, data),
-            )
-          else if (options.isNotEmpty && options.length <= 12) ...[
-            Text(label),
-            for (final o in options)
-              action('$o', () => write(o), primary: o == value),
-          ] else
-            _Input(
-              key: ValueKey('$id=$value'),
-              label: label,
-              value: value,
-              schema: schema,
-              write: write,
-            ),
-          action('Remove', remove, quiet: true),
-        ]),
-        if (!advanced && description != null && description.isNotEmpty)
-          hint(description),
-      ], gap: 6),
+      ),
+      h,
+      id: 'history',
     );
   }
-}
 
-class _Input extends StatefulWidget {
-  final String label;
-  final dynamic value;
-  final Json schema;
-  final void Function(dynamic) write;
-  const _Input({
-    super.key,
-    required this.label,
-    required this.value,
-    required this.schema,
-    required this.write,
-  });
-  @override
-  State<_Input> createState() => _InputState();
-}
-
-class _InputState extends State<_Input> {
-  String? text, error;
-  void save() {
-    try {
-      final value = Schemas.parse(
-        text ?? '',
-        widget.schema['type'] ?? Schemas.kind(widget.value),
-        widget.schema,
-      );
-      widget.write(value);
-    } on FormatException catch (e) {
-      setState(() => error = e.message);
+  Iterable<String> compare(dynamic a, dynamic b, String trail) sync* {
+    if (a is Map && b is Map) {
+      for (final key in {...a.keys, ...b.keys}) {
+        yield* compare(a[key], b[key], '$trail / $key');
+      }
+    } else if (a is List && b is List) {
+      for (int i = 0; i < math.max(a.length, b.length); i++) {
+        yield* compare(
+          a.elementAtOrNull(i),
+          b.elementAtOrNull(i),
+          '$trail / ${i + 1}',
+        );
+      }
+    } else if (a != b) {
+      yield '$trail   ${summary(a)}  →  ${summary(b)}';
     }
   }
-
-  @override
-  Widget build(BuildContext context) => bar([
-    SizedBox(
-      width: 248,
-      child: TextInput(
-        label: widget.label,
-        value: text ?? '${widget.value}',
-        error: error,
-        onChanged: (v) => setState(() {
-          text = v;
-          error = null;
-        }),
-        onSubmitted: (_) => save(),
-      ),
-    ),
-    if (text != null) action('Set', save, primary: true),
-  ]);
 }

@@ -48,6 +48,8 @@ class Engine {
     MapRequest request, {
     Report? report,
   }) {
+    String encode(String? s) =>
+        s == null ? '-' : base64Url.encode(utf8.encode(s));
     final line = [
       'map',
       request.x,
@@ -59,6 +61,10 @@ class Engine {
       request.borders,
       request.water,
       request.display,
+      encode(request.region),
+      encode(request.highlight),
+      request.visibleWidth,
+      request.visibleHeight,
     ].join(' ');
     if (line.contains(RegExp(r'[\r\n]'))) {
       throw const FormatException('Invalid map layer');
@@ -70,15 +76,24 @@ class Engine {
       }
       final labels =
           jsonDecode(await File('$dir/labels.json').readAsString()) as List;
-      return WorldMap(request, bytes, ByteData.sublistView(data), {
-        for (final label in labels)
-          label['id']: MapSubject(
-            label['id'],
-            label['color'],
-            '${label["kind"] == "REGION" ? "regions" : "biomes"}/${label["key"]}.json',
-            label['name'] ?? label['key'],
-          ),
-      });
+      final List picks = jsonDecode(
+        await File('$dir/picks.json').readAsString(),
+      );
+      return WorldMap(
+        request,
+        bytes,
+        ByteData.sublistView(data),
+        {
+          for (final label in labels)
+            label['id']: MapSubject(
+              label['id'],
+              label['color'],
+              '${label["kind"] == "REGION" ? "regions" : "biomes"}/${label["key"]}.json',
+              label['name'] ?? label['key'],
+            ),
+        },
+        picks: [for (final section in picks) PickSection.from(section)],
+      );
     });
   }
 

@@ -14,14 +14,14 @@ tool/engine.sh
 (cd desktop && flutter pub get --offline --enforce-lockfile && dart analyze && dart run tool_check.dart)
 ```
 
-Open `web/build/index.html` with its sibling `assets.js` and `main.js`. No server is needed. On macOS, use Xcode and run `tool/macos.sh`. The script writes the local, ad hoc signed bundle path to `build/app-path`. For Flutter 3.47.9 it marks macOS window FFI structs as VM entry points in a build-only package copy to avoid a compiler snapshot failure. The installed SDK stays unchanged. The Java runtime targets the build machine's architecture. The Linux and Windows runner sources are unverified.
+Open `web/build/index.html` with its sibling `assets.js`, `main.js` and `packages/` folder. No server is needed. On macOS, use Xcode and run `tool/macos.sh`. The script writes the local, ad hoc signed bundle path to `build/app-path`. For Flutter 3.47.9 it marks macOS window FFI structs as VM entry points in a build-only package copy to avoid a compiler snapshot failure. The installed SDK stays unchanged. The Java runtime targets the build machine's architecture. The Linux and Windows runner sources are unverified.
 
 ```sh
 app=$(cat build/app-path)
 IRIS_STUDIO_CHECK=1 "$app/Contents/MacOS/iris_studio_desktop"
 ```
 
-The self-check launches the app, draws a frame, generates a chunk and loads an object gallery. The web check uses Node with Playwright and Chromium installed. Set `BROWSER` to a Chromium executable if Playwright has no matching installation. It opens the file URL offline and creates a test ZIP.
+The self-check launches the app, draws a frame, generates a chunk and loads an object gallery. Set `IRIS_STUDIO_CHECK=ui` for a disposable visual check, or `IRIS_STUDIO_CHECK=pack` with a pack ZIP on stdin. The app prints the temporary folder containing its captured frames. The web check uses Node with Playwright and Chromium installed. Set `BROWSER` to a Chromium executable if Playwright has no matching installation. It opens the file URL offline and creates a test ZIP.
 
 ```sh
 node tool/browser.cjs

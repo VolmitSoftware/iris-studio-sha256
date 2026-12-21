@@ -1,4 +1,7 @@
 import 'dart:typed_data';
+import 'dart:math' as math;
+
+import 'atlas.dart';
 
 import 'pack.dart';
 import 'preview.dart';
@@ -14,11 +17,17 @@ class PreviewCancelled implements Exception {
 /// Coordinates are in blocks for a map and chunks for an individual volume.
 class MapRequest {
   final String layer, display;
+  final String? region, highlight;
+  final double visibleWidth, visibleHeight;
   final int x, z, size;
   final double scale;
   final bool shading, borders, water;
   const MapRequest(
     this.layer, {
+    this.region,
+    this.highlight,
+    this.visibleWidth = 1,
+    this.visibleHeight = 1,
     this.x = 0,
     this.z = 0,
     this.size = 384,
@@ -36,18 +45,91 @@ class MapSubject {
   const MapSubject(this.id, this.color, this.path, this.name);
 }
 
+class PickBand {
+  final String key, name;
+  final int color;
+  final double weight, share;
+  const PickBand(this.key, this.name, this.color, this.weight, this.share);
+  factory PickBand.from(Json json) => PickBand(
+    json['key'],
+    json['name'] ?? json['key'],
+    json['color'],
+    json['weight'].toDouble(),
+    json['share'].toDouble(),
+  );
+}
+
+class PickChart {
+  final String title;
+  final List<int> counts;
+  final List<PickBand> bands;
+  final int samples;
+  const PickChart(this.title, this.counts, this.bands, this.samples);
+  factory PickChart.from(Json json) => PickChart(
+    json['title'],
+    List<int>.from(json['counts']),
+    [for (final row in json['rows']) PickBand.from(row)],
+    json['samples'],
+  );
+}
+
+class PickSection {
+  final String key, name;
+  final int color, samples;
+  final List<PickChart> charts;
+  const PickSection(this.key, this.name, this.color, this.samples, this.charts);
+  factory PickSection.from(Json json) => PickSection(
+    json['key'],
+    json['name'] ?? json['key'],
+    json['color'],
+    json['samples'],
+    [for (final chart in json['charts']) PickChart.from(chart)],
+  );
+}
+
+typedef Share = ({MapSubject subject, double fraction});
+
 class WorldMap {
   final MapRequest request;
   final Uint8List image;
   final ByteData labels;
   final Map<int, MapSubject> subjects;
   final bool exact;
+  final List<PickSection> picks;
+  late final shares = _measure();
+
+  /// Count only the visible portion of the centered, cropped tile.
+  /// Several Iris instances can share a load key (e.g. shore and land).
+  List<Share> _measure() {
+    final n = request.size;
+    final left = ((1 - request.visibleWidth) * n / 2).floor().clamp(0, n ~/ 2);
+    final top = ((1 - request.visibleHeight) * n / 2).floor().clamp(0, n ~/ 2);
+    final count = <String, int>{};
+    final byPath = <String, MapSubject>{};
+    final stride = math.max(1, n ~/ 512);
+    int total = 0;
+    for (var y = top; y < n - top; y += stride) {
+      for (var x = left; x < n - left; x += stride) {
+        final entry = at(x, y);
+        total++;
+        if (entry == null) continue;
+        byPath[entry.path] = entry;
+        count[entry.path] = (count[entry.path] ?? 0) + 1;
+      }
+    }
+    return <Share>[
+      for (final row in count.entries)
+        (subject: byPath[row.key]!, fraction: row.value / total),
+    ]..sort((a, b) => b.fraction.compareTo(a.fraction));
+  }
+
   WorldMap(
     this.request,
     this.image,
     this.labels,
     this.subjects, {
     this.exact = true,
+    this.picks = const [],
   });
 
   MapSubject? at(int x, int z) {
@@ -58,6 +140,9 @@ class WorldMap {
 }
 
 abstract class StudioHost {
+  bool Function(String key, bool command, bool shift)? onKey;
+  void Function()? onAppearance;
+  bool get systemDark => true;
   Future<Pack?> open({bool folder = false});
   Future<Uint8List?> pick(String extension);
   Future<bool> save(String name, Uint8List data);

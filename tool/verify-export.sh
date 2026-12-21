@@ -13,7 +13,10 @@ root = Path("test-valley")
 def read(name):
     return json.loads((root / (name + ".json")).read_text())
 dimension = read("dimensions/test-valley")
-assert dimension["name"] == "Renamed"
+assert dimension["name"] == "Renamed" and dimension["fullbright"]
+stair = read("biomes/dune")["layers"][0]["palette"][0]
+assert stair["block"] == "minecraft:oak_stairs"
+assert stair["data"] == {"facing":"east", "waterlogged":"false"}
 assert dimension["fluidHeight"] == 66 and dimension["hydrology"]["enabled"]
 assert "uplands" in dimension["regions"] and "halls" in dimension["caves"]
 assert read("biomes/starter")["generators"][0]["max"] == 48

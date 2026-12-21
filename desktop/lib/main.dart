@@ -1,10 +1,20 @@
+import 'dart:async';
 import 'dart:io';
+import 'dart:ui' show ImageByteFormat;
+
+import 'package:flutter/rendering.dart' show RenderRepaintBoundary;
+
 import 'dart:isolate';
 import 'dart:typed_data';
 
 import 'package:arcane_ui_flutter/arcane_ui_flutter.dart';
 import 'package:file_selector/file_selector.dart';
-import 'package:flutter/services.dart' show rootBundle;
+import 'package:flutter/services.dart'
+    show rootBundle, HardwareKeyboard, KeyDownEvent;
+import 'package:iris_studio/surface.dart';
+
+import 'surface.dart';
+
 import 'package:flutter/widgets.dart';
 import 'package:iris_studio/atlas.dart';
 import 'package:iris_studio/creation.dart';
@@ -27,39 +37,97 @@ Future<void> main() async {
     await bytes('schemas.zip'),
     await bytes('registry.zip'),
   );
-  final host = Desktop(await getApplicationSupportDirectory());
-  final checking = Platform.environment['IRIS_STUDIO_CHECK'] == '1';
+  final check = Platform.environment['IRIS_STUDIO_CHECK'];
+  final checking = const ['1', 'ui', 'pack'].contains(check);
+  final host = checking
+      ? _CheckedDesktop(await Directory.systemTemp.createTemp('studio-check-'))
+      : Desktop(await getApplicationSupportDirectory());
   if (checking) {
     FlutterError.onError = (details) {
-      stderr.writeln(details.exceptionAsString());
+      stderr.writeln(details);
+      stderr.writeln(details.stack);
       exit(1);
     };
   }
-  runApp(ArcaneApp(child: Studio(atlas, schemas, host)));
+  final slots = nativeSlots()..register(surfaceSlot, desktopSurface);
+  WidgetsBinding.instance.addObserver(host);
+  HardwareKeyboard.instance.addHandler((event) {
+    if (event is! KeyDownEvent) return false;
+    final key = event.logicalKey.keyLabel.toUpperCase();
+    final context = FocusManager.instance.primaryFocus?.context;
+    if (key != 'ESCAPE' &&
+        (context?.widget is EditableText ||
+            context?.findAncestorWidgetOfExactType<EditableText>() != null)) {
+      return false;
+    }
+    final keyboard = HardwareKeyboard.instance;
+    return host.onKey?.call(
+          key,
+          keyboard.isMetaPressed || keyboard.isControlPressed,
+          keyboard.isShiftPressed,
+        ) ??
+        false;
+  });
+  final capture = GlobalKey();
+  final visual = check == 'ui' || check == 'pack';
+  final sample = checking
+      ? (Creation(Foundation.overworld)
+              ..key = 'smoke'
+              ..name = 'Smoke test'
+              ..trees = true)
+            .build()
+      : null;
+  final initial = check == 'pack'
+      ? Pack.unzip(
+          (await stdin.fold(
+            BytesBuilder(copy: false),
+            (b, data) => b..add(data),
+          )).takeBytes(),
+        )
+      : visual
+      ? sample
+      : null;
+  final app = ArcaneApp(
+    slots: slots,
+    child: Studio(atlas, schemas, host, initialPack: initial),
+  );
+  runApp(visual ? RepaintBoundary(key: capture, child: app) : app);
   if (checking) {
     await WidgetsBinding.instance.endOfFrame;
     try {
-      final sample =
-          (Creation(Foundation.overworld)
-                ..key = 'smoke'
-                ..name = 'Smoke test'
-                ..trees = true)
-              .build();
-      final chunk = await host.generate(sample, 1337, 0, 0);
+      if (visual) {
+        await (host as _CheckedDesktop).frames(capture);
+        await host.engine.close();
+        exit(0);
+      }
+      final chunk = await host.generate(sample!, 1337, 0, 0);
       final models = await host.models(sample, 'procedural/trees/canopy');
       stdout.writeln(
         'Iris Studio: ${atlas.blocks.length} blocks, ${schemas.types.length} schemas, ${models.length} variants, ${chunk.height} levels',
       );
       await host.engine.close();
+      await host.support.delete(recursive: true);
       exit(0);
-    } catch (e) {
-      stderr.writeln(e);
+    } catch (e, stack) {
+      stderr.writeln('$e\n$stack');
+      await host.engine.close();
       exit(1);
     }
   }
 }
 
-class Desktop extends StudioHost {
+class Desktop extends StudioHost with WidgetsBindingObserver {
+  @override
+  bool get systemDark =>
+      WidgetsBinding.instance.platformDispatcher.platformBrightness ==
+      Brightness.dark;
+  @override
+  void didChangePlatformBrightness() => onAppearance?.call();
+  @override
+  void didChangeAppLifecycleState(AppLifecycleState state) {
+    if (state == AppLifecycleState.detached) engine.cancel();
+  }
+
   final Directory support;
   Desktop(this.support);
   final engine = Engine(
@@ -183,5 +251,58 @@ class Desktop extends StudioHost {
     final temp = File('${support.path}/$key.tmp');
     await temp.writeAsString(value, flush: true);
     await temp.rename('${support.path}/$key');
+  }
+}
+
+// A packaged check uses a disposable support directory, including for themes.
+// Input arrives over stdin so a sandboxed check needs no file-picker grants.
+class _CheckedDesktop extends Desktop {
+  _CheckedDesktop(super.support);
+  final ready = Completer<WorldMap>();
+
+  @override
+  Future<WorldMap> map(
+    Pack pack,
+    int seed,
+    MapRequest request, {
+    Report? report,
+  }) async {
+    try {
+      final result = await super.map(pack, seed, request, report: report);
+      if (!ready.isCompleted) ready.complete(result);
+      return result;
+    } catch (e, stack) {
+      if (!ready.isCompleted) ready.completeError(e, stack);
+      rethrow;
+    }
+  }
+
+  Future<void> frames(GlobalKey capture) async {
+    Future<void> saveFrame(String name) async {
+      await Future<void>.delayed(const Duration(milliseconds: 420));
+      await WidgetsBinding.instance.endOfFrame;
+      final boundary =
+          capture.currentContext!.findRenderObject() as RenderRepaintBoundary;
+      final image = await boundary.toImage();
+      final bytes = await image.toByteData(format: ImageByteFormat.png);
+      image.dispose();
+      await File('${support.path}/$name.png')
+          .writeAsBytes(bytes!.buffer.asUint8List());
+      stdout.writeln('Captured $name');
+    }
+
+    stdout.writeln('Frames in ${support.path}');
+    final map = await ready.future.timeout(const Duration(minutes: 6));
+    if (map.subjects.isEmpty) throw StateError('No biome labels');
+    await saveFrame('biomes');
+    onKey!('E', true, false);
+    await saveFrame('settings');
+    onKey!('S', true, false);
+    await saveFrame('export');
+    onKey!('/', false, false);
+    await saveFrame('shortcuts');
+    onKey!('ESCAPE', false, false);
+    onKey!('F5', false, false);
+    await saveFrame('references');
   }
 }

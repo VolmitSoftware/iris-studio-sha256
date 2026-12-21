@@ -90,12 +90,12 @@ BEGIN
         BLOCK "040904e4"
         BEGIN
             VALUE "CompanyName", "com.volmitsoftware" "\0"
-            VALUE "FileDescription", "iris_studio_desktop" "\0"
+            VALUE "FileDescription", "Iris Studio" "\0"
             VALUE "FileVersion", VERSION_AS_STRING "\0"
-            VALUE "InternalName", "iris_studio_desktop" "\0"
+            VALUE "InternalName", "Iris Studio" "\0"
             VALUE "LegalCopyright", "Copyright (C) 2026 com.volmitsoftware. All rights reserved." "\0"
             VALUE "OriginalFilename", "iris_studio_desktop.exe" "\0"
-            VALUE "ProductName", "iris_studio_desktop" "\0"
+            VALUE "ProductName", "Iris Studio" "\0"
             VALUE "ProductVersion", VERSION_AS_STRING "\0"
         END
     END

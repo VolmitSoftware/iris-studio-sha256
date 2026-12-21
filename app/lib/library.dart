@@ -1,0 +1,403 @@
+part of 'studio.dart';
+
+extension _Library on _Studio {
+  void openProject(bool folder) => run(() async {
+    final input = await host.open(folder: folder);
+    if (input != null) load(input);
+  });
+  Widget welcome(double w, double h) {
+    final side = w >= 800 ? 270.0 : 0.0;
+    final chosen = Foundation.values[templateIndex];
+    final recentList = stack([
+      group('Projects'),
+      rowItem(
+        'Create dimension',
+        () => start(Foundation.blank),
+        leading: ArcaneIcon.plus(size: IconSize.sm),
+      ),
+      rowItem(
+        'Open folder',
+        busy ? null : () => openProject(true),
+        leading: ArcaneIcon.folderOpen(size: IconSize.sm),
+      ),
+      rowItem(
+        'Open ZIP',
+        busy ? null : () => openProject(false),
+        leading: ArcaneIcon.archive(size: IconSize.sm),
+      ),
+      rowItem('Browse blocks', () => browse((_) {}), leading: art('palettes')),
+      rule(),
+      group('Recent projects'),
+      if (recent.isEmpty)
+        inset(
+          hint('Open or create a dimension to keep a draft on this device.'),
+        ),
+      for (final e in recent.entries.toList().reversed)
+        Row(
+          children: [
+            Expanded(
+              child: _Press(
+                e.value,
+                busy
+                    ? null
+                    : () => run(() async {
+                        await saving;
+                        load(await host.loadDraft(e.key), e.key);
+                      }),
+                fill: true,
+                height: 48,
+                child: stack([
+                  label(e.value.split('  ·  ').first),
+                  label(e.value.split('  ·  ').last, muted: true, size: 11),
+                ], gap: 2),
+              ),
+            ),
+            tool(
+              'Duplicate ${e.value.split('  ·  ').first}',
+              busy
+                  ? null
+                  : () => run(() async {
+                      await saving;
+                      load(await host.loadDraft(e.key));
+                    }),
+              icon: ArcaneIcon.copy,
+            ),
+          ],
+        ),
+    ], gap: 2);
+    final templates = stack([
+      group('Start from a template'),
+      for (final (i, type) in Foundation.values.indexed)
+        _Press(
+          type.title,
+          () => setState(() => templateIndex = i),
+          fill: true,
+          height: 49,
+          active: templateIndex == i,
+          child: Row(
+            spacing: 9,
+            children: [
+              blockIcon(type.surface, 34),
+              Expanded(
+                child: stack([
+                  label(type.title, bold: templateIndex == i),
+                  label(
+                    type == Foundation.blank
+                        ? 'Four starter resources'
+                        : '${type.low} to ${type.high} above sea level',
+                    size: 11,
+                    muted: true,
+                  ),
+                ], gap: 1),
+              ),
+            ],
+          ),
+        ),
+    ], gap: 2);
+    final draft = Creation(chosen);
+    final preview = stack([
+      Row(
+        children: [
+          art('world-3d'),
+          const SizedBox(width: 9),
+          heading(chosen.title),
+        ],
+      ),
+      Image.memory(
+        thumbnails.putIfAbsent(chosen, () => landscape.diagram(draft)),
+        alt: '${chosen.title} terrain sketch',
+        height: (h * .52).clamp(190, 520),
+        fillWidth: true,
+      ),
+      label(
+        'Surface    ${words(draft.surface)}  ·  ${words(draft.rock)}',
+        size: 13,
+        wrap: true,
+      ),
+      hint(
+        'Terrain sketch   /   Y ${draft.floor} to ${draft.ceiling - 1}   /   Sea Y ${draft.sea}',
+      ),
+      bar([action('Use ${chosen.title}', () => start(chosen), primary: true)]),
+    ]);
+    return Row(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        if (side > 0)
+          SizedBox(
+            width: side,
+            height: h,
+            child: inset(
+              island(scroll(inset(recentList, x: 5, y: 0), h - 20)),
+              x: 6,
+              y: 6,
+            ),
+          ),
+        Expanded(
+          child: scroll(
+            inset(
+              stack([
+                if (side == 0) recentList,
+                if (w >= 930)
+                  Row(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    spacing: 22,
+                    children: [
+                      SizedBox(width: 238, child: templates),
+                      Expanded(child: island(inset(preview, x: 16, y: 12))),
+                    ],
+                  )
+                else ...[
+                  templates,
+                  preview,
+                ],
+              ]),
+              x: 16,
+              y: 12,
+            ),
+            h,
+            id: 'home',
+          ),
+        ),
+      ],
+    );
+  }
+
+  String normalizeBlock(String value) =>
+      value.split('[').first.replaceFirst('minecraft:', '');
+  Map<String, String> inlineStates(String key) {
+    if (!key.contains('[')) return {};
+    return {
+      for (final pair in key.split('[').last.replaceAll(']', '').split(','))
+        if (pair.contains('=')) pair.split('=').first: pair.split('=').last,
+    };
+  }
+
+  String stateSuffix(Map<String, String> properties) => properties.isEmpty
+      ? ''
+      : '[${properties.entries.map((p) => "${p.key}=${p.value}").join(",")}]';
+  Widget blockIcon(String key, double size, [Map<String, String>? data]) {
+    final id = normalizeBlock(key);
+    if (!widget.atlas.blocks.contains(id)) {
+      return SizedBox(
+        width: size,
+        height: size,
+        child: Center(child: ArcaneIcon.box(size: IconSize.sm)),
+      );
+    }
+    return Image.memory(
+      widget.atlas.icon(id, data ?? inlineStates(key)),
+      alt: id,
+      width: size,
+      height: size,
+    );
+  }
+
+  void inspectBlock(String key) {
+    browse((_) {}, key, inlineStates(key));
+    choose = null;
+    inspecting = true;
+    choose = (_) {};
+  }
+
+  Widget blocks(double w, double h) {
+    final catalog = <String>{
+      ...widget.atlas.blocks,
+      ...?widget.schemas.registry['blocks']?.keys.cast<String>(),
+      if (history != null)
+        for (final path in index.targets('blocks')) loadKey(path),
+      selectedBlock,
+    }.toList()..sort();
+    final search = blockQuery
+        .toLowerCase()
+        .replaceAll(' ', '_')
+        .replaceFirst('minecraft:', '');
+    final matches = catalog
+        .where((s) => s.toLowerCase().contains(search))
+        .toList();
+    final props = widget.schemas.states(selectedBlock, widget.atlas);
+    final browseOnly = inspecting || draft == null && history == null;
+    void back() => setState(() {
+      inspecting = false;
+      choose = null;
+      message = '';
+    });
+    final side = w >= 800 ? 306.0 : 0.0;
+    final width = w - side;
+    final count = math.max(1, ((width - 38) / 113).floor());
+    final size = (width - 40 - (count - 1) * 6) / count;
+    final selection = stack([
+      Row(
+        spacing: 8,
+        children: [
+          blockIcon(selectedBlock, 68, state),
+          Expanded(
+            child: stack([
+              label(words(selectedBlock), bold: true, wrap: true),
+              label(
+                '$selectedBlock${stateSuffix(state)}',
+                mono: true,
+                muted: true,
+                size: 11,
+                wrap: true,
+                selectable: true,
+              ),
+            ], gap: 5),
+          ),
+        ],
+      ),
+      if (!browseOnly)
+        bar([
+          action('Use block', () {
+            final callback = choose!;
+            back();
+            callback(selectedBlock);
+          }, primary: true),
+          if (state.isNotEmpty)
+            action('Reset states', () => setState(state.clear)),
+        ]),
+      if (!widget.atlas.blocks.contains(selectedBlock))
+        hint('No visible model in VolmitAtlas for this block.'),
+      if (editState) ...[
+        group('Block states'),
+        if (props.isEmpty && state.isEmpty)
+          hint('This block has no listed states.'),
+        for (final key in {...props.keys, ...state.keys})
+          stack([
+            label(key, bold: true, mono: true, size: 12),
+            bar([
+              for (final value in <String>{
+                'Default',
+                ...?props[key],
+                if (state[key] != null) state[key]!,
+              })
+                tool(
+                  value,
+                  () => setState(() {
+                    if (value == 'Default') {
+                      state.remove(key);
+                    } else {
+                      state[key] = value;
+                    }
+                  }),
+                  active: (state[key] ?? 'Default') == value,
+                  padding: 6,
+                  height: 24,
+                ),
+            ], gap: 2),
+          ], gap: 4),
+        if (history != null && !browseOnly) ...[
+          group('Custom state'),
+          TextInput(
+            label: 'State name',
+            size: ComponentSize.sm,
+            value: customState,
+            onChanged: (s) => setState(() => customState = s),
+          ),
+          TextInput(
+            label: 'State value',
+            size: ComponentSize.sm,
+            value: customValue,
+            onChanged: (s) => setState(() => customValue = s),
+          ),
+          bar([
+            action(
+              'Set state',
+              customState.isEmpty || customValue.isEmpty
+                  ? null
+                  : () => setState(() {
+                      state[customState] = customValue;
+                      customValue = customState = '';
+                    }),
+            ),
+          ]),
+        ],
+      ],
+    ]);
+    const pageSize = 48;
+    final top = bar([
+      tool('Back', back),
+      heading('VolmitAtlas'),
+      label('${matches.length} blocks', size: 12, muted: true),
+    ]);
+    final results = stack([
+      top,
+      TextInput(
+        label: 'Find a block',
+        autofocus: true,
+        value: blockQuery,
+        size: ComponentSize.sm,
+        onChanged: (v) => setState(() {
+          blockQuery = v;
+          page = 0;
+        }),
+      ),
+      if (matches.isEmpty) hint('No bundled block matches this search.'),
+      if (history != null &&
+          !browseOnly &&
+          RegExp(r'^[a-z0-9_.-]+:[a-z0-9_./-]+$').hasMatch(blockQuery) &&
+          !catalog.contains(search))
+        bar([
+          action(
+            'Select $blockQuery',
+            () => setState(() {
+              selectedBlock = blockQuery;
+              state.clear();
+            }),
+          ),
+        ]),
+      if (side == 0) selection,
+      if (matches.length > pageSize)
+        bar([
+          tool('Previous', page == 0 ? null : () => setState(() => page--)),
+          hint('${page + 1} / ${(matches.length / pageSize).ceil()}'),
+          tool(
+            'Next',
+            (page + 1) * pageSize >= matches.length
+                ? null
+                : () => setState(() => page++),
+          ),
+        ]),
+      bar([
+        for (final id in matches.skip(page * pageSize).take(pageSize))
+          SizedBox(
+            width: size,
+            child: _Press(
+              id,
+              () => setState(() {
+                if (selectedBlock != id) state.clear();
+                selectedBlock = id;
+              }),
+              active: selectedBlock == id,
+              fill: true,
+              padding: 3,
+              height: 99,
+              child: stack([
+                Center(child: blockIcon(id, 50)),
+                Text(
+                  id.replaceAll('_', ' '),
+                  textAlign: TextAlign.center,
+                  size: FontSize.sm,
+                  maxLines: 2,
+                  overflow: TextOverflow.ellipsis,
+                  selectable: false,
+                ),
+              ], gap: 2),
+            ),
+          ),
+      ]),
+    ]);
+    return Row(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        Expanded(
+          child: scroll(inset(results, x: 14, y: 10), h, id: 'blocks-$page'),
+        ),
+        if (side > 0)
+          SizedBox(
+            width: side,
+            child: inset(island(scroll(inset(selection), h - 20)), x: 6, y: 6),
+          ),
+      ],
+    );
+  }
+}

@@ -13,3 +13,4 @@ cp web/index.html build/
   base64 < ../app/lib/assets/schemas.zip | tr -d '\r\n'
   printf '";\n'
 } >build/assets.js
+../tool/web-fonts.sh

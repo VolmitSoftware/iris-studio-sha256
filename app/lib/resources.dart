@@ -187,6 +187,34 @@ class ResourceIndex {
   final reachable = <String>{};
   final unrecognized = <String, Set<String>>{};
   final List<String> files;
+  late final Map<String, List<String>> children = _tree();
+  Map<String, List<String>> _tree() {
+    final tree = <String, Set<String>>{};
+    for (final path in files) {
+      var parent = '';
+      for (final name in path.split('/')) {
+        final child = parent.isEmpty ? name : '$parent/$name';
+        tree.putIfAbsent(parent, () => {}).add(child);
+        parent = child;
+      }
+    }
+    return {
+      for (final e in tree.entries)
+        e.key: e.value.toList()
+          ..sort((a, b) {
+            final aFolder = tree.containsKey(a), bFolder = tree.containsKey(b);
+            if (a.startsWith('.') != b.startsWith('.')) {
+              return a.startsWith('.') ? 1 : -1;
+            }
+            return aFolder == bFolder
+                ? a.compareTo(b)
+                : aFolder
+                ? -1
+                : 1;
+          }),
+    };
+  }
+
   ResourceIndex(this.pack, PackInspector inspector)
     : files = pack.files.keys.toList()..sort() {
     for (final path in files) {

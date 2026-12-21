@@ -1,6 +1,7 @@
 package art.arcane.iris.probe;
 
 import art.arcane.iris.generation.runtime.Engine;
+import art.arcane.iris.studio.map.StudioPicks;
 import art.arcane.iris.studio.map.components.MapLabels;
 import art.arcane.iris.studio.map.components.MapLayer;
 import art.arcane.iris.studio.map.components.MapStyle;
@@ -30,6 +31,14 @@ public final class StudioPreview {
     private final long seed;
     private final Engine engine;
     private final MapTileRenderer renderer;
+
+    private record TileKey(int x, int z, double step, int size, MapLayer layer) {}
+    private TileKey last;
+    private MapTile cached;
+    private String measurements;
+    private static String value(String token) {
+        return token.equals("-") ? null : new String(java.util.Base64.getUrlDecoder().decode(token), StandardCharsets.UTF_8);
+    }
 
     private StudioPreview(Engine engine, String dimension, long seed) {
         this.dimension = dimension;
@@ -99,11 +108,34 @@ public final class StudioPreview {
         int size = Integer.parseInt(args[5]);
         if (size < 1 || size > 2048) throw new IllegalArgumentException("Invalid map dimensions");
         boolean shade = Boolean.parseBoolean(args[6]);
-        var layer = new MapLayer(type, null, PickDisplay.valueOf(args[9]), Boolean.parseBoolean(args[8]));
+        String region = args.length > 10 ? value(args[10]) : null;
+        String highlight = args.length > 11 ? value(args[11]) : null;
+        var layer = region == null
+                ? new MapLayer(type, null, PickDisplay.valueOf(args[9]), Boolean.parseBoolean(args[8]))
+                : MapLayer.regionPreview(region, PickDisplay.valueOf(args[9]));
         var style = new MapStyle(shade, Boolean.parseBoolean(args[7]), null, renderer.defaultHeightRange());
-        progress("Sampling " + size + " × " + size + " map");
-        MapTile tile = renderer.renderTile(x - size * step / 2, z - size * step / 2,
-                step, size, layer, shade, () -> false);
+        if (highlight != null) {
+            String key = highlight.substring(highlight.indexOf('/') + 1, highlight.lastIndexOf('.'));
+            var kind = highlight.startsWith("regions/") ? MapLabels.Kind.REGION : MapLabels.Kind.BIOME;
+            style = style.withHighlight(new MapStyle.Highlight(kind, key, key));
+        }
+        var query = new TileKey(x, z, step, size, layer);
+        if (!query.equals(last) || cached == null || (shade && !cached.hasHeights())) {
+            progress("Sampling " + size + " × " + size + " map");
+            cached = renderer.renderTile(x - size * step / 2, z - size * step / 2,
+                    step, size, layer, true, () -> false);
+            last = query;
+            measurements = null;
+        }
+        MapTile tile = cached;
+        double width = size * step * (args.length > 12 ? Double.parseDouble(args[12]) : 1);
+        double height = size * step * (args.length > 13 ? Double.parseDouble(args[13]) : 1);
+        String area = width + "/" + height;
+        if (!area.equals(measurements)) {
+            if (layer.type().drawsPickNoise()) progress("Measuring noise and picks");
+            Files.writeString(Path.of("picks.json"), JSON.toJson(StudioPicks.measure(engine, layer, x, z, width, height)));
+            measurements = area;
+        }
         progress("Drawing " + type.name().toLowerCase().replace('_', ' '));
         BufferedImage image = tile.image(style);
         Map<Short, Subject> labels = new LinkedHashMap<>();
@@ -115,7 +147,7 @@ public final class StudioPreview {
                     if (id != MapLabels.NONE && !labels.containsKey(id)) {
                         var label = tile.labels().label(id);
                         labels.put(id, new Subject(id, label.kind().name(), label.key(), label.name(),
-                                renderer.legendColor(label, type) & 0xffffff));
+                                renderer.legendColor(label, layer.type()) & 0xffffff));
                     }
                 }
             }

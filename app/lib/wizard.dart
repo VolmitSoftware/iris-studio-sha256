@@ -78,7 +78,7 @@ extension _Wizard on _Studio {
     ]);
   }
 
-  Widget wizard(double width) {
+  Widget wizard(double width, double height) {
     final d = draft!;
     final errors = [...d.errors, for (final field in invalid) 'Check $field'];
     final ready = errors.isEmpty;
@@ -378,34 +378,72 @@ extension _Wizard on _Studio {
           ),
       ]),
     ]);
-    return stack([
-      bar([
-        action('Cancel', () => setState(() => draft = null)),
-        title('New dimension'),
-      ]),
-      bar([
-        for (final (i, name) in _steps.indexed)
-          action(
-            name,
-            () => setState(() => step = i),
-            primary: i == step,
-            quiet: i != step,
+    final wide = width >= 800;
+    final steps = stack([
+      group('Dimension'),
+      for (final (i, name) in _steps.indexed)
+        rowItem(
+          name,
+          () => setState(() => step = i),
+          leading: keycap('${i + 1}'),
+          active: i == step,
+        ),
+      rule(),
+      rowItem(
+        'Cancel',
+        () => setState(() => draft = null),
+        leading: ArcaneIcon.x(size: IconSize.sm),
+      ),
+    ], gap: 2);
+    return Row(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        if (wide)
+          SizedBox(
+            width: 232,
+            height: height,
+            child: inset(island(scroll(steps, height - 20)), x: 6, y: 6),
           ),
-      ]),
-      if (width > 800)
-        Row(
-          crossAxisAlignment: CrossAxisAlignment.start,
-          spacing: 36,
-          children: [
-            Expanded(child: fields),
-            SizedBox(width: 360, child: preview),
-          ],
-        )
-      else ...[
-        fields,
-        preview,
+        Expanded(
+          child: scroll(
+            inset(
+              stack([
+                if (!wide)
+                  bar([
+                    tool('Cancel', () => setState(() => draft = null)),
+                    for (final (i, name) in _steps.indexed)
+                      tool(
+                        name,
+                        () => setState(() => step = i),
+                        active: i == step,
+                      ),
+                  ]),
+                if (width >= 1020)
+                  Row(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    spacing: 22,
+                    children: [
+                      Expanded(child: fields),
+                      SizedBox(
+                        width: math.min(408, width * .30),
+                        child: island(inset(preview, x: 14, y: 12)),
+                      ),
+                    ],
+                  )
+                else ...[
+                  fields,
+                  preview,
+                ],
+              ]),
+              x: 18,
+              y: 14,
+            ),
+            height,
+            id: 'step-$step',
+          ),
+        ),
       ],
-    ], gap: 24);
+    );
   }
 
   String slug(String text) =>

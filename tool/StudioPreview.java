@@ -1,6 +1,10 @@
 package art.arcane.iris.probe;
 
 import art.arcane.iris.generation.runtime.Engine;
+import art.arcane.iris.pack.value.IrisDirection;
+import art.arcane.iris.pack.value.IrisPosition;
+import art.arcane.iris.structure.graph.StructureGraphCatalog;
+import art.arcane.iris.structure.placement.StructureAssembler;
 import art.arcane.iris.generation.mantle.CavePreview;
 import art.arcane.iris.generation.noise.IrisGeneratorStyle;
 import art.arcane.volmlib.util.math.RNG;
@@ -90,6 +94,7 @@ public final class StudioPreview {
                         case "map" -> preview.map(x, z, request);
                         case "noise" -> preview.noise(x, z, request);
                         case "cave" -> preview.cave(x, z, request);
+                        case "assemble" -> preview.assemble(value(request[3]), Long.parseLong(request[4]));
                         default -> throw new IllegalArgumentException("Unknown preview operation");
                     }
                     for (var issue : RealPackProbeSupport.drainReported()) {
@@ -112,6 +117,28 @@ public final class StudioPreview {
         var header = new ChunkDump.Header(dimension, seed, engine.getMinHeight(), chunk.height());
         try (var writer = new ChunkDump.Writer(RESULT, header)) {
             writer.write(ChunkDump.capture(x, z, chunk.blocks(), chunk.biomes(), chunk.height()));
+        }
+    }
+
+    private void assemble(String key, long assemblySeed) throws Exception {
+        progress("Compiling " + key);
+        try (var lease = engine.acquireGenerationLease("studio_replay")) {
+            var data = engine.getData();
+            var structure = data.getStructureLoader().load(key, false);
+            if (structure == null) throw new IllegalArgumentException("Missing structure " + key);
+            var graph = StructureGraphCatalog.compile(data, structure);
+            progress("Assembling " + key);
+            var replay = StructureAssembler.replay(graph, assemblySeed);
+            // The public replay contains bounds, not rotations. Resolve the same
+            // seed through the placement API to get the exact model transforms.
+            var layout = StructureAssembler.forCompilation(graph, new IrisPosition(0, 0, 0))
+                    .assemble(new RNG(assemblySeed));
+            var transforms = layout.pieces().stream().map(piece -> Map.of(
+                    "x", piece.getX(), "y", piece.getY(), "z", piece.getZ(),
+                    "north", piece.getRotation().rotate(IrisDirection.NORTH_NEGATIVE_Z).name(),
+                    "object", piece.getPiece().getObject())).toList();
+            Files.writeString(RESULT, JSON.toJson(Map.of("replay", replay,
+                    "transforms", transforms, "diagnostics", graph.getDiagnostics())));
         }
     }
 

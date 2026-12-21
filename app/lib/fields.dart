@@ -523,3 +523,15 @@ extension _FieldGroups on _Fields {
     ], gap: 3);
   }
 }
+
+extension _RegisteredChoices on _Fields {
+  Widget options(String key, String fallback, {String? title}) {
+    final spec = schema(key);
+    final values = spec['enum'];
+    final choices = values is List
+        ? values.whereType<String>().toList()
+        : app.widget.schemas.registryValues(spec);
+    if (choices.isEmpty) return text(key, title: title, fallback: fallback);
+    return choice(key, fallback, choices, title: title);
+  }
+}

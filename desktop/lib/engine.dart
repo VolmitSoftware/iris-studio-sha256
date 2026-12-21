@@ -4,6 +4,7 @@ import 'dart:io';
 import 'dart:typed_data';
 
 import 'package:iris_studio/host.dart';
+import 'package:iris_studio/atlas.dart';
 import 'package:iris_studio/pack.dart';
 import 'package:iris_studio/preview.dart';
 import 'package:iris_studio/caves.dart';
@@ -146,6 +147,23 @@ class Engine {
         picks: [for (final section in picks) PickSection.from(section)],
       );
     });
+  }
+
+  Future<Json> assemble(
+    Pack pack,
+    int seed,
+    String path,
+    int layoutSeed, {
+    Report? report,
+  }) {
+    final key = base64Url.encode(utf8.encode(loadKey(path)));
+    return _request(
+      pack,
+      seed,
+      'assemble 0 0 $key $layoutSeed',
+      report,
+      (dir, bytes) async => jsonDecode(utf8.decode(bytes)) as Json,
+    );
   }
 
   Future<CaveVolume> cave(

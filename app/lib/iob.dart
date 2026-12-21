@@ -102,3 +102,63 @@ class FixedObject {
     return FixedObject._(width, height, depth, tiles, model);
   }
 }
+
+/// Writes newly constructed template geometry. Imported objects always retain
+/// their original bytes, including any block entities this writer cannot emit.
+Uint8List encodeFixedObject(
+  int width,
+  int height,
+  int depth,
+  Iterable<Voxel> cells,
+) {
+  final w = BytesBuilder(copy: false);
+  void short(int value) {
+    if (value < -32768 || value > 32767) {
+      throw const FormatException('Coordinate or palette is too large.');
+    }
+    w.add((ByteData(2)..setInt16(0, value)).buffer.asUint8List());
+  }
+
+  void number(int value) =>
+      w.add((ByteData(4)..setInt32(0, value)).buffer.asUint8List());
+  void text(String value) {
+    final bytes = ascii.encode(value);
+    short(bytes.length);
+    w.add(bytes);
+  }
+
+  if ([width, height, depth].any((i) => i < 1 || i > 65535)) {
+    throw const FormatException('Invalid object dimensions');
+  }
+  final palette = <String, int>{};
+  final coords = <(int, int, int)>{};
+  final data = cells.toList();
+  for (final v in data) {
+    final x = v.x + width ~/ 2, y = v.y + height ~/ 2, z = v.z + depth ~/ 2;
+    if (x < 0 ||
+        x >= width ||
+        y < 0 ||
+        y >= height ||
+        z < 0 ||
+        z >= depth ||
+        !coords.add((x, y, z))) {
+      throw const FormatException('Repeated or out-of-bounds object cell');
+    }
+    palette.putIfAbsent(v.block, () => palette.length);
+  }
+  number(width);
+  number(height);
+  number(depth);
+  text('Iris V2 IOB;');
+  short(palette.length);
+  palette.keys.forEach(text);
+  number(data.length);
+  for (final v in data) {
+    short(v.x);
+    short(v.y);
+    short(v.z);
+    short(palette[v.block]!);
+  }
+  number(0);
+  return w.takeBytes();
+}

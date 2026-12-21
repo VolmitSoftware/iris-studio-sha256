@@ -117,6 +117,28 @@ extension _Design on _Studio {
     });
     final files = toolFiles;
     if (files.isNotEmpty) {
+      if (name == 'Jigsaw connections' && previous.startsWith('structures/')) {
+        final graph = jigUI.prepare(pack, previous);
+        final pool = graph.doc(previous)?['startPool'];
+        final linked = pool is String
+            ? graph
+                  .closure(pool)
+                  .where(
+                    (f) =>
+                        f.startsWith('jigsaw-pieces/') &&
+                        pack.files.containsKey(f),
+                  )
+                  .firstOrNull
+            : null;
+        selectToolFile(linked ?? files.first);
+        return;
+      }
+      if (name == 'Jigsaw replay' &&
+          files.contains(jigUI.root) &&
+          !files.contains(previous)) {
+        selectToolFile(jigUI.root);
+        return;
+      }
       final sameType =
           files.contains(previous) &&
           !(name == 'Palettes' && previous == pack.dimension);
@@ -143,6 +165,8 @@ extension _Design on _Studio {
                       : 'New $type',
                   () => newResource(type: type),
                 ),
+              if (types.contains('structures'))
+                action('Structure templates', createKit, primary: true),
               if (types.contains('caves')) action('Cave templates', createCave),
               if (types.contains('procedural'))
                 action('New template', createRecipe),
@@ -181,6 +205,9 @@ extension _Design on _Studio {
   }
 
   Widget design(double w, double h, Json doc) {
+    if (fileType == 'structures') return jigReplayView(w, h, doc);
+    if (fileType == 'jigsaw-pieces') return jigPieceView(w, h, doc);
+    if (fileType == 'jigsaw-pools') return jigPoolView(w, h, doc);
     if (fileType == 'caves' || fileType.startsWith('snippet/cave-')) {
       return caveDesigner(w, h, doc);
     }

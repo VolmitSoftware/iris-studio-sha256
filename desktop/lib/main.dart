@@ -157,6 +157,14 @@ class Desktop extends StudioHost with WidgetsBindingObserver {
   @override
   void closeStudio() => unawaited(engine.closeStudio());
   @override
+  Future<Json> assemble(
+    Pack pack,
+    int seed,
+    String path,
+    int layoutSeed, {
+    Report? report,
+  }) => engine.assemble(pack, seed, path, layoutSeed, report: report);
+  @override
   Future<CaveVolume> cave(
     Pack pack,
     int seed,
@@ -393,6 +401,8 @@ class _CheckedDesktop extends Desktop {
       'I': 'images',
       'F1': 'cave',
       'H': 'hydrology',
+      'J': 'jigsaw',
+      'F4': 'connections',
     }.entries) {
       onKey!(view.key, false, false);
       await saveFrame(view.value);

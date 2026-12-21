@@ -208,6 +208,13 @@ abstract class StudioHost {
       throw UnsupportedError('Requires desktop');
   void closeStudio() {}
   void cancelPreview() {}
+  Future<Json> assemble(
+    Pack pack,
+    int seed,
+    String path,
+    int layoutSeed, {
+    Report? report,
+  }) => throw UnsupportedError('Requires desktop');
   Future<CaveVolume> cave(
     Pack pack,
     int seed,

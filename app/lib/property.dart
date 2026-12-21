@@ -1143,6 +1143,7 @@ class _Scalar extends StatefulWidget {
 }
 
 class _ScalarState extends State<_Scalar> {
+  bool focused = false;
   String? text, error;
   @override
   void didUpdateWidget(_Scalar oldWidget) {
@@ -1173,22 +1174,31 @@ class _ScalarState extends State<_Scalar> {
     spacing: 4,
     children: [
       Expanded(
-        child: TextInput(
-          name: widget.name,
-          placeholder: widget.name,
-          type: TextInputType.text,
-          size: ComponentSize.sm,
-          fullWidth: true,
-          value: text ?? '${widget.value}',
-          onChanged: (s) => setState(() {
-            text = s;
-            error = null;
-          }),
-          onSubmitted: (_) => save(),
-          onFocus: widget.focus,
-          onBlur: () {
-            if (mounted) save();
-          },
+        child: _FieldFrame(
+          TextInput(
+            borderless: true,
+            name: widget.name,
+            placeholder: widget.name,
+            type: TextInputType.text,
+            size: ComponentSize.sm,
+            fullWidth: true,
+            value: text ?? '${widget.value}',
+            onChanged: (s) => setState(() {
+              text = s;
+              error = null;
+            }),
+            onSubmitted: (_) => save(),
+            onFocus: () {
+              if (mounted) setState(() => focused = true);
+              widget.focus?.call();
+            },
+            onBlur: () {
+              if (!mounted) return;
+              setState(() => focused = false);
+              save();
+            },
+          ),
+          focused: focused,
         ),
       ),
       if (text != null && error == null) tool('Set', save, active: true),

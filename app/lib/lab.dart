@@ -102,21 +102,31 @@ extension _Lab on _Studio {
     );
   }
 
+  Future<List<Model>> sampleModels(
+    String resource,
+    Report report, {
+    int? previewSeed,
+  }) {
+    final request = ModelTool(resource, previewSeed);
+    return renderTool(
+      request,
+      report,
+      () => host.models(request.snapshot(pack), request.key, report: report),
+    );
+  }
+
   void generateModels({int? previewSeed}) {
     final resource = path;
-    var source = pack;
     final procedural = fileType == 'procedural';
-    if (procedural && previewSeed != null) {
-      source = pack.write(
-        resource,
-        pack.read(resource)..['seed'] = previewSeed,
-      );
-    }
-    final key = referenceKey('objects', resource);
     generateView<List<Model>>(
-      (report) => host.models(source, key, report: report),
+      (report) => sampleModels(resource, report, previewSeed: previewSeed),
       (result) {
-        if (path != resource || result.isEmpty) return;
+        if (path != resource ||
+            result.isEmpty ||
+            procedural &&
+                (designer.previewSeed != previewSeed || designer.isolated)) {
+          return;
+        }
         galleryPath = resource;
         models = result;
         if (procedural) {
@@ -130,7 +140,7 @@ extension _Lab on _Studio {
     );
   }
 
-  Widget modelControls({bool native = true}) => bar([
+  Widget modelControls() => bar([
     tool(
       'Rotate left',
       () => setState(() {
@@ -170,8 +180,6 @@ extension _Lab on _Studio {
             }),
       icon: ArcaneIcon.download,
     ),
-    if (native && host.hasEngine)
-      tool('Render model', generating ? null : generateModels),
   ], gap: 2);
 
   Widget playback() => Row(
@@ -457,7 +465,15 @@ extension _Lab on _Studio {
     final model = models.first;
     final scene = inset(
       stack([
-        modelControls(),
+        previewToolbar([
+          if (canSampleTools)
+            action(
+              'Render model',
+              generating ? null : generateModels,
+              primary: true,
+            ),
+          modelControls(),
+        ]),
         Image.memory(
           objectImage!,
           alt: 'Object preview',

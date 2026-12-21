@@ -140,17 +140,21 @@ extension _WaterEditor on _Studio {
         : ['Policy'];
     final scene = inset(
       stack([
-        bar([
-          if (isDim) action('Water templates', () => waterTemplate(hydro)),
-          if (!isDim) action('Dimension water', () => selectToolFile(dim)),
-          action('Rivers map', () => showView('Rivers')),
-          if (dim == pack.dimension)
-            action(
-              canRenderMaps ? 'Sample water' : 'Sketch water',
-              generating ? null : sampleWater,
-              primary: canRenderMaps,
-            ),
-        ]),
+        previewToolbar(
+          [
+            if (isDim) action('Water templates', () => waterTemplate(hydro)),
+            if (!isDim) action('Dimension water', () => selectToolFile(dim)),
+            action('Rivers map', () => showView('Rivers')),
+            if (dim == pack.dimension)
+              action(
+                canRenderMaps ? 'Sample water' : 'Sketch water',
+                generating ? null : sampleWater,
+                primary: canRenderMaps,
+              ),
+          ],
+          available: dim == pack.dimension,
+          maps: true,
+        ),
         bar([
           for (final name in [
             'Channel',

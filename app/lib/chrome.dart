@@ -227,35 +227,63 @@ Widget scroll(
   child: child,
 );
 
+// Give single-line editors the same inset surface in the inspector and
+// tool windows. Arcane retains text selection and keyboard navigation.
+class _FieldFrame extends StatelessWidget {
+  final Widget child;
+  final bool focused;
+  const _FieldFrame(this.child, {this.focused = false});
+  @override
+  Widget build(BuildContext context) {
+    final colors = _Paint(context.isDark);
+    return Container(
+      height: 28,
+      padding: const EdgeInsets.symmetric(horizontal: 7),
+      alignment: Alignment.centerLeft,
+      decoration: BoxDecoration(
+        color: colors.editor,
+        borderRadius: Radius.xs,
+        border: Border.all(color: focused ? colors.link : colors.border),
+      ),
+      child: child,
+    );
+  }
+}
+
 Widget searchBox(
   String name,
   String text,
   void Function(String) change, {
   bool autofocus = false,
-}) => TextInput(
-  key: ValueKey(name),
-  placeholder: name,
-  name: name,
-  autofocus: autofocus,
-  value: text,
-  type: TextInputType.search,
-  size: ComponentSize.sm,
-  fullWidth: true,
-  prefix: SizedBox(
-    width: 24,
-    height: 28,
-    child: Center(child: ArcaneIcon.search(size: IconSize.sm)),
-  ),
-  onChanged: change,
-  suffix: text.isEmpty
-      ? null
-      : tool(
+}) => _FieldFrame(
+  Row(
+    spacing: 6,
+    children: [
+      ArcaneIcon.search(size: IconSize.sm),
+      Expanded(
+        child: TextInput(
+          key: ValueKey(name),
+          placeholder: name,
+          name: name,
+          autofocus: autofocus,
+          value: text,
+          type: TextInputType.search,
+          size: ComponentSize.sm,
+          fullWidth: true,
+          borderless: true,
+          onChanged: change,
+        ),
+      ),
+      if (text.isNotEmpty)
+        tool(
           'Clear $name',
           () => change(''),
           icon: ArcaneIcon.x,
           height: 20,
           padding: 2,
         ),
+    ],
+  ),
 );
 
 String words(String key) {

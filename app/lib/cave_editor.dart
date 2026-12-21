@@ -71,7 +71,11 @@ extension _CaveEditor on _Studio {
       offset: combined ? 0 : ui.offset,
     );
     generateView<CaveVolume>(
-      (report) => host.cave(source, seed, point, report: report),
+      (report) => renderTool(
+        CaveTool(seed, point),
+        report,
+        () => host.cave(source, seed, point, report: report),
+      ),
       (cube) {
         if (key != ui.revision) return;
         if (combined) {
@@ -495,8 +499,8 @@ extension _CaveEditor on _Studio {
     };
     final scene = inset(
       stack([
-        bar([
-          if (host.hasEngine && named) ...[
+        previewToolbar([
+          if (canSampleTools && named) ...[
             action(
               'Sample design',
               generating ? null : sampleCave,
@@ -519,7 +523,7 @@ extension _CaveEditor on _Studio {
             }),
             icon: ArcaneIcon.download,
           ),
-        ], gap: 4),
+        ], available: named),
         if (ui.combined != null)
           bar([
             for (final combined in [false, true])

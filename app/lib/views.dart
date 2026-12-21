@@ -39,7 +39,12 @@ const _tiles = mapLayers;
 extension _World on _Studio {
   Widget sidebar(double w, double h) {
     final split = sideViews && tab == 'Tool' && h > 345;
-    final bottom = split ? (h * .48).floorToDouble() : 0.0;
+    final bottom = split
+        ? math.min(
+            (h * .48).floorToDouble(),
+            76.0 + 28 * math.max(3, toolFiles.length),
+          )
+        : 0.0;
     return stack([
       Row(
         spacing: 1,
@@ -199,6 +204,93 @@ extension _World on _Studio {
         });
       }
     }
+  }
+
+  bool get canSampleTools =>
+      host.hasEngine || previewLink?.supportsTools == true;
+
+  Future<T> renderTool<T>(
+    PreviewTool<T> tool,
+    Report report,
+    Future<T> Function() local,
+  ) {
+    if (host.hasEngine) return local();
+    report('Sampling with Iris on desktop');
+    return previewLink!.sample(pack, tool);
+  }
+
+  bool get previewInHeader =>
+      tab == 'Tool' &&
+      const {
+        'Noise',
+        'Object designer',
+        'Procedural',
+        'Objects',
+        'Cave explorer',
+        'Jigsaw replay',
+        'Image maps',
+        'Hydrology',
+      }.contains(view);
+
+  Widget previewConnection({bool compact = false, bool maps = false}) {
+    final icon = compact ? ArcaneIcon.link : null;
+    if (host.hasEngine) {
+      return tool(
+        previewShare == null ? 'Share preview' : 'Preview link',
+        busy
+            ? null
+            : () {
+                if (previewShare == null) shareWorldPreview();
+                panel(
+                  'Desktop preview',
+                  (w, h) => scroll(
+                    stack([
+                      if (busy && previewShare == null)
+                        hint('Preparing preview…')
+                      else
+                        ...shareControls(),
+                      if (message.isNotEmpty) hint(message),
+                      bar([action('Done', closePanel)]),
+                    ]),
+                    h,
+                  ),
+                );
+              },
+        icon: icon,
+        active: previewShare != null,
+      );
+    }
+    if (previewLink == null) {
+      return tool(
+        'Pair desktop preview',
+        busy ? null : pairPreview,
+        icon: icon,
+      );
+    }
+    final supported = maps ? canRenderMaps : canSampleTools;
+    return tool(
+      supported ? 'Desktop connected' : 'Update desktop',
+      disconnectPreview,
+      icon: icon,
+      active: true,
+      tip: supported
+          ? 'End preview link'
+          : 'End this link and update Studio desktop for tool previews.',
+    );
+  }
+
+  Widget previewToolbar(
+    List<Widget> controls, {
+    bool available = true,
+    bool maps = false,
+  }) {
+    return stack([
+      bar([
+        ...controls,
+        if (available && !previewInHeader) previewConnection(maps: maps),
+      ], gap: 3),
+      rule(),
+    ], gap: 5);
   }
 
   bool get canRenderMaps => host.hasEngine || previewLink?.supportsMaps == true;
@@ -643,10 +735,10 @@ extension _World on _Studio {
       (w, h) => scroll(
         stack([
           hint(
-            'Open the same project ZIP in Studio desktop. In Position or 3D world, choose Share preview and paste the one-use code here.',
+            'Open the same project ZIP in Studio desktop. Choose Share preview in a preview toolbar, Position or 3D world. Paste the one-use code here.',
           ),
           hint(
-            'Only the project fingerprint, seed, coordinates and map options go to this computer. Editing either project ends the link.',
+            'The browser sends the project fingerprint, resource keys, seeds, coordinates and preview options to this computer. Editing either project ends the link.',
           ),
           TextInput(
             label: 'Preview code',
@@ -687,9 +779,10 @@ extension _World on _Studio {
                         world = null;
                         waterUI.map = null;
                         closePanel();
+                        if (tab != 'Maps') return;
                         if (_tiles.containsKey(view)) {
                           renderMap();
-                        } else {
+                        } else if (view == '3D world') {
                           generateChunk();
                         }
                       } on FormatException catch (e) {
@@ -758,7 +851,9 @@ extension _World on _Studio {
       if (share == null)
         bar([
           action('Share preview', busy ? null : shareWorldPreview),
-          hint('Let a browser on this computer preview this revision.'),
+          hint(
+            'Let a browser on this computer sample maps, terrain and resources in this revision.',
+          ),
         ]),
       if (share != null) ...[
         if (share.connected)

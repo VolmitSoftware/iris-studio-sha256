@@ -86,6 +86,7 @@ extension _Inspector on _Studio {
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
         Expanded(child: scroll(scene, h, id: 'scene-$key')),
+        Container(color: paint.divider, width: 1, height: h),
         Container(
           color: paint.panel,
           width: side,
@@ -112,7 +113,7 @@ extension _Inspector on _Studio {
       crumbs.clear();
       pane = 'Design';
       mobileMenu = false;
-      message = filter = selectedKey = '';
+      viewError = message = filter = selectedKey = '';
       replay?.cancel();
       if (galleryPath != file) {
         models = [];
@@ -187,7 +188,11 @@ extension _Inspector on _Studio {
           ),
         ),
       inset(
-        label('${files.length} resources', muted: true, size: 11),
+        label(
+          '${files.length} ${files.length == 1 ? 'resource' : 'resources'}',
+          muted: true,
+          size: 11,
+        ),
         x: 7,
         y: 2,
       ),
@@ -196,7 +201,7 @@ extension _Inspector on _Studio {
 
   Widget toolPicker(double w) => Container(
     color: paint.panel,
-    height: 38,
+    height: 37,
     padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
     child: Row(
       spacing: 4,
@@ -217,6 +222,10 @@ extension _Inspector on _Studio {
             ),
           ),
         ),
+        if (previewInHeader) ...[
+          previewConnection(compact: w < 630, maps: view == 'Hydrology'),
+          if (w >= 600) divider(),
+        ],
         if (w >= 600)
           tool('References', () => openResource(path, section: 'References')),
         tool('Settings', () => openResource(path)),

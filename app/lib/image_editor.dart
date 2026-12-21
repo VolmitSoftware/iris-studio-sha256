@@ -9,6 +9,15 @@ class _ImageState {
       readout = '';
   PngSource? source;
   ImagePreview? preview;
+  NoiseGrid? sample;
+  NoiseRequest? sampleGrid;
+  Uint8List? sampleImage;
+  void clearSample() {
+    sample = null;
+    sampleGrid = null;
+    sampleImage = null;
+  }
+
   ImageField? field;
   Object? cached, rendered;
   int? chosen;
@@ -66,6 +75,7 @@ class _ImageState {
       z,
     );
     if (state != rendered) {
+      clearSample();
       rendered = state;
       preview = null;
       if (field != null) {
@@ -224,6 +234,34 @@ extension _ImageEditor on _Studio {
     );
   });
 
+  void sampleImage(ImagePreview world) {
+    final ui = imageUI;
+    final request = NoiseRequest(
+      path,
+      size: 480,
+      x: world.center.x.round(),
+      z: world.center.z.round(),
+      span: (world.step * world.size).clamp(4, 65536).toDouble(),
+    );
+    generateView<Float32List>(
+      (report) => renderTool(
+        NoiseTool(seed, request),
+        report,
+        () => host.noise(pack, seed, request, report: report),
+      ),
+      (samples) {
+        if (ui.preview != world || path != request.path) return;
+        ui.sampleGrid = request;
+        ui.sample = NoiseGrid(samples, request.size);
+        ui.sampleImage = ui.sample!.image(
+          colours: world.field.heights
+              ? NoiseColours.terrain
+              : NoiseColours.grayscale,
+        );
+      },
+    );
+  }
+
   Widget imagePanels(double h, Json? doc) {
     final ui = imageUI,
         source = ui.source,
@@ -308,7 +346,13 @@ extension _ImageEditor on _Studio {
 
     return inset(
       stack([
-        bar([
+        previewToolbar([
+          if (world != null && !world.field.categorical && canSampleTools)
+            action(
+              'Sample with Iris',
+              generating ? null : () => sampleImage(world),
+              primary: true,
+            ),
           tool('Import PNG', () => newResource(type: 'images')),
           if (pack.files.containsKey(raw))
             tool('Replace PNG', () => replaceImage(raw)),
@@ -336,7 +380,8 @@ extension _ImageEditor on _Studio {
               }),
               icon: ArcaneIcon.download,
             ),
-        ], gap: 3),
+        ], available: world != null && !world.field.categorical),
+        if (viewError.isNotEmpty) hint(viewError),
         if (ui.issue.isNotEmpty) hint(ui.issue),
         if (source != null) ...[
           label(
@@ -383,6 +428,27 @@ extension _ImageEditor on _Studio {
               ),
               tool('Reset view', () => setState(ui.reset)),
             ]),
+          if (ui.sampleGrid case final grid?) ...[
+            rule(),
+            bar([
+              heading('Iris samples'),
+              hint('X ${grid.x}   Z ${grid.z}   ${grid.span.round()} blocks'),
+              tool(
+                'Close samples',
+                () => setState(ui.clearSample),
+                icon: ArcaneIcon.x,
+              ),
+            ]),
+            hint(
+              'Normalized source before masks and overlays   ·   ${ui.sample!.min.toStringAsFixed(4)} – ${ui.sample!.max.toStringAsFixed(4)}',
+            ),
+            Image.memory(
+              ui.sampleImage!,
+              alt: 'Iris normalized source',
+              height: math.min(360, h * .42),
+              fillWidth: true,
+            ),
+          ],
           if (ui.readout.isEmpty)
             hint(
               'Select a pixel to inspect its value.${world == null ? "" : " Drag the world view to pan and scroll to zoom."}',

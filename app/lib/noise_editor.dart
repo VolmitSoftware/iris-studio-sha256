@@ -66,7 +66,11 @@ extension _NoiseEditor on _Studio {
     ui.load(path, pack, noiseAtlas);
     final key = ui.key, request = ui.request(480);
     generateView<Float32List>(
-      (report) => host.noise(pack, ui.seed, request, report: report),
+      (report) => renderTool(
+        NoiseTool(ui.seed, request),
+        report,
+        () => host.noise(pack, ui.seed, request, report: report),
+      ),
       (values) {
         if (key != ui.key || path != request.path) return;
         ui.grid = NoiseGrid(values, request.size);
@@ -214,8 +218,8 @@ extension _NoiseEditor on _Studio {
         setState(() => ui.span = (ui.span * f).clamp(4, 65536));
     return stack([
       inset(
-        bar([
-          if (host.hasEngine)
+        previewToolbar([
+          if (canSampleTools)
             action(
               'Sample with Iris',
               generating ? null : sampleNoise,
@@ -259,7 +263,7 @@ extension _NoiseEditor on _Studio {
               }),
               icon: ArcaneIcon.download,
             ),
-        ], gap: 4),
+        ]),
         x: 8,
         y: 4,
       ),

@@ -8,12 +8,14 @@ import 'package:iris_studio/pack.dart';
 import 'package:iris_studio/host.dart';
 import 'package:iris_studio/preview_link.dart' show PreviewLink;
 import 'package:iris_studio/preview_map.dart';
+import 'package:iris_studio/preview_tools.dart';
+import 'package:iris_studio/direct.dart' show directResponseLimit;
 import 'package:iris_studio/atlas.dart' show Json;
 import 'package:iris_studio/samples.dart';
 
 import 'engine.dart';
 
-/// Accepts chunk coordinates and map options for the shared revision only.
+/// Accepts rendering options for the shared revision only.
 /// No route can upload a pack or change the desktop project.
 class LocalPreview implements PreviewShare {
   final HttpServer _http;
@@ -81,6 +83,11 @@ class LocalPreview implements PreviewShare {
     final response = request.response;
     Future<void> send(int status, [Map data = const {}]) async {
       final bytes = utf8.encode(jsonEncode(data));
+      if (bytes.length > directResponseLimit(request.uri)) {
+        response.statusCode = 413;
+        await response.close();
+        return;
+      }
       response.statusCode = status;
       response.contentLength = bytes.length;
       response.headers.contentType = ContentType.json;
@@ -147,6 +154,7 @@ class LocalPreview implements PreviewShare {
         _refresh();
         await send(200, {
           'maps': true,
+          'tools': true,
           'regions': true,
           'token': _session,
           'expires': expires.toUtc().toIso8601String(),
@@ -180,11 +188,20 @@ class LocalPreview implements PreviewShare {
       }
       final x = body['x'], z = body['z'], seed = body['seed'];
       MapRequest? grid;
-      if (seed is! int || seed < -9007199254740991 || seed > 9007199254740991) {
+      PreviewTool? tool;
+      if (body.containsKey('tool')) {
+        try {
+          tool = PreviewTool.parse(_pack, body);
+        } on FormatException {
+          await send(400);
+          return;
+        }
+      } else if (seed is! int ||
+          seed < -9007199254740991 ||
+          seed > 9007199254740991) {
         await send(400);
         return;
-      }
-      if (body.containsKey('map')) {
+      } else if (body.containsKey('map')) {
         try {
           final fields = body['map'];
           if (fields is! Json) throw const FormatException();
@@ -208,6 +225,29 @@ class LocalPreview implements PreviewShare {
       }
       _busy = true;
       try {
+        if (tool != null) {
+          final result = switch (tool) {
+            NoiseTool() => tool.encode(
+              await _engine.noise(_pack, tool.seed, tool.grid),
+            ),
+            CaveTool() => tool.encode(
+              await _engine.cave(_pack, tool.seed, tool.point),
+            ),
+            ModelTool() => tool.encode(
+              await _engine.models(tool.snapshot(_pack), tool.key),
+            ),
+            AssemblyTool() => await _engine.assemble(
+              _pack,
+              tool.seed,
+              tool.path,
+              tool.layout,
+            ),
+          };
+          if (!_closed) {
+            await send(200, {'request': tool.options, 'result': result});
+          }
+          return;
+        }
         if (grid != null) {
           final result = await _engine.map(_pack, seed, grid);
           if (!_closed) await send(200, PreviewMap.encode(result, seed));

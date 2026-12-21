@@ -12,6 +12,26 @@
   :focus-visible {outline:2px solid #548af7;outline-offset:-2px}
   button, input {font-family:inherit}
   input[type="range"] {width:100%;min-width:0;margin:0;accent-color:#487de6}
+  .arcane-ui .check input[type=checkbox]:not([role=switch]) {
+    appearance:none; display:grid; place-content:center;
+    width:16px!important; height:16px!important; border-radius:4px;
+    background:var(--face); border:1px solid color-mix(in srgb,var(--muted) 70%,var(--face))
+  }
+  .arcane-ui .check input[type=checkbox]:checked:not([role=switch]) {
+    background:var(--accent); border-color:var(--accent)
+  }
+  .arcane-ui .check input[type=checkbox]:checked:not([role=switch])::after {
+    content:""; width:8px; height:4px; border:solid white; border-width:0 0 2px 2px;
+    transform:translateY(-1px) rotate(-45deg)
+  }
+  .arcane-ui .check input:disabled {opacity:.55}
+  .arcane-ui input[type=search]::-webkit-search-cancel-button {appearance:none}
+  .arcane-ui input:is([type=text],[type=search],[type=password]):focus-visible {
+    outline:1px solid var(--accent); outline-offset:2px; border-radius:3px
+  }
+  @media (forced-colors:active) {
+    .arcane-ui .check input[type=checkbox]:not([role=switch]) {appearance:auto}
+  }
   * {scrollbar-width:thin;scrollbar-color:#777b86 transparent}
   ::-webkit-scrollbar {width:8px;height:8px}
   ::-webkit-scrollbar-thumb {background:#777b86;border-radius:5px}

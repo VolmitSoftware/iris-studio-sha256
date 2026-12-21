@@ -164,7 +164,7 @@ extension _Compare on _Studio {
     return scroll(
       inset(
         stack([
-          bar([
+          previewToolbar([
             heading('Compare objects'),
             tool('Rotate both', () => setState(() => c.rotation++)),
             tool('Swap sides', () {
@@ -176,23 +176,20 @@ extension _Compare on _Studio {
               c.left = right;
               selectToolFile(right);
             }),
-            if (host.hasEngine)
-              tool(
+            if (canSampleTools)
+              action(
                 'Render with Iris',
                 generating
                     ? null
                     : () {
                         generateView<Map<String, List<Model>>>(
                           (report) async {
-                            final source = pack;
+                            final source = pack, id = _requestId;
                             final result = <String, List<Model>>{};
                             for (final file in items.toSet()) {
-                              result[file] = await host.models(
-                                source,
-                                referenceKey('objects', file),
-                                report: report,
-                              );
-                              if (history?.current != source ||
+                              result[file] = await sampleModels(file, report);
+                              if (id != _requestId ||
+                                  history?.current != source ||
                                   view != 'Compare objects') {
                                 throw const PreviewCancelled();
                               }
@@ -205,6 +202,7 @@ extension _Compare on _Studio {
                           },
                         );
                       },
+                primary: true,
               ),
           ]),
           if (viewError.isNotEmpty) hint(viewError),

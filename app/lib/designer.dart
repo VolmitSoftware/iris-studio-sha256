@@ -395,8 +395,8 @@ extension _Designer on _Studio {
         recipe.issues.isEmpty && models.isNotEmpty && objectImage != null;
     return inset(
       stack([
-        bar([
-          if (host.hasEngine)
+        previewToolbar([
+          if (canSampleTools)
             action(
               'Generate variants',
               generating || !ready
@@ -417,11 +417,11 @@ extension _Designer on _Studio {
               r.doc['seed'] = math.Random().nextInt(2147483647);
             }),
           ),
-        ], gap: 2),
+        ]),
         if (viewError.isNotEmpty) hint(viewError),
         for (final error in recipe.issues.take(8)) hint(error),
         if (ready) ...[
-          modelControls(native: false),
+          modelControls(),
           Image.memory(
             objectImage!,
             alt: 'Procedural preview',
@@ -522,7 +522,9 @@ extension _Designer on _Studio {
           color: paint.inset,
           child: scroll(inset(tree, x: 5, y: 8), h, id: 'tree-$path'),
         ),
+        Container(width: 1, height: h, color: paint.divider),
         Expanded(child: scroll(scene, h, id: 'recipe-scene-$path')),
+        Container(width: 1, height: h, color: paint.divider),
         Container(
           width: 335,
           height: h,

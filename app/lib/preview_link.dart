@@ -5,6 +5,7 @@ import 'dart:typed_data';
 import 'direct.dart';
 import 'host.dart';
 import 'preview_map.dart';
+import 'preview_tools.dart';
 import 'pack.dart';
 import 'preview.dart';
 import 'samples.dart';
@@ -19,7 +20,7 @@ class PreviewLink {
   Future<void> _pending = Future.value();
   int _generation = 0;
   bool _closed = false;
-  final bool supportsMaps;
+  final bool supportsMaps, supportsTools;
   final RegionDownload? _download;
   bool get supportsRegions => _download != null;
   int? _activeRegion;
@@ -30,6 +31,7 @@ class PreviewLink {
     this._source,
     this.expires,
     this.supportsMaps,
+    this.supportsTools,
     this._download,
   );
 
@@ -68,6 +70,7 @@ class PreviewLink {
       pack,
       until,
       response['maps'] == true,
+      response['tools'] == true,
       response['regions'] == true ? download : null,
     );
   }
@@ -88,7 +91,8 @@ class PreviewLink {
     }
     if (response.$1 != 200) {
       throw FormatException(switch (response.$1) {
-        400 => 'Check the coordinates and map options.',
+        400 => 'Check the selected resource and preview options.',
+        413 => 'This preview is too large for the link. Open it on desktop.',
         409 => 'The projects differ. Open the same authoring ZIP on desktop and in this browser.',
         429 => 'Desktop is generating a preview. Try again when it finishes.',
         422 => 'Iris could not generate this preview. Check the project in Studio desktop.',
@@ -171,6 +175,19 @@ class PreviewLink {
       _activeRegion = null;
     }
   });
+
+  Future<T> sample<T>(Pack source, PreviewTool<T> tool) async {
+    if (!supportsTools) {
+      throw const FormatException('Update Studio desktop for tool previews.');
+    }
+    final data = await _render(source, tool.options);
+    if (!tool.matches(data['request'])) throw PreviewTool.mismatch;
+    try {
+      return tool.decode(data['result']);
+    } catch (_) {
+      throw PreviewTool.mismatch;
+    }
+  }
 
   Future<WorldMap> map(Pack source, int seed, MapRequest grid) async {
     if (!supportsMaps) {

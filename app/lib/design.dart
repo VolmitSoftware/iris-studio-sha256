@@ -130,7 +130,7 @@ extension _Design on _Studio {
       }
     }
 
-    return stack([toolPicker(w), body()], gap: 0);
+    return stack([toolPicker(w), rule(), body()], gap: 0);
   }
 
   Widget design(double w, double h, Json doc) {

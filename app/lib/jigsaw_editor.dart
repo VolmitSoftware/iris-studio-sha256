@@ -176,13 +176,17 @@ extension _JigsawEditor on _Studio {
     if (ui.replay == null) {
       ui.accept(graph.sketch(pack.read(resource), value));
     }
-    if (!host.hasEngine) {
+    if (!canSampleTools) {
       setState(() => ui.accept(graph.sketch(pack.read(resource), value)));
       return;
     }
     generateView<JigReplay>(
       (report) async => JigReplay.read(
-        await host.assemble(source, seed, resource, value, report: report),
+        await renderTool(
+          AssemblyTool(seed, resource, value),
+          report,
+          () => host.assemble(source, seed, resource, value, report: report),
+        ),
       ),
       (v) {
         if (ui.revision == key && path == resource) ui.accept(v);
@@ -291,8 +295,12 @@ extension _JigsawEditor on _Studio {
     final min = trace?.extent.min.y ?? 0, max = trace?.extent.max.y ?? 0;
     final scene = inset(
       stack([
-        bar([
-          action('Assemble', generating ? null : sampleJigsaw, primary: true),
+        previewToolbar([
+          action(
+            'Assemble',
+            generating ? null : sampleJigsaw,
+            primary: canSampleTools,
+          ),
           SizedBox(
             width: 188,
             child: inspectorField(
@@ -308,7 +316,7 @@ extension _JigsawEditor on _Studio {
           ),
           action('Structure templates', createKit),
           if (ui.image != null && active != null) jigSave('layout', ui.image!),
-        ], gap: 4),
+        ]),
         if (viewError.isNotEmpty) hint(viewError),
         if (modelError.isNotEmpty) hint(modelError),
         if (trace != null) ...[
@@ -316,7 +324,7 @@ extension _JigsawEditor on _Studio {
             label('Iris   ·   ${trace.outcome}', bold: true, wrap: true)
           else
             hint(
-              'Approximate layout   ·   ${trace.placed.length} pieces   ·   ${host.hasEngine ? "Assemble to check all rules in Iris." : "Use desktop for exact Iris assembly."}',
+              'Approximate layout   ·   ${trace.placed.length} ${trace.placed.length == 1 ? 'piece' : 'pieces'}   ·   ${canSampleTools ? "Assemble to check all rules in Iris." : "Pair desktop to check all rules in Iris."}',
             ),
           for (final warning in trace.diagnostics) hint(warning),
           if (trace.omitted > 0) hint('${trace.omitted} steps omitted.'),

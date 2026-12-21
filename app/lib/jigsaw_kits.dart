@@ -180,16 +180,11 @@ extension StructureKits on Pack {
     if (current is! List) {
       throw const FormatException('Expected a structure list.');
     }
-    final limits = dim['dimensionHeight'];
-    final low = limits is Json && limits['min'] is num
-        ? (limits['min'] as num).round()
-        : -64;
-    final high = limits is Json && limits['max'] is num
-        ? (limits['max'] as num).round() - 1
-        : 319;
-    final sea = dim['fluidHeight'] is num
-        ? (dim['fluidHeight'] as num).round()
-        : 63;
+    final limits = WorldHeight.read(dim, this);
+    if (underground && limits.boundsIssue != null) {
+      throw FormatException(limits.boundsIssue!);
+    }
+    final low = limits.floor, high = limits.ceiling - 1, sea = limits.sea;
     final label = id.replaceAll('/', '-');
     final used = {
       for (final entry in current.whereType<Json>()) entry['placementId'],

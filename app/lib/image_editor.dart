@@ -132,7 +132,7 @@ extension _ImageEditor on _Studio {
   }) {
     var name = raw == null ? '' : loadKey(raw);
     var type = source.types.first;
-    final base = pack.read(pack.dimension)['dimensionHeight'];
+    final base = WorldHeight.read(pack.read(pack.dimension), pack);
     panel('Create image map', (w, h) {
       final image = raw ?? 'images/$name.png';
       final dest = 'image-maps/$name.json';
@@ -177,12 +177,8 @@ extension _ImageEditor on _Studio {
                             ? 'NEAREST'
                             : 'BILINEAR',
                         if (type.endsWith('_HEIGHT')) ...{
-                          'minimumHeight': base is Json
-                              ? base['min'] ?? -64
-                              : -64,
-                          'maximumHeight': base is Json && base['max'] is num
-                              ? base['max'] - 1
-                              : 319,
+                          'minimumHeight': base.floor,
+                          'maximumHeight': base.ceiling - 1,
                         },
                         if (type == 'COLOR_MAP') 'colors': <String, dynamic>{},
                       };

@@ -5,6 +5,8 @@ import 'package:archive/archive.dart';
 
 import 'atlas.dart';
 
+part 'world_height.dart';
+
 final identifier = RegExp(r'^[a-z0-9_-]{1,64}$');
 Uint8List encodeDocument(Object data) =>
     utf8.encode('${const JsonEncoder.withIndent('  ').convert(data)}\n');
@@ -154,6 +156,7 @@ class History {
 
 class Health {
   final errors = <String>[], notes = <String>[];
+  final heightIssues = <String, String>{};
   // These checks do not depend on inferred references. The editor uses its
   // schema index for link checks, including snippets and weighted entries.
   final configurationErrors = <String>[], designNotes = <String>[];
@@ -189,20 +192,11 @@ class Health {
           if (data['regions'] is! List || data['regions'].isEmpty) {
             errors.add('$path needs a region');
           }
-          final height = data['dimensionHeight'];
-          if (height is Json) {
-            final min = height['min'] ?? -64, max = height['max'] ?? 320;
-            final logical = data['logicalHeight'];
-            if (min is! int ||
-                max is! int ||
-                min % 16 != 0 ||
-                max % 16 != 0 ||
-                min >= max ||
-                max - min > 4064 ||
-                (logical != null &&
-                    (logical is! int || logical < 1 || logical > max - min))) {
-              errors.add('$path has invalid build limits');
-            }
+          final height = WorldHeight.read(data, pack);
+          if (height.issue case final issue?) {
+            final detail = '$path  /  $issue';
+            heightIssues[detail] = path;
+            errors.add(detail);
           }
         }
         if (folder == 'regions' &&

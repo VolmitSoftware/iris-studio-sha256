@@ -18,6 +18,10 @@ extension _ExportEditor on _Studio {
       exists
           ? () {
               closePanel();
+              if (pack.health.heightIssues[detail] case final dimension?) {
+                editBuildLimits(dimension);
+                return;
+              }
               openResource(
                 path,
                 trail: trail.isEmpty

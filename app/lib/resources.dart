@@ -29,8 +29,7 @@ String? targetPath(String type, String value) {
   if (value.trim().isEmpty || value.startsWith('#')) return null;
   final key = value.split('#').first;
   if (type.startsWith('snippet/')) {
-    if (!key.startsWith('$type/')) return null;
-    return key.endsWith('.json') ? key : '$key.json';
+    return snippetFile(type, key);
   }
   if (type == 'objects' && key.startsWith('procedural/')) return '$key.json';
   if (type == 'blocks') {
@@ -58,6 +57,12 @@ class Link {
     dynamic parent = root;
     for (final step in trail.take(trail.length - 1)) {
       parent = parent[step];
+    }
+    // A snippet always uses its load key, including when fixing a reference
+    // that already has an erroneous .json suffix.
+    if (type.startsWith('snippet/')) {
+      parent[trail.last] = referenceKey(type, newFile);
+      return;
     }
     final extra = key.contains('#')
         ? key.substring(key.indexOf('#'))

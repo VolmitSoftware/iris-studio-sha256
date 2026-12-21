@@ -30,6 +30,7 @@ class _CaveState {
         pack.read(pack.dimension),
         CavePosition(path, x: x, y: y, z: z, offset: offset),
         seed,
+        pack: pack,
       );
       combined = null;
       together = false;

@@ -144,13 +144,7 @@ class Creation {
       'Choose distinct, valid region and biome keys.',
     if (name.trim().length < 2) 'Use at least two characters for the name.',
     if (!identifier.hasMatch(key)) 'Use 1–64 lowercase letters, digits, underscores or hyphens for the identifier.',
-    if (floor % 16 != 0 ||
-        ceiling % 16 != 0 ||
-        floor >= ceiling ||
-        floor < -2032 ||
-        ceiling > 2032 ||
-        ceiling - floor > 2032)
-      'Choose build limits in steps of 16 with a span of 16–2032.',
+    ?WorldHeight(floor, ceiling, ceiling - floor, sea).boundsIssue,
     if (sea < floor || sea >= ceiling) 'Sea level must be inside the world.',
     if (low > high || low + sea < floor || high + sea >= ceiling)
       'Keep terrain above the floor and below the ceiling.',

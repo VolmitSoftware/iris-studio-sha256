@@ -777,10 +777,9 @@ extension _WaterEditor on _Studio {
     final u = hydro.child('underground'),
         pool = u.child('cavePools', prefix: 'Pool'),
         spring = u.child('caveSprings', prefix: 'Spring');
-    final data = objectOrEmpty(hydro.object),
-        bounds = objectOrEmpty(dimension['dimensionHeight']);
-    final floor = numberOr(bounds['min'], -64).round(),
-        top = numberOr(bounds['max'], 320).round() - 1;
+    final data = objectOrEmpty(hydro.object);
+    final world = WorldHeight.read(dimension, pack);
+    final floor = world.floor, top = world.ceiling - 1;
     final cutoff = (floor + 24).clamp(floor, math.max(top, floor));
     return stack([
       group('Cave pools'),

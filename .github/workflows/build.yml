@@ -38,6 +38,9 @@ jobs:
           node tool/check-launch.cjs
           node tool/foundations.cjs
           node tool/health.cjs
+          node tool/setting-guide.cjs
+          node tool/curves.cjs
+          node tool/world-height.cjs
           node tool/geography.cjs
           node tool/shared.cjs
           (cd build/hosting && zip -r ../../iris-studio-web.zip index.html main.js assets.js packages)
@@ -82,7 +85,7 @@ jobs:
       - name: Resolve locked packages and build Iris
         working-directory: iris-studio
         run: |
-          (cd desktop && flutter pub get --enforce-lockfile && dart analyze)
+          (cd desktop && flutter pub get --enforce-lockfile && dart analyze && flutter test --no-pub)
           ../Iris/gradlew -p ../Iris :probe:installDist
           tool/engine.sh
       - name: Build, check and package desktop

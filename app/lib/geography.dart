@@ -157,12 +157,10 @@ class BiomePlan {
       if (source.files.containsKey(key)) return '$key already exists.';
     }
     final root = source.read(source.dimension);
-    final range = root['dimensionHeight'], water = root['fluidHeight'] ?? 63;
+    final world = WorldHeight.read(root, source);
     final (low, high, _) = terrainShapes[terrain]!;
-    if (range is Json &&
-        water is num &&
-        (water + low < (range['min'] ?? -64) ||
-            water + high >= (range['max'] ?? 320))) {
+    if (world.boundsIssue case final error?) return error;
+    if (world.sea + low < world.floor || world.sea + high >= world.ceiling) {
       return 'This terrain goes outside the dimension height. Choose a different shape.';
     }
     return null;

@@ -319,11 +319,16 @@ double caveNumber(dynamic value, double fallback) {
   return fallback;
 }
 
-CaveVolume caveSketch(Json doc, Json dimension, CavePosition p, int seed) {
-  final height = dimension['dimensionHeight'];
-  final floor = height is Map ? caveNumber(height['min'], -64).round() : -64;
-  final top = height is Map ? caveNumber(height['max'], 320).round() : 320;
-  final surface = caveNumber(dimension['fluidHeight'], 63) + 14;
+CaveVolume caveSketch(
+  Json doc,
+  Json dimension,
+  CavePosition p,
+  int seed, {
+  Pack? pack,
+}) {
+  final world = WorldHeight.read(dimension, pack);
+  final floor = world.floor, top = world.ceiling;
+  final surface = world.sea + 14.0;
   final depth = doc['depth'], room = doc['cavern'], tube = doc['tunnel'];
   final noise = doc['noise'];
   final range = noise is Map ? noise['verticalRange'] : null;

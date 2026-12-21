@@ -898,6 +898,7 @@ extension _Properties on _Studio {
             schema,
             c.document,
             advanced: advanced,
+            pack: pack,
           )
         : null;
     final fallback = schema['default'];
@@ -928,6 +929,14 @@ extension _Properties on _Studio {
       if (explanation.isNotEmpty) label(explanation, wrap: true, size: 12),
       rule(),
       label(properties.join('   ·   '), muted: true, size: 12),
+      if (c.type == 'dimensions' &&
+          c.trail.isEmpty &&
+          const {
+            'dimensionHeight',
+            'logicalHeight',
+            'fluidHeight',
+          }.contains(key))
+        bar([action('Edit build limits', () => editBuildLimits(c.path))]),
       if (choices.any((choice) => choice['x-label'] == 'Keyframes'))
         bar([
           action(

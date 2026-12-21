@@ -281,6 +281,210 @@ extension _GeographyEditor on _Studio {
     show();
   }
 
+  Widget buildLimits(_Fields f) {
+    final world = WorldHeight.read(f.doc, pack);
+    final raw = f.get('dimensionHeight');
+    final file = raw is String ? snippetFile('snippet/range', raw) : null;
+    return stack([
+      rowItem(
+        'Edit build limits',
+        () => editBuildLimits(f.file),
+        text: 'Build limits',
+        trailing: label(
+          'Y ${world.floor} … ${world.ceiling - 1}',
+          mono: true,
+          size: 12,
+          color: paint.link,
+        ),
+      ),
+      hint('Sea Y ${world.sea}   ·   Logical height ${world.logical}'),
+      if (file != null && pack.files.containsKey(file))
+        rowItem('Linked height range', () => openResource(file), text: file),
+      if (world.issue case final issue?) hint(issue),
+    ], gap: 4);
+  }
+
+  void editBuildLimits(String file) {
+    final doc = pack.read(file);
+    final original = WorldHeight.read(doc, pack);
+    final linked = doc['dimensionHeight'] is String;
+    var floor = original.floor, ceiling = original.ceiling;
+    var logical = original.logical, sea = original.sea;
+    var full = logical == original.span;
+    var override = !linked;
+    void resize(int bottom, int top) => setState(() {
+      floor = bottom;
+      ceiling = top;
+      if (full && top > bottom) logical = top - bottom;
+    });
+    panel('Build limits', (w, h) {
+      final value = WorldHeight(floor, ceiling, logical, sea);
+      final span = value.span;
+      final boundsChanged =
+          original.boundsIssue != null ||
+          original.floor != floor ||
+          original.ceiling != ceiling;
+      final issue = linked && boundsChanged && !override
+          ? 'Choose a local range to replace the linked limits.'
+          : value.issue;
+      final canSetSea = value.minSea <= value.maxSea;
+      final outside = sea < value.minSea || sea > value.maxSea;
+      final needsSea =
+          outside && (sea != original.sea || boundsChanged && canSetSea);
+      final changed =
+          boundsChanged ||
+          original.logicalError != null ||
+          original.logical != logical ||
+          original.sea != sea;
+      Widget endpoint(String title, int y, void Function(int) change) => Row(
+        spacing: 4,
+        children: [
+          Expanded(
+            child: inspectorField(
+              title,
+              y,
+              (n) => change(n.toInt()),
+              width: 78,
+            ),
+          ),
+          tool(
+            'Lower $title',
+            () => change(((y - 1) / 16).floor() * 16),
+            icon: ArcaneIcon.chevronDown,
+          ),
+          tool(
+            'Raise $title',
+            () => change(((y + 1) / 16).ceil() * 16),
+            icon: ArcaneIcon.chevronUp,
+          ),
+        ],
+      );
+      return scroll(
+        stack([
+          label(file, mono: true, size: 12, muted: true),
+          if (linked) ...[
+            label(
+              '${doc["dimensionHeight"]}',
+              mono: true,
+              wrap: true,
+              size: 12,
+            ),
+            Checkbox(
+              label: 'Use a local height range',
+              value: override,
+              onChanged: (v) {
+                setState(() => override = v);
+                if (!v) resize(original.floor, original.ceiling);
+              },
+            ),
+            if (override)
+              hint(
+                'Changing the limits here leaves the shared snippet untouched.',
+              ),
+          ],
+          if (override) ...[
+            bar([
+              for (final (name, low, high) in [
+                ('Standard', -64, 320),
+                ('Classic', 0, 256),
+                ('Deep', -256, 320),
+                ('Tall', -64, 512),
+              ])
+                tool(
+                  name,
+                  () => resize(low, high),
+                  active: floor == low && ceiling == high,
+                ),
+            ]),
+            endpoint('Floor', floor, (v) => resize(v, ceiling)),
+            endpoint('Ceiling', ceiling, (v) => resize(floor, v)),
+          ],
+          if (value.boundsIssue == null) ...[
+            label(
+              'Y $floor … ${ceiling - 1}   ·   $span blocks',
+              mono: true,
+              size: 12,
+            ),
+            hint('The ceiling is exclusive. Use steps of 16 blocks.'),
+            rule(),
+            inspectorField(
+              'Sea level',
+              sea,
+              (v) => setState(() => sea = v.toInt()),
+              width: 100,
+            ),
+            if (canSetSea && value.minSea < value.maxSea)
+              Slider(
+                label: 'Sea level Y',
+                min: value.minSea.toDouble(),
+                max: value.maxSea.toDouble(),
+                value: sea.clamp(value.minSea, value.maxSea).toDouble(),
+                onChanged: (v) => setState(() => sea = v.round()),
+              ),
+            if (outside) ...[
+              hint(
+                canSetSea
+                    ? 'Choose a sea level from Y ${value.minSea} to ${value.maxSea}.'
+                    : 'This world is outside Y 0 to 1024. Keep the existing sea level or adjust the limits.',
+              ),
+              if (canSetSea)
+                bar([
+                  tool(
+                    'Fit sea level',
+                    () => setState(
+                      () => sea = sea.clamp(value.minSea, value.maxSea),
+                    ),
+                  ),
+                ]),
+            ] else
+              hint(
+                'Water surface at Y $sea   ·   ${ceiling - sea - 1} blocks above',
+              ),
+            rule(),
+            Checkbox(
+              label: 'Use full height for teleportation',
+              value: full && logical == span,
+              onChanged: (v) => setState(() {
+                full = v;
+                if (v) logical = span;
+              }),
+            ),
+            inspectorField(
+              'Logical height',
+              logical,
+              (v) => setState(() {
+                full = false;
+                logical = v.toInt();
+              }),
+              width: 110,
+            ),
+            hint(
+              'Logical height counts blocks from the floor. It can range from 0 to $span.',
+            ),
+          ],
+          if (issue != null) Text(issue, color: TextColor.error),
+          bar([
+            action(
+              'Apply limits',
+              issue != null || !changed || needsSea
+                  ? null
+                  : () {
+                      closePanel();
+                      mutate(
+                        (latest) => value.apply(latest, original),
+                        resource: file,
+                      );
+                    },
+              primary: true,
+            ),
+            action('Cancel', closePanel, quiet: true),
+          ]),
+        ], gap: 8),
+        h,
+      );
+    });
+  }
+
   Widget geographyDesigner(double w, double h, Json doc) {
     final f = _Fields(this, doc);
     final dimension = fileType == 'dimensions', biome = fileType == 'biomes';
@@ -391,24 +595,7 @@ extension _GeographyEditor on _Studio {
         if (dimension) ...[
           assignmentList(f, 'regions', 'Regions'),
           group('World settings'),
-          f.numeric('fluidHeight', 63, title: 'Sea level'),
-          if (f.get('dimensionHeight') is String)
-            rowItem('Linked height range', () => f.open('dimensionHeight'))
-          else
-            for (final (key, value) in [('min', -64), ('max', 320)])
-              inspectorField(
-                'Height $key',
-                f.child('dimensionHeight').get(key, value),
-                (v) => f.child('dimensionHeight').update((d) {
-                  d.putIfAbsent('min', () => -64);
-                  d.putIfAbsent('max', () => 320);
-                  d[key] = v;
-                }),
-                title: key == 'min' ? 'Floor' : 'Ceiling',
-                min: -2032,
-                max: 2032,
-              ),
-          f.numeric('logicalHeight', 256),
+          buildLimits(f),
           f.options('environment', 'NORMAL'),
           f.toggle('decorate', true),
           f.toggle('carvingEnabled', true),

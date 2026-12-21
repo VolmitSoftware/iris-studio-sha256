@@ -2,6 +2,7 @@ import 'dart:math' as math;
 
 import 'atlas.dart';
 import 'creation.dart';
+import 'pack.dart';
 import 'schema.dart';
 
 /// RFC 6901 paths are unambiguous even for list indices and extension keys.
@@ -32,6 +33,7 @@ class SettingScale {
     Json schema,
     Json doc, {
     required bool advanced,
+    Pack? pack,
   }) {
     if (!['integer', 'number'].contains(schema['type']) ||
         schema['const'] != null ||
@@ -57,17 +59,15 @@ class SettingScale {
           examples[base.title] = base.chance;
         }
       } else if (dimension && key == 'fluidHeight') {
-        final range = doc['dimensionHeight'];
-        if (range == null || range is Json) {
-          final floor = range?['min'] ?? -64, ceiling = range?['max'] ?? 320;
-          if (floor is int && ceiling is int && floor < ceiling) {
-            low = floor;
-            high = ceiling - 1;
-            unit = 'Y';
-            for (final base in [Foundation.underworld, Foundation.standard]) {
-              examples[base.title] = base.sea;
-            }
-          }
+        final world = WorldHeight.read(doc, pack);
+        if (world.boundsIssue != null || world.minSea > world.maxSea) {
+          return null;
+        }
+        low = world.minSea;
+        high = world.maxSea;
+        unit = 'Y';
+        for (final base in [Foundation.underworld, Foundation.standard]) {
+          examples[base.title] = base.sea;
         }
       } else if (dimension && key == 'continentZoom') {
         low = .1;

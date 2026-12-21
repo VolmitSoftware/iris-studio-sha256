@@ -1,7 +1,7 @@
 part of 'studio.dart';
 
 extension _Connection on _Studio {
-  void connect() {
+  void connect({String initial = ''}) {
     String text = '', problem = '';
     StudioCode? code;
     DirectSession? active;
@@ -21,6 +21,17 @@ extension _Connection on _Studio {
       }
     }
 
+    void readFile(String value) {
+      parse(value);
+      if (code == null) {
+        text = '';
+        if (value.trim().isEmpty || !value.startsWith('IRS1.')) {
+          problem = 'Cannot read this code. Use Open .pair file to choose a valid file.';
+        }
+      }
+    }
+
+    if (initial.isNotEmpty) readFile(initial);
     panel(
       'Connect to server',
       (w, h) => scroll(
@@ -48,6 +59,8 @@ extension _Connection on _Studio {
               error: problem.isEmpty ? null : problem,
             ),
             bar([
+              if (host.openDesktop case final open?)
+                action('Open Studio desktop', busy ? null : open),
               action(
                 'Open .pair file',
                 busy
@@ -57,9 +70,9 @@ extension _Connection on _Studio {
                         final bytes = await host.pick('pair');
                         if (mounted && dialog == view && bytes != null) {
                           setState(
-                            () => parse(
+                            () => readFile(
                               bytes.length > 4098
-                                  ? 'invalid'
+                                  ? ''
                                   : utf8.decode(bytes, allowMalformed: true),
                             ),
                           );

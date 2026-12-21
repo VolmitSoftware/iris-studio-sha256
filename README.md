@@ -16,6 +16,8 @@ tool/engine.sh
 
 Open `web/build/index.html` with its sibling `assets.js`, `main.js` and `packages/` folder. No server is needed. On macOS, use Xcode and run `tool/macos.sh`. The script writes the local, ad hoc signed bundle path to `build/app-path`. For Flutter 3.47.9 it marks macOS window FFI structs as VM entry points in a build-only package copy to avoid a compiler snapshot failure. The installed SDK stays unchanged. The Java runtime targets the build machine's architecture. The Linux and Windows runner sources are unverified.
 
+Run `python3 tool/dmg.py` after building to create `build/iris-studio-macos.dmg`. It checks the signed application and embedded engine, stages a copy with a shortcut to Applications and verifies the compressed image. This local build is ad hoc signed and has no Apple notarization.
+
 ```sh
 app=$(cat build/app-path)
 IRIS_STUDIO_CHECK=1 "$app/Contents/MacOS/iris_studio_desktop"
@@ -49,6 +51,8 @@ Run `tool/web.sh && python3 tool/preview.py` after a successful web change. Open
 Open an authoring ZIP on desktop, choose **3D world → Share preview** and save the one-use code to a private file outside the project. Set `IRIS_PREVIEW_FILE` to that file and `IRIS_PREVIEW_PACK` to the identical ZIP. Run `node tool/preview-link.cjs` against the staged web build. It uses an existing share, verifies origin, revision and replay refusals, generates two chunks, checks map picks, highlights, region isolation, water sampling and PNG downloads, then disconnects. Set `IRIS_PAIR_FROM_MAP=1` to start in **Position**. The preview listener binds only to IPv4 loopback while sharing. It has no file upload or edit route.
 
 ## Test a local server connection
+
+Open `build/preview/index.html#connect` or use **Open Studio desktop** from the Mac browser’s connection panel. The only desktop URL is `iris-studio://connect`. Both links open an empty form. To prefill the review, open a private `.pair` file with Iris Studio in Finder. A shell launch supports `--connect` or `--pair-file <path>` for sandbox-accessible files. If macOS denies access, use **Open .pair file** inside the app. No pairing request goes out until you choose **Open server draft**. Run `node tool/check-launch.cjs` against the staged browser build to check initial launch, navigation and reload offline.
 
 Use a disposable Bukkit instance with an installed authoring pack. Run `iris studio editor pack=standard` in the server console for the Standard Overworld fixture. Use the reported file once per check.
 
@@ -102,7 +106,7 @@ The project model preserves original bytes for untouched files. Editing a JSON r
 
 ## Build workflow
 
-The GitHub Actions workflow builds the web and macOS archives, validates the browser export with the bundled Iris engine, and creates a draft release on successful branch pushes. The build jobs use read-only tokens. Only the draft job receives release write access. The macOS job needs read access to the Iris and VolmLib repositories. Set repository variables `IRIS_REF` and `VOLMLIB_REF` to compatible revisions to override their default `master` branches.
+The GitHub Actions workflow builds the web and macOS ZIP archives and macOS disk image, validates the browser export with the bundled Iris engine, and creates a draft release on successful branch pushes. The build jobs use read-only tokens. Only the draft job receives release write access. The macOS job needs read access to the Iris and VolmLib repositories. Set repository variables `IRIS_REF` and `VOLMLIB_REF` to compatible revisions to override their default `master` branches.
 
 Set `IRIS_MODEL` to a local `.iob` path when running the browser check to include fixed-model import and jigsaw placement. The ordinary check includes terrain, additional regions and biomes, block states, caves, trees, hydrology, entities, spawners and loot.
 

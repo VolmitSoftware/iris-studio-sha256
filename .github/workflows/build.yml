@@ -35,6 +35,7 @@ jobs:
           IRIS_WEB_ROOT=build/hosting node tool/browser.cjs
           node tool/landscapes.cjs
           node tool/landmarks.cjs
+          node tool/check-launch.cjs
           node tool/foundations.cjs
           node tool/health.cjs
           node tool/geography.cjs
@@ -91,10 +92,14 @@ jobs:
           app=$(cat build/app-path)
           IRIS_STUDIO_CHECK=1 "$app/Contents/MacOS/iris_studio_desktop"
           ditto -c -k --keepParent "$app" iris-studio-macos.zip
+          python3 tool/dmg.py
+          mv build/iris-studio-macos.dmg iris-studio-macos.dmg
       - uses: actions/upload-artifact@v4
         with:
           name: macos
-          path: iris-studio/iris-studio-macos.zip
+          path: |
+            iris-studio/iris-studio-macos.zip
+            iris-studio/iris-studio-macos.dmg
           if-no-files-found: error
 
   validate:
@@ -138,4 +143,4 @@ jobs:
             --repo "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" --draft \
             --title "Iris Studio · $GITHUB_REF_NAME · ${GITHUB_SHA:0:8}" \
             --notes "Local authoring builds for $GITHUB_SHA. The macOS application is ad hoc signed." \
-            iris-studio-web.zip iris-studio-macos.zip
+            iris-studio-web.zip iris-studio-macos.zip iris-studio-macos.dmg

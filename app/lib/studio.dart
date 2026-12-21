@@ -227,6 +227,7 @@ class _Studio extends State<Studio> {
     stopSharing();
     wheelTimer?.cancel();
     tick?.cancel();
+    host.watchPairing(null);
     host.onCheckpoint = null;
     host.onKey = null;
     host.onAppearance = null;
@@ -251,7 +252,23 @@ class _Studio extends State<Studio> {
     host.onCheckpoint = checkpoint;
     host.onAppearance = refresh;
     if (widget.initialPack != null) load(widget.initialPack!, 'preview-check');
-    restore();
+    restore().whenComplete(() {
+      if (!mounted) return;
+      host.watchPairing((code) {
+        if (!mounted) return;
+        if (history != null ||
+            draft != null ||
+            choose != null ||
+            dialog != null ||
+            busy) {
+          setState(
+            () => message = 'Return to Projects and choose Connect to server to open a new link.',
+          );
+          return;
+        }
+        connect(initial: code);
+      });
+    });
   }
 
   Future<void> restore() async {

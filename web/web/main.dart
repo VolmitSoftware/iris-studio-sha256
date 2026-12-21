@@ -53,6 +53,36 @@ void main() {
 }
 
 class Browser extends StudioHost {
+  JSFunction? _pairingListener;
+
+  @override
+  void watchPairing(void Function(String code)? show) {
+    if (_pairingListener case final previous?) {
+      web.window.removeEventListener('hashchange', previous);
+      _pairingListener = null;
+    }
+    if (show == null) return;
+    void review() {
+      if (web.window.location.hash != '#connect') return;
+      web.window.history.replaceState(
+        web.window.history.state,
+        '',
+        web.window.location.href.split('#').first,
+      );
+      show('');
+    }
+
+    _pairingListener = ((web.Event _) => review()).toJS;
+    web.window.addEventListener('hashchange', _pairingListener);
+    review();
+  }
+
+  @override
+  void Function()? get openDesktop =>
+      web.window.navigator.platform.startsWith('Mac')
+          ? () => web.window.location.assign('iris-studio://connect')
+          : null;
+
   final preference = web.window.matchMedia('(prefers-color-scheme: dark)');
   @override
   bool get systemDark => preference.matches;

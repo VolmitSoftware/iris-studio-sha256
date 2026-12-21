@@ -207,6 +207,10 @@ abstract class StudioHost {
   /// A local browser preview may resume the last saved workspace after a rebuild.
   String? Function()? onCheckpoint;
   String? takeCheckpoint() => null;
+
+  /// A launch can prefill the review panel. It never exchanges a code.
+  void watchPairing(void Function(String code)? show) {}
+  void Function()? get openDesktop => null;
   bool get systemDark => true;
   Future<(int, String)> direct(Uri uri, {String? body, String? bearer}) =>
       throw UnsupportedError('Direct connections unavailable');

@@ -10,3 +10,6 @@ service-account-*.json
 *-firebase-adminsdk-*.json
 .firebase/
 firebase-debug*.log
+
+# Single-use Studio credentials
+*.pair

@@ -32,6 +32,7 @@ import 'package:iris_studio/studio.dart';
 import 'package:path_provider/path_provider.dart';
 
 import 'engine.dart';
+import 'pairing_launch.dart';
 import 'preview_share.dart';
 
 Future<void> main() async {
@@ -162,6 +163,11 @@ Future<void> main() async {
 }
 
 class Desktop extends StudioHost with WidgetsBindingObserver {
+  final _launch = PairingLaunch();
+  @override
+  void watchPairing(void Function(String code)? show) =>
+      unawaited(_launch.watch(show));
+
   @override
   bool get systemDark =>
       WidgetsBinding.instance.platformDispatcher.platformBrightness ==

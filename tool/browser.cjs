@@ -31,7 +31,7 @@ async function check() {
       await choose(path).click();
     };
     const fill = (name,text) => page.getByLabel(name,{exact:true}).first().fill(text);
-    await page.goto(pathToFileURL(resolve('web/build/index.html')).href);
+    await page.goto(pathToFileURL(resolve(process.env.IRIS_WEB_ROOT || 'web/build', 'index.html')).href);
     await click('Create dimension');
     await fill('Dimension name','Test Valley');
     await click('Foundation');

@@ -3,3 +3,10 @@ build/
 .DS_Store
 *.iml
 .idea/
+
+# Local Firebase Admin and deployment credentials
+service-account.json
+service-account-*.json
+*-firebase-adminsdk-*.json
+.firebase/
+firebase-debug*.log

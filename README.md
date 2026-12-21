@@ -47,3 +47,9 @@ The project model preserves original bytes for untouched files. Editing a JSON r
 The GitHub Actions workflow builds the web and macOS archives, validates the browser export with the bundled Iris engine, and creates a draft release on successful branch pushes. The build jobs use read-only tokens. Only the draft job receives release write access. The macOS job needs read access to the Iris and VolmLib repositories. Set repository variables `IRIS_REF` and `VOLMLIB_REF` to compatible revisions to override their default `master` branches.
 
 Set `IRIS_MODEL` to a local `.iob` path when running the browser check to include fixed-model import and jigsaw placement. The ordinary check includes terrain, additional regions and biomes, block states, caves, trees, hydrology, entities, spawners and loot.
+
+## Prepare Firebase Hosting locally
+
+The default Firebase project is `iris-dimension-studio`. Build the static client with `tool/web.sh` and run `python3 tool/hosting.py` to stage the public files under `build/hosting`. Open its `index.html` directly for offline review. The Hosting predeploy hook repeats both steps. There is no automatic Firebase deployment in the build workflow.
+
+Keep `service-account.json` at the ignored repository root with owner-only permissions. The build and browser do not use it. Reserve Application Default Credentials for an explicitly approved Hosting deployment. Confirm the target project and channel first. A custom domain can be attached in Hosting without changing the app.

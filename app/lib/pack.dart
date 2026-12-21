@@ -19,6 +19,7 @@ void checkPath(String path) {
                 s == '.' ||
                 s == '..' ||
                 s.toLowerCase() == '.git' ||
+                s.toLowerCase() == 'service-account.json' ||
                 s.endsWith('.') ||
                 s.endsWith(' '),
           )) {

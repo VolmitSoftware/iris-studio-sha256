@@ -25,6 +25,11 @@ extension _Library on _Studio {
         busy ? null : () => openProject(false),
         leading: ArcaneIcon.archive(size: IconSize.sm),
       ),
+      rowItem(
+        'My templates',
+        () => templateLibrary(),
+        leading: ArcaneIcon.copy(size: IconSize.sm),
+      ),
       rowItem('Browse blocks', () => browse((_) {}), leading: art('palettes')),
       rule(),
       group('Recent projects'),

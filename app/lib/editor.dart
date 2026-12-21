@@ -617,6 +617,10 @@ extension _Editor on _Studio {
                     },
               primary: true,
             ),
+            action(
+              'My templates',
+              () => templateLibrary(type: type, linked: linked),
+            ),
             action('Cancel', closePanel, quiet: true),
           ]),
         ]),
@@ -677,6 +681,11 @@ extension _Editor on _Studio {
                 primary: true,
               ),
               if (!copy) action('Duplicate', () => manageResource(true)),
+              if (!copy &&
+                  (widget.schemas.root(type).isNotEmpty ||
+                      type == 'images' ||
+                      type == 'objects'))
+                action('Save as template', () => saveTemplate(source)),
               if (!copy)
                 action(
                   'Save file',
@@ -803,9 +812,9 @@ extension _Editor on _Studio {
     );
   }
 
-  void saveZip({bool template = false}) => run(() async {
+  void saveZip() => run(() async {
     final source = pack;
-    final name = '${source.key}${template ? "-template" : ""}.zip';
+    final name = '${source.key}.zip';
     if (await host.save(name, source.zip())) message = 'Exported $name';
   });
 
@@ -846,7 +855,7 @@ extension _Editor on _Studio {
                         })
                       : null,
                 ),
-              action('Save as template', () => saveZip(template: true)),
+              action('Save as template', () => saveTemplate(pack.dimension)),
               if (picture != null || world != null)
                 action(
                   'Save screenshot',
@@ -856,7 +865,7 @@ extension _Editor on _Studio {
                 ),
             ]),
             hint(
-              'A template is an independent pack. Open its ZIP as a fresh draft.',
+              'Save a reusable starting point in My templates. Choose Save ZIP for an ordinary Iris pack.',
             ),
           ] else ...[
             bar([
@@ -866,6 +875,7 @@ extension _Editor on _Studio {
                 primary: true,
               ),
               action('New resource', () => newResource()),
+              action('My templates', () => templateLibrary()),
               action('Pack references', () => navigateReferences()),
               action('History', () => navigate('History')),
               action('Export dimension', () => navigate('Export dimension')),

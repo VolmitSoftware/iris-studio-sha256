@@ -235,6 +235,7 @@ class Desktop extends StudioHost with WidgetsBindingObserver {
             .substring(path.length + 1)
             .replaceAll(Platform.pathSeparator, '/');
         if (name.split('/').last == '.git') continue;
+        checkPath(name);
         if (item is Directory) await visit(item);
         if (item is File) input[name] = await item.readAsBytes();
         if (item is Link) {

@@ -71,6 +71,16 @@ extension Components on Pack {
     }
 
     switch (kind) {
+      case 'regions':
+        if (!parent.startsWith('dimensions/')) {
+          throw const FormatException('Choose a dimension for this region.');
+        }
+        add('regions', key);
+      case 'biomes':
+        if (!parent.startsWith('regions/')) {
+          throw const FormatException('Choose a region for this land biome.');
+        }
+        add('landBiomes', key);
       case 'caves':
         return placeCave(asset, parent, mode: owner['caveMode'] ?? 'ADD');
       case 'procedural':

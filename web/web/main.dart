@@ -118,8 +118,9 @@ class Browser extends StudioHost {
     if (selected.isEmpty) return null;
     final input = <String, Uint8List>{};
     for (final f in selected) {
-      if (!f.webkitRelativePath.split('/').contains('.git'))
-        input[f.webkitRelativePath] = await bytes(f);
+      if (f.webkitRelativePath.split('/').contains('.git')) continue;
+      checkPath(f.webkitRelativePath);
+      input[f.webkitRelativePath] = await bytes(f);
     }
     return Pack.open(input);
   }

@@ -6,6 +6,7 @@ import 'dart:typed_data';
 import 'package:iris_studio/host.dart';
 import 'package:iris_studio/pack.dart';
 import 'package:iris_studio/preview.dart';
+import 'package:iris_studio/resources.dart';
 
 /// A child JVM owns a single snapshot. It can be reused for additional views
 /// until an edit, seed change or cancellation invalidates that snapshot.
@@ -136,6 +137,32 @@ class Engine {
         },
         picks: [for (final section in picks) PickSection.from(section)],
       );
+    });
+  }
+
+  Future<Float32List> noise(
+    Pack pack,
+    int seed,
+    NoiseRequest grid, {
+    Report? report,
+  }) {
+    final key = base64Url.encode(utf8.encode(loadKey(grid.path)));
+    final type = grid.path.startsWith('expressions/')
+        ? 'expression'
+        : 'generator';
+    final command =
+        'noise ${grid.x} ${grid.z} $key ${grid.span / grid.size} ${grid.size} $type';
+    return _request(pack, seed, command, report, (_, bytes) async {
+      final n = grid.size * grid.size;
+      if (bytes.length != 4 * n) {
+        throw const FormatException('Incomplete noise samples');
+      }
+      final data = ByteData.sublistView(bytes);
+      final out = Float32List(n);
+      for (int i = 0; i < n; i++) {
+        out[i] = data.getFloat32(i * 4);
+      }
+      return out;
     });
   }
 

@@ -32,6 +32,7 @@ Future<void> main() async {
   Future<Uint8List> bytes(String file) async => Uint8List.sublistView(
     await rootBundle.load('packages/iris_studio/assets/$file'),
   );
+  final noise = await bytes('noise.zip');
   final atlas = Atlas(await bytes('VolmitAtlas.zip'));
   final schemas = Schemas(
     await bytes('schemas.zip'),
@@ -89,7 +90,13 @@ Future<void> main() async {
       : null;
   final app = ArcaneApp(
     slots: slots,
-    child: Studio(atlas, schemas, host, initialPack: visual ? initial : null),
+    child: Studio(
+      atlas,
+      schemas,
+      host,
+      noise: noise,
+      initialPack: visual ? initial : null,
+    ),
   );
   runApp(visual ? RepaintBoundary(key: capture, child: app) : app);
   if (checking) {
@@ -148,6 +155,13 @@ class Desktop extends StudioHost with WidgetsBindingObserver {
       engine.openStudio(pack, seed, options);
   @override
   void closeStudio() => unawaited(engine.closeStudio());
+  @override
+  Future<Float32List> noise(
+    Pack pack,
+    int seed,
+    NoiseRequest grid, {
+    Report? report,
+  }) => engine.noise(pack, seed, grid, report: report);
   @override
   Future<List<Model>> models(Pack pack, String key, {Report? report}) =>
       engine.models(pack, key, report: report);
@@ -367,6 +381,7 @@ class _CheckedDesktop extends Desktop {
       'O': 'object',
       'D': 'designer',
       'F2': 'comparison',
+      'N': 'noise',
     }.entries) {
       onKey!(view.key, false, false);
       await saveFrame(view.value);

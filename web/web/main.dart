@@ -18,6 +18,8 @@ import 'package:web/web.dart' as web;
 
 @JS('volmitAtlas')
 external String get atlasData;
+@JS('irisNoise')
+external String get noiseData;
 @JS('irisRegistry')
 external String get registryData;
 @JS('irisSchemas')
@@ -32,6 +34,7 @@ void main() {
         Atlas(base64Decode(atlasData)),
         Schemas(base64Decode(schemaData), base64Decode(registryData)),
         Browser(),
+        noise: base64Decode(noiseData),
       ),
     ),
   );

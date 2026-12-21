@@ -178,6 +178,9 @@ extension _Design on _Studio {
 
   Widget design(double w, double h, Json doc) {
     if (fileType == 'procedural') return recipeDesigner(w, h, doc);
+    if (fileType == 'generators' || fileType == 'expressions') {
+      return noiseDesigner(w, h, doc);
+    }
     final cursor = _Cursor(this, doc);
     final keys = (_designGroups[fileType] ?? []).where(
       cursor.available.containsKey,

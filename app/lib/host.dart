@@ -39,6 +39,19 @@ class MapRequest {
   });
 }
 
+class NoiseRequest {
+  final String path;
+  final double span;
+  final int x, z, size;
+  const NoiseRequest(
+    this.path, {
+    this.span = 512,
+    this.x = 0,
+    this.z = 0,
+    this.size = 384,
+  });
+}
+
 class MapSubject {
   final int id, color;
   final String path, name;
@@ -189,6 +202,12 @@ abstract class StudioHost {
       throw UnsupportedError('Requires desktop');
   void closeStudio() {}
   void cancelPreview() {}
+  Future<Float32List> noise(
+    Pack pack,
+    int seed,
+    NoiseRequest grid, {
+    Report? report,
+  }) => throw UnsupportedError('Requires desktop');
   Future<List<Model>> models(Pack pack, String key, {Report? report}) =>
       throw UnsupportedError('Requires desktop');
   Future<Chunk> generate(Pack pack, int seed, int x, int z, {Report? report}) =>

@@ -1,6 +1,9 @@
 package art.arcane.iris.probe;
 
 import art.arcane.iris.generation.runtime.Engine;
+import art.arcane.iris.generation.noise.IrisGeneratorStyle;
+import art.arcane.volmlib.util.math.RNG;
+import java.util.function.DoubleBinaryOperator;
 import art.arcane.iris.studio.map.StudioPicks;
 import art.arcane.iris.studio.map.components.MapLabels;
 import art.arcane.iris.studio.map.components.MapLayer;
@@ -81,6 +84,7 @@ public final class StudioPreview {
                     switch (request[0]) {
                         case "chunk" -> preview.chunk(x, z);
                         case "map" -> preview.map(x, z, request);
+                        case "noise" -> preview.noise(x, z, request);
                         default -> throw new IllegalArgumentException("Unknown preview operation");
                     }
                     for (var issue : RealPackProbeSupport.drainReported()) {
@@ -103,6 +107,37 @@ public final class StudioPreview {
         var header = new ChunkDump.Header(dimension, seed, engine.getMinHeight(), chunk.height());
         try (var writer = new ChunkDump.Writer(RESULT, header)) {
             writer.write(ChunkDump.capture(x, z, chunk.blocks(), chunk.biomes(), chunk.height()));
+        }
+    }
+
+    // Keep this in sync with NoiseExplorerGUI.loadPackGeneratorSources().
+    private void noise(int x, int z, String[] args) throws Exception {
+        var key = value(args[3]);
+        double step = Double.parseDouble(args[4]);
+        int size = Integer.parseInt(args[5]);
+        if (size < 1 || size > 2048 || !Double.isFinite(step) || step <= 0) {
+            throw new IllegalArgumentException("Invalid sampling grid");
+        }
+        var data = engine.getData();
+        var runtime = data.standalonePackRuntime();
+        DoubleBinaryOperator sample;
+        if (args[6].equals("expression")) {
+            if (data.getExpressionLoader().load(key) == null) throw new IllegalArgumentException("Missing " + key);
+            var style = new IrisGeneratorStyle().setExpression(key).create(seed, runtime);
+            sample = (a, b) -> style.noise(a, b);
+        } else {
+            var generator = data.getGeneratorLoader().load(key);
+            if (generator == null) throw new IllegalArgumentException("Missing " + key);
+            long mixedSeed = new RNG(seed).nextParallelRNG(3245).lmax();
+            sample = (a, b) -> generator.getHeight(runtime, a, b, mixedSeed);
+        }
+        progress("Sampling " + key);
+        try (var out = new DataOutputStream(new java.io.BufferedOutputStream(Files.newOutputStream(RESULT)))) {
+            for (int j = 0; j < size; j++) {
+                for (int i = 0; i < size; i++) {
+                    out.writeFloat((float) sample.applyAsDouble(x + (i - size / 2) * step, z + (j - size / 2) * step));
+                }
+            }
         }
     }
 

@@ -16,6 +16,8 @@ import 'materials.dart';
 import 'iob.dart';
 import 'recipes.dart';
 import 'preview.dart';
+import 'noise.dart';
+import 'expression.dart';
 import 'schema.dart';
 import 'resources.dart';
 import 'studio_icons.dart';
@@ -35,6 +37,7 @@ part 'library.dart';
 part 'wizard.dart';
 part 'lab.dart';
 part 'compare.dart';
+part 'noise_editor.dart';
 part 'curves.dart';
 part 'designer.dart';
 part 'recipe_controls.dart';
@@ -49,11 +52,13 @@ class Studio extends StatefulWidget {
   final Schemas schemas;
   final StudioHost host;
   final Pack? initialPack;
+  final Uint8List? noise;
   const Studio(
     this.atlas,
     this.schemas,
     this.host, {
     this.initialPack,
+    this.noise,
     super.key,
   });
   @override
@@ -91,6 +96,8 @@ class _Studio extends State<Studio> {
   final objectUI = _ObjectState();
   final designer = _DesignerState();
   var comparison = _Comparison();
+  late final noiseAtlas = NoiseAtlas(widget.noise);
+  var noiseUI = _NoiseState();
   List<Model> models = [];
   String galleryPath = '';
   Uint8List? objectImage;
@@ -264,6 +271,7 @@ class _Studio extends State<Studio> {
     paletteUI = _PaletteState();
     objectUI.clear();
     comparison = _Comparison();
+    noiseUI = _NoiseState();
     designer.reset("");
     history = History(input);
     draftId = id ?? 'pack-${DateTime.now().microsecondsSinceEpoch}';

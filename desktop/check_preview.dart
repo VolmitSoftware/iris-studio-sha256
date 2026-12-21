@@ -71,6 +71,19 @@ Future<void> main(List<String> args) async {
         report('$layer ${map.subjects.length} map subjects');
         File('../build/${pack.key}-$layer.png').writeAsBytesSync(map.image);
       }
+      final source = pack.files.keys.firstWhere(
+        (p) => p.startsWith('generators/') && p.endsWith('.json'),
+      );
+      final grid = await engine.noise(
+        pack,
+        1337,
+        NoiseRequest(source, size: 64),
+        report: report,
+      );
+      if (grid.length != 4096 || grid.any((v) => !v.isFinite)) {
+        throw StateError('Invalid sample in $source');
+      }
+      report('$source at (0, 0) = ${grid[32 * 64 + 32]}');
       for (final (x, z) in [(0, 0), (-1, 2)]) {
         final chunk = await engine.generate(pack, 1337, x, z, report: report);
         if (chunk.x != x || chunk.z != z || chunk.palette.isEmpty) {

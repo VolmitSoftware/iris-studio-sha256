@@ -26,6 +26,8 @@ The self-check launches the app, draws a frame, generates a chunk and loads an o
 ```sh
 node tool/browser.cjs
 tool/verify-export.sh
+node tool/properties.cjs && python3 tool/check-properties.py
+node tool/design.cjs && python3 tool/check-design.py
 (cd app && dart run tool/check_pack.dart /path/to/pack)
 ```
 
@@ -37,6 +39,7 @@ The original VolmitAtlas archive includes its credits and GPL license. Its pinne
 engine=$(cat build/engine-path)
 java --add-modules jdk.incubator.vector -cp "$engine/lib/*" tool/Schemas.java build/schemas.zip
 cp build/schemas.zip app/lib/assets/schemas.zip
+java --add-modules jdk.incubator.vector -cp "$engine/lib/*" tool/NoiseAtlas.java app/lib/assets/noise.zip
 (cd app && dart test)
 ```
 

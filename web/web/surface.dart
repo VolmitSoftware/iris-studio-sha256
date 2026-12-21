@@ -74,6 +74,7 @@ class _SurfaceState extends State<BrowserSurface> {
           }
         },
         'wheel': (e) {
+          if (s.wheel == null) return;
           e.preventDefault();
           s.wheel?.call((e as web.WheelEvent).deltaY);
         },

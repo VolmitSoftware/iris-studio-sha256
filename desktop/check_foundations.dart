@@ -2,6 +2,7 @@ import 'dart:io';
 
 import 'package:iris_studio/creation.dart';
 import 'package:iris_studio/atlas.dart';
+import 'package:iris_studio/landscapes.dart';
 import 'package:iris_studio/pack.dart';
 import 'package:iris_studio/preview.dart';
 import 'package:iris_studio/resources.dart';
@@ -24,6 +25,9 @@ Future<void> main(List<String> args) async {
   final preview = Landscape(atlas);
   final dir = Directory('../build/foundations')..createSync();
   final failures = <String>[];
+  final catalog = LandscapeCatalog(
+    File('../app/lib/assets/landscapes.zip').readAsBytesSync(),
+  );
   for (final preset in [
     Foundation.skylands,
     Foundation.cavernous,
@@ -31,14 +35,14 @@ Future<void> main(List<String> args) async {
     ...Foundation.values.where((t) => t != Foundation.skylands && !t.roof),
   ]) {
     if (args.isNotEmpty && !args.contains(preset.name)) continue;
-    final draft = Creation(preset)
+    final draft = Creation(preset, catalog: catalog)
       ..name = preset.title
       ..key = preset.name;
     final source = draft.build();
     final output = '${dir.path}/${preset.name}';
     File('$output.zip').writeAsBytesSync(source.zip());
     final pack = Pack.unzip(source.zip());
-    final errors = inspector.index(pack).errors;
+    final errors = inspector.index(pack).exportErrors;
     if (errors.isNotEmpty) failures.add('$preset registry $errors');
     final engine = Engine(home);
     try {

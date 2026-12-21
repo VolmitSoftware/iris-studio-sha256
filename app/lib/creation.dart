@@ -6,7 +6,9 @@ import 'pack.dart';
 import 'caves.dart';
 import 'jigsaw_kits.dart';
 import 'materials.dart';
+import 'landscapes.dart';
 import 'noise.dart';
+import 'water.dart' show waterFluid;
 part 'world_profiles.dart';
 
 enum Foundation {
@@ -61,11 +63,36 @@ class Creation {
   int skyBottom = 155, skyTop = 196;
   double footprint = .52;
   final Map<String, Set<String>> assignments = {};
-  Creation(this.base)
+  final LandscapeCatalog? catalog;
+  final habitats = <String>{};
+  bool decorateHabitats = true;
+  String get edition =>
+      base == Foundation.underworld ? 'underworld' : 'overworld';
+  Iterable<Habitat> get availableHabitats => catalog == null
+      ? const []
+      : [
+          for (final id in base.habitats) catalog!.regions[id]!,
+          for (final r in catalog!.regions.values)
+            if (r.source == edition && !base.habitats.contains(r.id)) r,
+        ];
+  Iterable<Habitat> get selectedHabitats sync* {
+    for (final id in habitats) {
+      yield catalog!.regions[id]!;
+    }
+  }
+
+  void restoreHabitats() {
+    assignments.removeWhere((key, _) => key.startsWith('wild/'));
+    habitats.clear();
+    if (catalog != null) habitats.addAll(base.habitats);
+  }
+
+  Creation(this.base, {this.catalog})
     : low = base.low,
       high = base.high,
       surface = base.surface {
     _defaults(Foundation.blank);
+    restoreHabitats();
   }
   void _defaults(Foundation before) {
     if (rock == before.rock && rockState.isEmpty) rock = base.rock;
@@ -88,6 +115,7 @@ class Creation {
     surfaceState = {};
     final old = base;
     base = next;
+    if (old != next) restoreHabitats();
     _defaults(old);
     low = next.low;
     high = next.high;
@@ -95,6 +123,13 @@ class Creation {
   }
 
   List<String> get errors => [
+    if (habitats.any((id) => catalog?.regions[id]?.source != edition))
+      'Choose regions from the current foundation’s dimension pack.'
+    else
+      for (final region in selectedHabitats)
+        if (assignments.containsKey(region.key) &&
+            !region.keys.any(assignments[region.key]!.contains))
+          'Choose a land biome for ${region.name}.',
     if (biomes.keys.any((id) => id == 'starter' || !identifier.hasMatch(id)) ||
         regions.toSet().length != regions.length ||
         regions.any((id) => id == 'starter' || !identifier.hasMatch(id)))
@@ -159,6 +194,8 @@ class Creation {
     surfaceState.toString(),
     rockState.toString(),
     regions.toString(),
+    habitats.join(","),
+    decorateHabitats,
     biomes.toString(),
     assignments.toString(),
     rainfall,
@@ -196,7 +233,10 @@ class Creation {
     add('dimensions/$key', {
       'name': name.trim(),
       'version': 1,
-      'regions': regionKeys,
+      'regions': [
+        ...regionKeys,
+        for (final region in selectedHabitats) region.key,
+      ],
       'logicalHeight': ceiling - floor,
       'dimensionHeight': {'min': floor, 'max': ceiling},
       if (!starter || sea != 63) 'fluidHeight': sea,
@@ -212,7 +252,11 @@ class Creation {
           'ambientLight': base == Foundation.cavernous ? .13 : .08,
         },
       },
-      if (base == Foundation.sandbox && !flowers && !trees && biomes.isEmpty)
+      if (base == Foundation.sandbox &&
+          habitats.isEmpty &&
+          !flowers &&
+          !trees &&
+          biomes.isEmpty)
         'decorate': false,
       if (fluid != 'water') 'fluidPalette': palette(fluid),
       if (scale != 1) 'continentZoom': scale,
@@ -223,6 +267,13 @@ class Creation {
           'enabled': true,
           'density': waterDensity,
           'climate': {'enabled': true},
+          // Volcanic biomes route lava locally even in a water dimension.
+          if (habitats.isNotEmpty)
+            'fluids': [
+              waterFluid('water', 'water'),
+              waterFluid('lava', 'lava', 'crust'),
+              waterFluid('crust', 'obsidian'),
+            ],
         },
       if (caves) ...{
         'carvingEnabled': true,
@@ -385,6 +436,15 @@ class Creation {
         });
       }
     }
+    catalog?.include(
+      files,
+      habitats,
+      caves: caves,
+      decoration: decorateHabitats,
+      assignments: assignments,
+      rivers: rivers,
+      floating: base == Foundation.skylands ? floating : null,
+    );
     final result = Pack(key, files);
     if (kit == null) return result;
     final identity = [

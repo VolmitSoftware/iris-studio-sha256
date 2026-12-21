@@ -298,6 +298,12 @@ extension _Templates on _Studio {
         return scroll(
           stack([
             bar([
+              if (widget.catalog != null &&
+                  (type == null || _builtInTypes.contains(type)))
+                action(
+                  'Browse Iris templates',
+                  () => builtIns(show, type: type, linked: linked),
+                ),
               action(
                 'Import template ZIP',
                 busy
@@ -414,13 +420,189 @@ extension _Templates on _Studio {
     show();
   });
 
+  static const _builtInTypes = [
+    'regions',
+    'biomes',
+    'caves',
+    'generators',
+    'procedural',
+    'objects',
+    'expressions',
+  ];
+
+  void builtIns(void Function() back, {String? type, _LinkTemplate? linked}) {
+    String source = 'overworld', kind = type ?? 'regions', query = '';
+    final editions = <String, ResourceIndex>{};
+    final catalog = widget.catalog!;
+    void show() => panel('Iris templates', (w, h) {
+      final library = editions.putIfAbsent(
+        source,
+        () => PackInspector(widget.schemas).index(catalog.components(source)),
+      );
+      final paths = library.byType[kind] ?? const <String>[];
+      String name(String file) {
+        if (kind == 'regions') {
+          return catalog.regions[loadKey(file).split('/').last]!.name;
+        }
+        if (kind == 'biomes') {
+          return library.pack.read(file)['name'] ?? loadKey(file);
+        }
+        return words(loadKey(file).split('/').last);
+      }
+
+      final list = [
+        for (final file in paths)
+          if (query.isEmpty ||
+              '${name(file)} $file'.toLowerCase().contains(query.toLowerCase()))
+            file,
+      ];
+      return scroll(
+        stack([
+          bar([
+            tool('Back', back),
+            for (final s in ['overworld', 'underworld'])
+              tool(
+                words(s),
+                () => setState(() => source = s),
+                active: source == s,
+                tab: true,
+              ),
+          ]),
+          if (type == null || type == 'objects')
+            bar([
+              for (final t in _builtInTypes)
+                if (type == null || t == 'objects' || t == 'procedural')
+                  tool(
+                    words(t),
+                    () => setState(() {
+                      kind = t;
+                      query = '';
+                    }),
+                    active: kind == t,
+                  ),
+            ], gap: 2),
+          searchBox(
+            'Find an Iris template',
+            query,
+            (s) => setState(() => query = s),
+          ),
+          hint(
+            '${list.length} ${list.length == 1 ? "template" : "templates"}   /   Each copy includes its dependencies.',
+          ),
+          if (list.isNotEmpty)
+            ListView.builder(
+              key: ValueKey('$source-$kind-$query'),
+              itemExtent: 48,
+              itemCount: list.length,
+              height: math.min(math.max(144, h - 200), list.length * 48.0),
+              itemBuilder: (_, i) {
+                final file = list[i];
+                final title = name(file);
+                final count = library.dependencies(file).length;
+                return _Press(
+                  'Use $file',
+                  busy
+                      ? null
+                      : () => run(() async {
+                          final item = StudioTemplate.capture(
+                            library,
+                            file,
+                            title,
+                            widget.schemas,
+                          );
+                          Uint8List? preview;
+                          try {
+                            if (kind == 'biomes' || kind == 'regions') {
+                              final biome = kind == 'regions'
+                                  ? 'biomes/${item.source.read(file)["landBiomes"].first}.json'
+                                  : file;
+                              final model = biomeSketch(
+                                item.source,
+                                item.source.read(biome),
+                                seed,
+                              );
+                              if (model.voxels.isNotEmpty) {
+                                preview = model.render(
+                                  widget.atlas,
+                                  pixels: 360,
+                                );
+                              }
+                            } else if (kind == 'procedural') {
+                              preview = Growth(
+                                item.source,
+                                Recipe(item.source.read(file)),
+                                seed,
+                                0,
+                              ).model().render(widget.atlas, pixels: 360);
+                            } else if (kind == 'objects') {
+                              preview = objectUI
+                                  .fixed(item.source.files[file]!)
+                                  .model
+                                  .render(widget.atlas, pixels: 360);
+                            }
+                          } on FormatException {
+                            // A component can still be copied if it requires the native preview.
+                          }
+                          useTemplate(
+                            item,
+                            show,
+                            type: type,
+                            linked: linked,
+                            preview: preview,
+                            initialRole:
+                                BiomeRole.values
+                                    .where(
+                                      (role) =>
+                                          library.usedBy[file]?.any(
+                                            (link) =>
+                                                link.trail.first == role.field,
+                                          ) ??
+                                          false,
+                                    )
+                                    .firstOrNull ??
+                                BiomeRole.land,
+                          );
+                        }),
+                  fill: true,
+                  height: 46,
+                  child: Row(
+                    spacing: 9,
+                    children: [
+                      fileIcon(file),
+                      Expanded(
+                        child: stack([
+                          label(title, bold: true),
+                          label(file, size: 11, muted: true),
+                        ], gap: 2),
+                      ),
+                      label(
+                        '$count ${count == 1 ? "file" : "files"}',
+                        size: 11,
+                        muted: true,
+                      ),
+                    ],
+                  ),
+                );
+              },
+            ),
+        ], gap: 7),
+        h,
+        id: 'iris-templates',
+      );
+    });
+    show();
+  }
+
   void useTemplate(
     StudioTemplate item,
     void Function() back, {
     String? type,
     _LinkTemplate? linked,
-    required void Function() organize,
+    void Function()? organize,
+    Uint8List? preview,
+    BiomeRole initialRole = BiomeRole.land,
   }) {
+    var role = initialRole;
     String key = item.key;
     if (!item.project && history != null && pack.files.containsKey(item.root)) {
       key = '$key-copy';
@@ -464,6 +646,8 @@ extension _Templates on _Studio {
       return scroll(
         stack([
           label(item.root, bold: true, wrap: true),
+          if (preview != null)
+            Image.memory(preview, alt: item.name, height: 152, fillWidth: true),
           if (!usable) hint('Open a project to add this component.'),
           if (usable) ...[
             TextInput(
@@ -472,16 +656,20 @@ extension _Templates on _Studio {
               onChanged: (v) => setState(() => key = v),
             ),
             if (owners.isNotEmpty)
-              enumRow(
-                'placement',
-                owner,
-                [skip, ...owners],
-                (s) {
-                  owner = s;
-                  show();
-                },
-                title: item.type == 'biomes' ? 'Add as land biome' : 'Place in',
-              ),
+              enumRow('placement', owner, [skip, ...owners], (s) {
+                owner = s;
+                show();
+              }, title: item.type == 'biomes' ? 'Add to region' : 'Place in'),
+            if (item.type == 'biomes' && owner != skip)
+              bar([
+                label('Biome role', muted: true),
+                for (final r in BiomeRole.values)
+                  tool(
+                    r.label,
+                    () => setState(() => role = r),
+                    active: r == role,
+                  ),
+              ]),
             if (item.parameters.isNotEmpty) group('Starting parameters'),
             for (final f in item.parameters)
               if (f.value is bool)
@@ -547,7 +735,7 @@ extension _Templates on _Studio {
                           final file = paths[item.root]!;
                           final next = owner == skip
                               ? copy
-                              : copy.attach(owner, file);
+                              : copy.attach(owner, file, role: role);
                           closePanel();
                           if (project) {
                             setState(() => load(next));
@@ -574,7 +762,7 @@ extension _Templates on _Studio {
                       );
                     }),
             ),
-            action('Organize', organize),
+            if (organize != null) action('Organize', organize),
             action('Back', back),
           ]),
         ]),

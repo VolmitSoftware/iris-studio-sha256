@@ -17,6 +17,7 @@ import 'surface.dart';
 
 import 'package:flutter/widgets.dart';
 import 'package:iris_studio/atlas.dart';
+import 'package:iris_studio/landscapes.dart';
 import 'package:iris_studio/creation.dart';
 import 'package:iris_studio/host.dart';
 import 'package:iris_studio/pack.dart';
@@ -97,6 +98,7 @@ Future<void> main() async {
       schemas,
       host,
       noise: noise,
+      catalog: LandscapeCatalog(await bytes('landscapes.zip')),
       initialPack: visual ? initial : null,
     ),
   );

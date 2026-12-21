@@ -1,0 +1,322 @@
+import 'dart:convert';
+import 'dart:io';
+import 'dart:typed_data';
+
+import 'package:archive/archive.dart';
+import 'package:iris_studio/atlas.dart';
+import 'package:iris_studio/pack.dart';
+import 'package:iris_studio/resources.dart';
+import 'package:iris_studio/schema.dart';
+
+// Each row selects a climate, land pool, sea, shore and underground pool.
+// Keep the source file names so that all subresources remain editable.
+const regions = {
+  'orchards': (
+    'Golden orchards',
+    'temperate',
+    'temperate/golden-poplar-grove temperate/meadows temperate/flower-forest temperate/cherry-blossom-forest',
+    'ocean/deep',
+    'temperate/shore/oak-beach',
+    'chalk-gardens travertine-gardens',
+  ),
+  'redwoods': (
+    'Redwood foothills',
+    'tundra',
+    'tundra/redwood-forest tundra/amber-poplar-forest tundra/autumn tundra/taiga',
+    'tundra/sea/lake',
+    'tundra/shore/beach-stone',
+    'moss-pillars drip',
+  ),
+  'summits': (
+    'Alpine divide',
+    'terralost',
+    'terralost/alpine-grove terralost/alpine-highlands mountain/mountain mountain/calcite-base',
+    'ocean/dark-depth-ocean',
+    'tundra/shore/beach',
+    'mountain-caves calcite',
+  ),
+  'marsh': (
+    'Willow floodplain',
+    'swamp',
+    'swamp/marsh swamp/handy-willow-forest swamp/swamp-mangrove-lake estranged/stiltroot-shallows',
+    'swamp/sea/lake',
+    'swamp/shore/beach',
+    'swamp lush',
+  ),
+  'dunes': (
+    'Oasis country',
+    'hot',
+    'hot/desert-dunes hot/desert-dunes-red hot/oasis hot/small-valley',
+    'hot/sea/ocean',
+    'hot/shore/beach',
+    'sandstone sand-hollows',
+  ),
+  'mesas': (
+    'Painted mesas',
+    'hot',
+    'mesa/red mesa/plateau mesa/valleys mesa/yellow',
+    'hot/sea/ocean-cliffs',
+    'hot/shore/beach-grass',
+    'red-sandstone mixed-sandstone',
+  ),
+  'rime': (
+    'Blue ice fields',
+    'frozen',
+    'frozen/ice-spikes frozen/hills frozen/pale-pines frozen/tundra-winter',
+    'frozen/sea/ocean',
+    'frozen/shore/beach',
+    'glacial frost-shards',
+  ),
+  'taiga': (
+    'Winter pines',
+    'frozen',
+    'frozen/pines frozen/pine-hills frozen/spruce-plains tundra/frosted-peaks',
+    'frozen/sea/ocean',
+    'frozen/shore/beach',
+    'ice-lite ice-caves',
+  ),
+  'caldera': (
+    'Cinder highlands',
+    'tropical',
+    'tropical/volcanoes tropical/volcanic-plains tropical/beach-charred tropical/mountain-middle',
+    'tropical/submerged-volcanic',
+    'tropical/beach-charred',
+    'sulfur-hollows volcanic',
+  ),
+  'reefs': (
+    'Coral keys',
+    'tropical',
+    'tropical/rainforest-island tropical/island-beach tropical/plains temperate/island',
+    'ocean/warm',
+    'tropical/beach',
+    'travertine-gardens lantern-grotto',
+  ),
+  'rainforest': (
+    'Bamboo headwaters',
+    'tropical',
+    'tropical/rainforest tropical/bamboo-forest tropical/wilds tropical/rainforest-hills',
+    'tropical/sea/coral-ocean',
+    'tropical/beach-bamboo',
+    'jungle moss-pillars',
+  ),
+  'orchid': (
+    'Bloomspire groves',
+    'estranged',
+    'estranged/bloomspire-orchard estranged/birchglass-heath estranged/bonsai estranged/candlewood-grove',
+    'ocean/rich-oceans',
+    'temperate/shore/beach',
+    'amethyst crystalized-overgrown',
+  ),
+  'needles': (
+    'Windcut spires',
+    'estranged',
+    'estranged/skyreach-pines estranged/slinky-spires estranged/spindlewood estranged/baobab-grove',
+    'ocean/deep',
+    'temperate/shore/beach',
+    'flux-crystal-caverns magnetic-hollows',
+  ),
+  'glass': (
+    'Magnetic badlands',
+    'magnetics',
+    'magnetics/glass magnetics/dunes magnetics/plains magnetics/mycelium',
+    'ocean/deep',
+    'ocean/shore/beach',
+    'polarity-grotto magnetic-hollows',
+  ),
+  'fungi': (
+    'Giant mushroom beds',
+    'mushroom',
+    'mushroom/forest mushroom/crimson-forest mushroom/warped-forest mushroom/plains',
+    'mushroom/sea/lake',
+    'mushroom/shore/beach',
+    'mushroom lantern-grotto',
+  ),
+  'geodes': (
+    'Amethyst terraces',
+    'terralost',
+    'terralost/amethyst-rainforest terralost/amethyst-canyon estranged/weeping-mire estranged/mistveil-swamp',
+    'ocean/deep',
+    'tundra/shore/beach',
+    'amethyst travertine-gardens',
+  ),
+  'embers': (
+    'Emberbark wastes',
+    'estranged',
+    'estranged/emberbark-woods estranged/emberbark-poplar-grove hot/desert-dunes tropical/volcanic-plains',
+    'hot/sea/ocean',
+    'hot/shore/beach',
+    'ember-rifts ember-vaults',
+  ),
+  'souls': (
+    'Soul glass barrens',
+    'frozen',
+    'frozen/ice-spikes frozen/plains frozen/pines frozen/pale-pines',
+    'frozen/sea/ocean',
+    'frozen/shore/beach',
+    'frost-vaults glacial',
+  ),
+  'warped': (
+    'Warped canopy',
+    'mushroom',
+    'mushroom/warped-forest estranged/candlewood-grove estranged/baobab-grove mushroom/crimson-forest',
+    'mushroom/sea/lake',
+    'mushroom/shore/beach',
+    'mushroom lava-lamp',
+  ),
+  'basalt': (
+    'Basalt rift',
+    'hot',
+    'mesa/red mesa/dark hot/mountain-plains tropical/beach-charred',
+    'hot/sea/ocean-cliffs',
+    'hot/shore/beach',
+    'volcanic sulfur',
+  ),
+};
+const nether = {'embers', 'souls', 'warped', 'basalt'};
+
+void main(List<String> args) {
+  final root = args.firstOrNull ?? '../../../IrisDimensions';
+  final inspector = PackInspector(
+    Schemas(File('lib/assets/schemas.zip').readAsBytesSync()),
+  );
+  final zip = Archive();
+  void add(String path, Uint8List bytes) {
+    checkPath(path);
+    zip.add(ArchiveFile.bytes(path, bytes)..lastModTime = 0);
+  }
+
+  for (final source in ['overworld', 'underworld']) {
+    final dir = '$root/$source';
+    final files = <String, Uint8List>{};
+    final graph = <String, Json>{};
+    final names = <String, String>{};
+    Json read(String file) =>
+        jsonDecode(File('$dir/$file.json').readAsStringSync());
+    // Limit each habitat to its characteristic models. Retain the original
+    // placement, rotation, scale and replacement rules for the selected models.
+    List<Json> objects(List entries) {
+      final candidates = <Json>[];
+      for (final raw in entries) {
+        final obj = raw is String && raw.startsWith('snippet/')
+            ? read(raw)
+            : raw;
+        if (obj is! Json || obj['place'] is! List) continue;
+        final models = (obj['place'] as List)
+            .whereType<String>()
+            .where((key) {
+              final f = File('$dir/objects/$key.iob');
+              return f.existsSync() && f.lengthSync() < 65536;
+            })
+            .take(2)
+            .toList();
+        if (models.isNotEmpty) candidates.add({...obj, 'place': models});
+      }
+      int score(Json m) =>
+          RegExp(
+            'tree|palm|willow|redwood|coral|mushroom|sphinx|cactus|crystal',
+          ).hasMatch(m['place'].first)
+          ? 0
+          : 1;
+      candidates.sort((a, b) => score(a).compareTo(score(b)));
+      return candidates.take(2).toList();
+    }
+
+    void collect(String path, [Json? initial]) {
+      if (files.containsKey(path)) return;
+      checkPath(path);
+      if (path.endsWith('.iob')) {
+        files[path] = File('$dir/$path').readAsBytesSync();
+        return;
+      }
+      final doc = initial ?? read(path.substring(0, path.length - 5));
+      if (path.startsWith('biomes/')) {
+        // Keep an independent, finite pool. The source packs' child links
+        // otherwise pull in whole continents, towns and their loot tables.
+        for (final key in [
+          'children',
+          'floatingChildBiomes',
+          'childStyle',
+          'childShrinkFactor',
+          'structures',
+          'loot',
+          'entitySpawners',
+        ]) {
+          doc.remove(key);
+        }
+        if (!path.startsWith('biomes/carving/')) doc.remove('caves');
+        final placements = doc.remove('objects');
+        if (placements is List) {
+          final keep = objects(placements);
+          if (keep.isNotEmpty) doc['objects'] = keep;
+        }
+        if (path == 'biomes/terralost/amethyst-canyon.json') {
+          doc['name'] = 'Amethyst Canyon';
+        }
+        names[loadKey(path)] = doc['name'] ?? loadKey(path);
+      }
+      final bytes = files[path] = utf8.encode(jsonEncode(doc));
+      final facts = inspector.inspect(path, bytes);
+      if (facts.issues.isNotEmpty) throw StateError(facts.issues.join('\n'));
+      final outgoing = graph[path] = <String, dynamic>{};
+      for (final link in facts.links) {
+        if (link.type == 'blocks' && !File('$dir/${link.to}').existsSync()) {
+          continue;
+        }
+        final targets = outgoing.putIfAbsent(
+          link.trail.first,
+          () => <String>[],
+        ) as List<String>;
+        if (!targets.contains(link.to)) targets.add(link.to);
+        collect(link.to);
+      }
+    }
+
+    for (final e in regions.entries) {
+      if (nether.contains(e.key) != (source == 'underworld')) continue;
+      final (title, climate, land, sea, shore, caves) = e.value;
+      final reference = read('regions/$climate');
+      final data = <String, dynamic>{
+        for (final k in [
+          'hydrologyPolicy',
+          'landBiomeZoom',
+          'shoreBiomeZoom',
+          'seaBiomeZoom',
+          'shoreHeightMin',
+          'shoreHeightMax',
+          'shoreHeightZoom',
+          'caveBiomeZoom',
+          'caves',
+        ])
+          if (reference.containsKey(k)) k: reference[k],
+        // Give regions from the same climate distinct colors on the map.
+        'color':
+            const {
+              'mesas': '#CE7141',
+              'taiga': '#6EA78F',
+              'caldera': '#D85836',
+              'reefs': '#3AC8CB',
+              'needles': '#8873C7',
+              'geodes': '#BD83DE',
+              'embers': '#D35A47',
+            }[e.key] ??
+            reference['color'],
+        'name': title,
+        'landBiomes': land.split(' '),
+        'seaBiomes': [sea],
+        'shoreBiomes': [shore],
+        'caveBiomes': [for (final id in caves.split(' ')) 'carving/$id'],
+      };
+      collect('regions/wild/${e.key}.json', data);
+    }
+    final metadata = {'graph': graph, 'names': names};
+    add('$source/catalog.json', utf8.encode(jsonEncode(metadata)));
+    for (final e in files.entries) {
+      add('$source/${e.key}', e.value);
+    }
+    stdout.writeln(
+      '$source: ${files.length} resources, ${names.length} biomes',
+    );
+  }
+  File('lib/assets/landscapes.zip')
+      .writeAsBytesSync(ZipEncoder().encodeBytes(zip));
+}

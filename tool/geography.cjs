@@ -57,7 +57,7 @@ async function main(){
     await click('regions/north.json');
     await click('Move up landBiomes 3');
     await click('dimensions/amber-hills.json');
-    await submit('regions 2 weight','2');
+    await submit('regions 7 weight','2');
     await page.screenshot({path:'build/dimension-landscape.png'});
     await click('Export dimension');
     const download=page.waitForEvent('download');
@@ -66,7 +66,7 @@ async function main(){
     const read=path=>JSON.parse(execFileSync('unzip',['-p','build/amber-hills.zip','amber-hills/'+path+'.json'],{encoding:'utf8'}));
     const dim=read('dimensions/amber-hills');
     assert.equal(dim.regionZoom,1.4);
-    assert.deepEqual(dim.regions,['starter',{region:'north',weight:2}]);
+    assert.deepEqual(dim.regions,['starter','wild/orchards','wild/redwoods','wild/marsh','wild/summits','wild/rainforest',{region:'north',weight:2}]);
     assert.deepEqual(read('regions/north').landBiomes,['starter','amber',{biome:'pines',weight:4}]);
     assert.equal(read('regions/north').hydrologyPolicy.rainfall,.4);
     const pines=read('biomes/pines');

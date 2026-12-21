@@ -129,6 +129,7 @@ extension _Wizard on _Studio {
                 t.title,
                 () => setState(() {
                   d.preset(t);
+                  ui.regionQuery = '';
                   for (final key in [
                     'Low offset',
                     'High offset',
@@ -229,8 +230,10 @@ extension _Wizard on _Studio {
           ],
         ],
         4 => [
+          if (d.catalog != null) regionLibrary(d),
+          group('Custom regions'),
           hint(
-            'Starter draws from all land biomes. Each extra region favors a single biome.',
+            'Starter draws from your custom biomes. Set their distribution in Biomes.',
           ),
           TextInput(
             label: 'Region identifier',
@@ -265,9 +268,13 @@ extension _Wizard on _Studio {
             decimal: true,
             min: 0,
           ),
-          hint('Rainfall applies when rivers and lakes are enabled.'),
+          hint(
+            'Rainfall applies to starter and custom regions when rivers and lakes are enabled.',
+          ),
         ],
         5 => [
+          if (d.habitats.isNotEmpty) habitatBiomes(d),
+          group('Custom biomes'),
           TextInput(
             label: 'Biome identifier',
             value: biome,
@@ -361,8 +368,24 @@ extension _Wizard on _Studio {
           hint(
             'Choose a cave to enable it. Edit its geometry in Cave explorer after creating the project.',
           ),
+          if (d.caves && d.habitats.isNotEmpty) ...[
+            group('Regional cave biomes'),
+            for (final r in d.selectedHabitats)
+              habitatLine(r, r.caves.join('  ·  ')),
+          ],
         ],
         9 => [
+          if (d.habitats.isNotEmpty) ...[
+            Checkbox(
+              label: 'Regional vegetation and objects',
+              value: d.decorateHabitats,
+              onChanged: (v) => setState(() => d.decorateHabitats = v),
+            ),
+            hint(
+              'Keep the original ground cover, procedural recipes and fixed models in selected regions.',
+            ),
+            group('Starter and custom biomes'),
+          ],
           Checkbox(
             label: 'Procedural trees',
             value: d.trees,
@@ -571,4 +594,149 @@ extension _Wizard on _Studio {
 
   String slug(String text) =>
       text.toLowerCase().trim().replaceAll(RegExp('[^a-z0-9_]+'), '-');
+}
+
+extension _Habitats on _Studio {
+  Widget habitatLine(Habitat r, String details) => Row(
+    spacing: 8,
+    children: [
+      swatch(r.color),
+      Expanded(
+        child: stack([
+          label(r.name, bold: true),
+          label(details, muted: true, size: 12, wrap: true),
+        ], gap: 2),
+      ),
+    ],
+  );
+
+  Widget regionLibrary(Creation d) {
+    final ui = wizardUI;
+    final matches = d.availableHabitats
+        .where((r) => r.matches(ui.regionQuery))
+        .toList();
+    return stack([
+      group('${words(d.edition)} regions   ·   ${d.habitats.length} selected'),
+      bar([
+        action(
+          'Restore defaults',
+          () => setState(() {
+            d.restoreHabitats();
+            ui.regionQuery = '';
+          }),
+        ),
+        action(
+          'Clear regions',
+          d.habitats.isEmpty ? null : () => setState(d.habitats.clear),
+        ),
+      ]),
+      searchBox(
+        'Find a region or biome',
+        ui.regionQuery,
+        (s) => setState(() => ui.regionQuery = s),
+      ),
+      if (matches.isEmpty) hint('No regions match this search.'),
+      if (matches.isNotEmpty)
+        island(
+          scroll(
+            inset(
+              stack([
+                for (final r in matches)
+                  _Press(
+                    r.name,
+                    () => setState(() {
+                      if (!d.habitats.add(r.id)) d.habitats.remove(r.id);
+                    }),
+                    active: d.habitats.contains(r.id),
+                    fill: true,
+                    height: 52,
+                    tip: [
+                      ...r.land,
+                      ...r.coast,
+                      if (d.caves) ...r.caves,
+                    ].join('  ·  '),
+                    child: Row(
+                      spacing: 8,
+                      children: [
+                        swatch(r.color),
+                        Expanded(
+                          child: stack([
+                            label(r.name, bold: true),
+                            label(r.land.join('  ·  '), size: 11, muted: true),
+                          ], gap: 2),
+                        ),
+                        if (d.habitats.contains(r.id))
+                          ArcaneIcon.check(size: IconSize.sm),
+                      ],
+                    ),
+                  ),
+              ], gap: 2),
+              x: 4,
+              y: 4,
+            ),
+            math.min(280, matches.length * 54.0 + 10),
+            id: 'regions-${d.edition}-${ui.regionQuery}',
+          ),
+        ),
+      hint(
+        'Select regions here, then choose their land biomes in Biomes. Each region brings its own coast and terrain.',
+      ),
+    ], gap: 7);
+  }
+
+  Widget habitatBiomes(Creation d) => stack([
+    group('Regional land biomes'),
+    hint(
+      'Keep at least one land biome in each region. Water and shore biomes stay linked.',
+    ),
+    for (final r in d.selectedHabitats) ...[
+      Row(
+        children: [
+          Expanded(child: habitatLine(r, r.coast.join('  ·  '))),
+          if (d.assignments.containsKey(r.key))
+            tool(
+              'Reset ${r.name}',
+              () => setState(() => d.assignments.remove(r.key)),
+              icon: ArcaneIcon.rotateCcw,
+            ),
+        ],
+      ),
+      bar([for (final key in r.keys) biomeChoice(d, r, key)], gap: 3),
+      rule(),
+    ],
+  ], gap: 7);
+
+  Widget biomeChoice(Creation d, Habitat r, String key) {
+    final pool = d.assignments[r.key] ?? r.keys.toSet();
+    final enabled = pool.contains(key);
+    final last = enabled && pool.length == 1;
+    return _Press(
+      'Toggle ${r.title(key)} in ${r.name}',
+      last
+          ? null
+          : () => setState(() {
+              final chosen = {...pool};
+              if (!chosen.add(key)) chosen.remove(key);
+              if (chosen.length == r.keys.length) {
+                d.assignments.remove(r.key);
+              } else {
+                d.assignments[r.key] = chosen;
+              }
+            }),
+      active: enabled,
+      tip: last ? 'Keep one land biome in ${r.name}' : key,
+      child: Row(
+        mainAxisSize: MainAxisSize.min,
+        spacing: 4,
+        children: [
+          if (enabled) ArcaneIcon.check(size: IconSize.sm),
+          label(
+            r.title(key).replaceFirst('Underworld ', ''),
+            size: 12,
+            muted: !enabled,
+          ),
+        ],
+      ),
+    );
+  }
 }

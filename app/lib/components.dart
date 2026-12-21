@@ -3,6 +3,16 @@ import 'caves.dart';
 import 'creation.dart';
 import 'pack.dart';
 
+enum BiomeRole {
+  land('Land', 'landBiomes'),
+  sea('Sea', 'seaBiomes'),
+  shore('Shore', 'shoreBiomes'),
+  cave('Caves', 'caveBiomes');
+
+  final String label, field;
+  const BiomeRole(this.label, this.field);
+}
+
 /// A guided insertion writes all dependencies in a single undoable revision.
 extension Components on Pack {
   Pack insertBiome(String region, String id, Foundation preset) {
@@ -59,7 +69,7 @@ extension Components on Pack {
     return write(generator, source).write(path, biome).write(region, parent);
   }
 
-  Pack attach(String parent, String asset) {
+  Pack attach(String parent, String asset, {BiomeRole role = BiomeRole.land}) {
     final owner = read(parent);
     final kind = asset.split('/').first;
     if (!files.containsKey(asset)) throw StateError('Missing $asset');
@@ -78,9 +88,9 @@ extension Components on Pack {
         add('regions', key);
       case 'biomes':
         if (!parent.startsWith('regions/')) {
-          throw const FormatException('Choose a region for this land biome.');
+          throw const FormatException('Choose a region for this biome.');
         }
-        add('landBiomes', key);
+        add(role.field, key);
       case 'caves':
         return placeCave(asset, parent, mode: owner['caveMode'] ?? 'ADD');
       case 'procedural':

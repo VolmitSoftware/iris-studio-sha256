@@ -1,0 +1,157 @@
+import 'dart:convert';
+import 'dart:typed_data';
+
+import 'atlas.dart';
+import 'pack.dart';
+
+/// Offline selection of IrisDimensions habitats. Only the files reached from
+/// the selected regions are copied. The exported pack has no catalog dependency.
+class LandscapeCatalog {
+  final Map<String, Uint8List> _files;
+  final _editions = <String, Json>{};
+  final regions = <String, Habitat>{};
+  LandscapeCatalog(Uint8List archive) : _files = Pack.readArchive(archive) {
+    for (final source in ['overworld', 'underworld']) {
+      final manifest = _editions[source] = _read('$source/catalog.json');
+      for (final path in (manifest['graph'] as Json).keys.where(
+        (p) => p.startsWith('regions/wild/'),
+      )) {
+        final data = _read('$source/$path');
+        final id = path.split('/').last.split('.').first;
+        regions[id] = Habitat(id, source, data, manifest['names']);
+      }
+    }
+  }
+  Json _read(String path) => jsonDecode(utf8.decode(_files[path]!));
+
+  Pack components(String source, {Habitat? only}) {
+    final files = <String, Uint8List>{};
+    // Component templates can be added to worlds with different fluid names.
+    include(
+      files,
+      [
+        for (final r in regions.values)
+          if (r.source == source && (only == null || r == only)) r.id,
+      ],
+      caves: true,
+      decoration: true,
+      rivers: false,
+      assignments: const {},
+    );
+    return Pack(source, files);
+  }
+
+  void include(
+    Map<String, Uint8List> files,
+    Iterable<String> selected, {
+    required bool caves,
+    required bool decoration,
+    required bool rivers,
+    required Map<String, Set<String>> assignments,
+    Json? floating,
+  }) {
+    final sources = selected.map((id) => regions[id]?.source).toSet();
+    if (sources.length > 1 || sources.contains(null)) {
+      throw const FormatException(
+        'Choose regions from a single dimension pack.',
+      );
+    }
+    final added = <String>{};
+    void copy(String source, String path) {
+      if (!added.add(path)) return;
+      if (files.containsKey(path)) {
+        throw FormatException('Template file already exists: $path');
+      }
+      final bytes = _files['$source/$path']!;
+      final links = _editions[source]!['graph'][path] as Json?;
+      final id = path.startsWith('regions/wild/')
+          ? path.split('/').last.split('.').first
+          : null;
+      final region = regions[id];
+      final chosen = region == null ? null : assignments[region.key];
+      final pool = chosen == null
+          ? null
+          : region!.keys.where(chosen.contains).toList();
+      if (pool != null && pool.isEmpty) {
+        throw FormatException('Choose a land biome for ${region!.name}.');
+      }
+      final skip = <String>{
+        if (!caves) ...['caveBiomes', 'caves'],
+        if (!decoration && path.startsWith('biomes/')) ...[
+          'objects',
+          'proceduralObjects',
+          'decorators',
+        ],
+        if (!rivers) 'hydrologyPolicy',
+      };
+      final island =
+          floating != null &&
+          path.startsWith('biomes/') &&
+          !path.startsWith('biomes/carving/');
+      if ((path.startsWith('biomes/') || path.startsWith('regions/')) &&
+          (skip.isNotEmpty || island || pool != null)) {
+        final doc = _read('$source/$path');
+        for (final key in skip) {
+          doc.remove(key);
+        }
+        if (pool != null) doc['landBiomes'] = pool;
+        if (island && (doc['generators'] as List?)?.isNotEmpty == true) {
+          final id = path.substring('biomes/'.length, path.length - 5);
+          final ranges = doc['generators'] as List;
+          if (ranges.every((r) => r is Json && (r['min'] ?? 0) >= 0)) {
+            doc['floatingChildBiomes'] = [
+              {...floating, 'biome': id},
+            ];
+          }
+        }
+        files[path] = encodeDocument(doc);
+      } else {
+        files[path] = bytes;
+      }
+      if (links != null) {
+        for (final entry in links.entries) {
+          if (skip.contains(entry.key)) continue;
+          for (final target in entry.value) {
+            if (entry.key == 'landBiomes' &&
+                pool != null &&
+                !pool.any((k) => target == 'biomes/$k.json')) {
+              continue;
+            }
+            copy(source, target);
+          }
+        }
+      }
+    }
+
+    for (final id in selected) {
+      final region = regions[id]!;
+      copy(region.source, 'regions/${region.key}.json');
+    }
+  }
+}
+
+class Habitat {
+  final String id, source;
+  final Json _doc, _names;
+  Habitat(this.id, this.source, this._doc, this._names);
+  String get key => 'wild/$id';
+  String get name => _doc['name'];
+  List<String> labels(String field) => [
+    for (final key in _doc[field]) _names[key] as String,
+  ];
+  List<String> get keys => List<String>.from(_doc['landBiomes']);
+  String title(String key) => _names[key];
+  List<String> get land => labels('landBiomes');
+  List<String> get coast => [...labels('seaBiomes'), ...labels('shoreBiomes')];
+  bool matches(String query) => [
+    name,
+    ...land,
+    ...coast,
+    ...caves,
+    ...keys,
+  ].any((s) => s.toLowerCase().contains(query.toLowerCase().trim()));
+  List<String> get caves => labels('caveBiomes');
+  int get color =>
+      int.tryParse('${_doc["color"]}'.replaceAll('#', ''), radix: 16) ??
+      0x778899;
+}

@@ -5,6 +5,7 @@ import 'caves.dart';
 import 'components.dart';
 import 'creation.dart';
 import 'materials.dart';
+import 'iob.dart';
 import 'noise.dart';
 import 'pack.dart';
 import 'preview.dart';
@@ -253,10 +254,12 @@ Model biomeSketch(Pack pack, Json doc, int seed) {
   final ground = PaletteSample(pack, layers, seed).model;
   final rng = math.Random(seed);
   final placements = doc['objects'];
-  final recipes = objectOrEmpty(doc['proceduralObjects'])['recipes'];
+  final recipes = resolveMaterial(pack, doc['proceduralObjects'])?['recipes'];
   final decorators = doc['decorators'];
   if (decorators is List) {
-    for (final row in decorators.whereType<Json>()) {
+    for (final entry in decorators) {
+      final row = resolveMaterial(pack, entry);
+      if (row == null) continue;
       final palette = row['palette'];
       if (palette is! List || palette.isEmpty) continue;
       final chance = numberOr(row['chance'], .1).clamp(0, 1);
@@ -282,15 +285,24 @@ Model biomeSketch(Pack pack, Json doc, int seed) {
       final keys = row['place'];
       if (keys is! List) continue;
       for (final key in keys.whereType<String>()) {
-        final file = '${key.split("#").first}.json';
-        if (!file.startsWith('procedural/') || !pack.files.containsKey(file)) {
+        final id = key.split('#').first;
+        final file = '$id.json';
+        final bytes = pack.files['objects/$id.iob'];
+        final Model object;
+        int lift = 1;
+        if (file.startsWith('procedural/') && pack.files.containsKey(file)) {
+          object = Growth(pack, Recipe(pack.read(file)), seed, 0).model();
+        } else if (bytes != null) {
+          object = FixedObject.read(bytes).model;
+          if (object.voxels.isEmpty) continue;
+          lift -= object.voxels.first.y;
+        } else {
           continue;
         }
-        final tree = Growth(pack, Recipe(pack.read(file)), seed, 0).model();
-        for (final v in tree.voxels) {
+        for (final v in object.voxels) {
           ground.voxels.add((
             x: v.x + 11,
-            y: v.y + 1,
+            y: v.y + lift,
             z: v.z + 7,
             block: v.block,
           ));

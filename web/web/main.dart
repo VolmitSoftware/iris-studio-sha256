@@ -5,6 +5,7 @@ import 'dart:typed_data';
 
 import 'package:arcane_ui_jaspr/arcane_ui_jaspr.dart';
 import 'package:iris_studio/atlas.dart';
+import 'package:iris_studio/landscapes.dart';
 import 'package:iris_studio/host.dart';
 import 'package:iris_studio/pack.dart';
 import 'package:iris_studio/schema.dart';
@@ -25,6 +26,8 @@ external String get atlasData;
 external String get noiseData;
 @JS('irisRegistry')
 external String get registryData;
+@JS('irisLandscapes')
+external String get landscapeData;
 @JS('irisSchemas')
 external String get schemaData;
 
@@ -38,6 +41,7 @@ void main() {
         Schemas(base64Decode(schemaData), base64Decode(registryData)),
         Browser(),
         noise: base64Decode(noiseData),
+        catalog: LandscapeCatalog(base64Decode(landscapeData)),
       ),
     ),
   );
@@ -114,7 +118,7 @@ class Browser extends StudioHost {
       final selected = await files('zip,.iris');
       if (selected.isEmpty) return null;
       final file = selected.single;
-      return Pack.unzip(await bytes(file), filename:file.name);
+      return Pack.unzip(await bytes(file), filename: file.name);
     }
     final selected = await files('', folder: true);
     if (selected.isEmpty) return null;

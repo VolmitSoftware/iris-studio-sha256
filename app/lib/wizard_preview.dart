@@ -6,7 +6,7 @@ class _WizardState {
   Uint8List? bytes, exact;
   final legends = <int, String>{};
   List<String> issues = [];
-  String description = '', error = '';
+  String description = '', error = '', regionQuery = '';
   int turn = 0;
   bool distribution = false, allFiles = false;
   void prepare(_Studio app, Creation draft, bool valid) {
@@ -264,6 +264,7 @@ extension _WizardPreview on _Studio {
       for (final f in source?.files.keys ?? const <String>[])
         if (f.startsWith('biomes/')) f,
     ].length;
+    final regions = d.regions.length + 1 + d.habitats.length;
     final count = source == null ? d.biomes.length + 1 : names;
     return stack([
       Row(
@@ -328,7 +329,7 @@ extension _WizardPreview on _Studio {
       label(d.base.title, bold: true),
       hint('Y ${d.floor} to ${d.ceiling - 1}   /   Sea Y ${d.sea}'),
       hint(
-        '${d.regions.length + 1} ${d.regions.isEmpty ? "region" : "regions"}   /   $count ${count == 1 ? "biome" : "biomes"}',
+        '$regions ${regions == 1 ? "region" : "regions"}   /   $count ${count == 1 ? "biome" : "biomes"}',
       ),
       if (step == 0) ...[
         label('packs/${d.key.isEmpty ? "…" : d.key}/', mono: true, size: 12),

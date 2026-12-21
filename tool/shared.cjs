@@ -73,11 +73,14 @@ async function main(){
     await click('Use block');
     await submit('Block rule 1 chance','0.75');
     await click('Place object in biome');
+    await page.locator('input[name="Search choices"]').last().fill('biomes/pines.json');
     await click('biomes/pines.json');
+    await page.locator('input[name="Search choices"]').last().fill('procedural/trees/canopy.json');
     await click('procedural/trees/canopy.json');
     await submit('Biome 1 placement 1 density','3');
     await click('Place object in region');
     await click('regions/north.json');
+    await page.locator('input[name="Search choices"]').last().fill('procedural/biomes/pines.json');
     await click('procedural/biomes/pines.json');
     await submit('Region 1 placement 1 chance','0.35');
     await page.screenshot({path:'build/mod-design.png'});

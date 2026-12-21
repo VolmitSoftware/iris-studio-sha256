@@ -33,6 +33,8 @@ jobs:
           build/playwright/node_modules/.bin/playwright install --with-deps chromium
           export NODE_PATH="$PWD/build/playwright/node_modules"
           IRIS_WEB_ROOT=build/hosting node tool/browser.cjs
+          node tool/landscapes.cjs
+          node tool/foundations.cjs
           node tool/health.cjs
           node tool/geography.cjs
           node tool/shared.cjs

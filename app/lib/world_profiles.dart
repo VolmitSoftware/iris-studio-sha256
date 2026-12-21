@@ -3,10 +3,31 @@ part of 'creation.dart';
 /// The presets write ordinary resources. Only foundation-specific features
 /// belong here. A change of landscape never depends on a remote template.
 extension WorldProfile on Foundation {
+  List<String> get habitats => switch (this) {
+    Foundation.blank || Foundation.sandbox => [],
+    Foundation.overworld => ['orchards', 'redwoods'],
+    Foundation.standard => [
+      'orchards',
+      'redwoods',
+      'marsh',
+      'summits',
+      'rainforest',
+    ],
+    Foundation.continental => ['summits', 'redwoods', 'mesas', 'marsh'],
+    Foundation.islands => ['reefs', 'rainforest', 'marsh'],
+    Foundation.tropical => ['rainforest', 'reefs', 'caldera', 'marsh'],
+    Foundation.cavernous => ['fungi', 'geodes', 'glass'],
+    Foundation.underworld => ['embers', 'souls', 'warped', 'basalt'],
+    Foundation.fantasy => ['orchid', 'needles', 'glass', 'geodes'],
+    Foundation.frozen => ['rime', 'taiga'],
+    Foundation.desert => ['dunes', 'mesas'],
+    Foundation.volcanic => ['caldera', 'glass'],
+    Foundation.skylands => ['needles', 'orchid'],
+  };
   String get summary => switch (this) {
     Foundation.blank => 'Four starter resources',
-    Foundation.overworld => 'Open grassland and hills',
-    Foundation.standard => 'Forest, ocean, rivers and caves',
+    Foundation.overworld => 'Orchards and redwood foothills',
+    Foundation.standard => 'Five climates and carved valleys',
     Foundation.continental => 'Large landmasses and long coasts',
     Foundation.islands => 'Sandy islands and deep ocean',
     Foundation.skylands => 'Floating meadows over low hills',
@@ -16,7 +37,7 @@ extension WorldProfile on Foundation {
     Foundation.tropical => 'Jungle canopy and warm shores',
     Foundation.desert => 'Sand dunes over sandstone',
     Foundation.fantasy => 'Pink trees, ledges and spires',
-    Foundation.underworld => 'Lava seas and a Nether ceiling',
+    Foundation.underworld => 'Emberbark, soul glass and lava',
     Foundation.sandbox => 'Level building ground',
   };
   bool get roof =>
@@ -48,7 +69,17 @@ extension WorldProfile on Foundation {
   };
   int get sea => this == Foundation.underworld ? 36 : 63;
   bool get caves =>
-      roof || this == Foundation.standard || this == Foundation.volcanic;
+      roof ||
+      const [
+        Foundation.standard,
+        Foundation.volcanic,
+        Foundation.desert,
+        Foundation.frozen,
+        Foundation.fantasy,
+        Foundation.tropical,
+        Foundation.continental,
+        Foundation.islands,
+      ].contains(this);
   String get cave => switch (this) {
     Foundation.volcanic || Foundation.underworld => 'Magma tubes',
     Foundation.cavernous => 'Fungal caverns',

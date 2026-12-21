@@ -78,7 +78,10 @@ extension _Library on _Studio {
       for (final (i, type) in Foundation.values.indexed)
         _Press(
           type.title,
-          () => setState(() => templateIndex = i),
+          () => setState(() {
+            templateIndex = i;
+            galleryRegion = galleryBiome = 0;
+          }),
           fill: true,
           height: 49,
           active: templateIndex == i,
@@ -96,32 +99,104 @@ extension _Library on _Studio {
           ),
         ),
     ], gap: 2);
-    final draft = Creation(chosen);
+    final draft = Creation(chosen, catalog: widget.catalog);
+    final selected = draft.selectedHabitats.toList();
+    final region = galleryRegion < 0 || selected.isEmpty
+        ? null
+        : selected[galleryRegion];
+    final key = region?.keys[galleryBiome];
+    final counts = foundationCounts.putIfAbsent(chosen, () {
+      final source =
+          (Creation(chosen, catalog: widget.catalog)
+                ..key = 'preview'
+                ..name = chosen.title)
+              .build();
+      int count(String type) =>
+          source.files.keys.where((p) => p.startsWith('$type/')).length;
+      return '${count("regions")} regions   /   ${count("biomes")} biomes   /   ${count("generators")} generators   /   ${count("objects")} models   /   ${count("procedural")} recipes';
+    });
+    final sample = region == null || key == null
+        ? thumbnails.putIfAbsent(chosen, () => landscape.diagram(draft))
+        : biomeThumbnails.putIfAbsent((region.source, key), () {
+            final source = widget.catalog!.components(
+              region.source,
+              only: region,
+            );
+            final model = biomeSketch(
+              source,
+              source.read('biomes/$key.json'),
+              draft.seed,
+            );
+            return model.render(widget.atlas, pixels: 690);
+          });
     final preview = stack([
       Row(
+        spacing: 9,
         children: [
           art('world-3d'),
-          const SizedBox(width: 9),
-          heading(chosen.title),
+          Expanded(child: heading(chosen.title)),
+          action('Use ${chosen.title}', () => start(chosen), primary: true),
         ],
       ),
+      hint(chosen.summary),
+      if (selected.isNotEmpty) label(counts, size: 12, wrap: true),
+      rule(),
+      if (selected.isNotEmpty)
+        bar([
+          tool(
+            'Terrain',
+            () => setState(() => galleryRegion = -1),
+            active: region == null,
+          ),
+          for (final (i, r) in selected.indexed)
+            _Press(
+              r.name,
+              () => setState(() {
+                galleryRegion = i;
+                galleryBiome = 0;
+              }),
+              active: region == r,
+              child: Row(
+                mainAxisSize: MainAxisSize.min,
+                spacing: 6,
+                children: [swatch(r.color, 9), label(r.name)],
+              ),
+            ),
+        ], gap: 3),
       Image.memory(
-        thumbnails.putIfAbsent(chosen, () => landscape.diagram(draft)),
-        alt: '${chosen.title} terrain sketch',
-        height: (h * .52).clamp(190, 520),
+        sample,
+        alt: region == null
+            ? '${chosen.title} terrain sketch'
+            : '${region.title(key!)} biome sketch',
+        height: (h * .43).clamp(190, 490),
         fillWidth: true,
       ),
-      hint(chosen.summary),
-      label(
-        'Surface    ${words(draft.surface)}  ·  ${words(draft.rock)}',
-        size: 13,
-        wrap: true,
-      ),
-      hint(
-        'Terrain sketch   /   Y ${draft.floor} to ${draft.ceiling - 1}   /   Sea Y ${draft.sea}',
-      ),
-      bar([action('Use ${chosen.title}', () => start(chosen), primary: true)]),
-    ]);
+      if (region != null) ...[
+        bar([
+          for (final (i, name) in region.land.indexed)
+            tool(
+              name.replaceFirst('Underworld ', ''),
+              () => setState(() => galleryBiome = i),
+              active: galleryBiome == i,
+              tab: true,
+              tip: region.keys[i],
+            ),
+        ], gap: 3),
+        hint('Biome sketch   /   ${region.coast.join("   ·   ")}'),
+        if (draft.caves)
+          hint('Underground   /   ${region.caves.join("   ·   ")}'),
+      ] else ...[
+        bar([
+          blockIcon(draft.surface, 26),
+          label(words(draft.surface)),
+          blockIcon(draft.rock, 26),
+          label(words(draft.rock)),
+        ]),
+        hint(
+          'Terrain sketch   /   Y ${draft.floor} to ${draft.ceiling - 1}   /   Sea Y ${draft.sea}',
+        ),
+      ],
+    ], gap: 9);
     return Row(
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
@@ -153,7 +228,11 @@ extension _Library on _Studio {
                     ],
                   )
                 else ...[
-                  templates,
+                  scroll(
+                    templates,
+                    (h * .32).clamp(180, 310),
+                    id: 'foundations',
+                  ),
                   preview,
                 ],
               ]),

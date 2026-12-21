@@ -66,6 +66,8 @@ async function check(){
     await p.getByText('structures/settlement.json',{exact:true}).first().waitFor();
     await shot('review');
     await p.setViewportSize({width:390,height:844});
+    // Wait for Arcane's responsive layout to replace the desktop sidebar.
+    await p.waitForFunction(()=>document.body.scrollWidth <= innerWidth);
     await shot('phone');
     assert.equal(await p.evaluate(()=>document.body.scrollWidth <= innerWidth),true);
     await p.setViewportSize({width:1380,height:900});

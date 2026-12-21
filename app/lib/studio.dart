@@ -8,6 +8,7 @@ import 'package:image/image.dart' as im;
 
 import 'atlas.dart';
 import 'creation.dart';
+import 'landscapes.dart';
 import 'components.dart';
 import 'host.dart';
 import 'pack.dart';
@@ -77,12 +78,14 @@ class Studio extends StatefulWidget {
   final StudioHost host;
   final Pack? initialPack;
   final Uint8List? noise;
+  final LandscapeCatalog? catalog;
   const Studio(
     this.atlas,
     this.schemas,
     this.host, {
     this.initialPack,
     this.noise,
+    this.catalog,
     super.key,
   });
   @override
@@ -93,6 +96,9 @@ class _Studio extends State<Studio> {
   StudioHost get host => widget.host;
   late final landscape = Landscape(widget.atlas);
   final thumbnails = <Foundation, Uint8List>{};
+  final biomeThumbnails = <(String, String), Uint8List>{};
+  final foundationCounts = <Foundation, String>{};
+  int galleryRegion = 0, galleryBiome = 0;
   final recent = <String, String>{};
   var message = '',
       draftId = '',
@@ -435,7 +441,7 @@ class _Studio extends State<Studio> {
 
   void start(Foundation template) => setState(() {
     wizardUI = _WizardState();
-    draft = Creation(template);
+    draft = Creation(template, catalog: widget.catalog);
     step = 0;
     invalid.clear();
     numbers.clear();

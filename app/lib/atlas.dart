@@ -1,0 +1,212 @@
+import 'dart:convert';
+import 'dart:math' as math;
+import 'dart:typed_data';
+
+import 'package:archive/archive.dart';
+import 'package:crypto/crypto.dart';
+import 'package:image/image.dart' as im;
+
+typedef Json = Map<String, dynamic>;
+
+/// Reads the original Volmit archive. No CDN access or generated game files.
+class Atlas {
+  static const digest =
+      'f54753a63d2b9568994ec9e0985de23e535441f6f8567b424161f05d2755f719';
+  final Archive _archive;
+  final _json = <String, Json>{};
+  final _textures = <String, im.Image>{};
+  final _icons = <String, Uint8List>{};
+  late final blocks = [
+    for (final f in _archive)
+      if (f.name.startsWith('studio/blockstates/') && f.name.endsWith('.json'))
+        f.name.split('/').last.split('.').first,
+  ]..sort();
+
+  Atlas._(this._archive);
+  factory Atlas(Uint8List bytes) {
+    if (bytes.length != 1777484 || sha256.convert(bytes).toString() != digest) {
+      throw const FormatException('VolmitAtlas verification failed');
+    }
+    return Atlas._(ZipDecoder().decodeBytes(bytes));
+  }
+
+  Json _read(String path) => _json.putIfAbsent(
+    path,
+    () =>
+        jsonDecode(utf8.decode(_archive.findFile('studio/$path.json')!.content))
+            as Json,
+  );
+
+  im.Image texture(String id) => _textures.putIfAbsent(id, () {
+    final name = id.split(':').last;
+    return im.decodePng(
+      _archive.findFile('assets/minecraft/textures/$name.png')!.content,
+    )!;
+  });
+
+  Json _state(String block) => _read('blockstates/$block');
+
+  Map<String, Set<String>> properties(String block) {
+    final options = <String, Set<String>>{};
+    for (final (condition, _) in _rules(block)) {
+      condition.forEach(
+        (key, value) => options.putIfAbsent(key, () => {}).add(value),
+      );
+    }
+    return options;
+  }
+
+  Iterable<(Map<String, String>, Json)> _rules(String block) sync* {
+    final state = _state(block);
+    if (state['variants'] case final Json variants) {
+      for (final rule in variants.entries) {
+        yield (
+          {
+            for (final pair in rule.key.split(','))
+              if (pair.isNotEmpty) pair.split('=').first: pair.split('=').last,
+          },
+          rule.value as Json,
+        );
+      }
+    } else {
+      for (final part in state['multipart']) {
+        yield (
+          Map<String, String>.from(part['when'] ?? {}),
+          part['apply'] as Json,
+        );
+      }
+    }
+  }
+
+  Iterable<Json> models(String block, Map<String, String> state) sync* {
+    for (final (condition, spec) in _rules(block)) {
+      if (condition.entries.every((e) => state[e.key] == e.value)) {
+        yield spec;
+        if (_state(block).containsKey('variants')) return;
+      }
+    }
+  }
+
+  Uint8List icon(String block, [Map<String, String> state = const {}]) {
+    final key = '$block$state';
+    if (_icons.length >= 256) _icons.clear();
+    return _icons.putIfAbsent(key, () => im.encodePng(render(block, state)));
+  }
+
+  /// Orthographic block view. Each face's basis rotates with the model so
+  /// partial elements, crossed foliage and directional grain keep their UVs.
+  im.Image render(String block, [Map<String, String> state = const {}]) {
+    final target = im.Image(width: 68, height: 68, numChannels: 4);
+    final surfaces = <_Surface>[];
+    for (final spec in models(block, state)) {
+      final model = _read('models/${spec["model"].split(":").last}');
+      for (final element in model['elements']) {
+        final a = _Point.read(element['from']), b = _Point.read(element['to']);
+        _Point transform(_Point p) {
+          if (element['rotation'] case final Json rotation) {
+            p = p.rotate(rotation['axis'], rotation['angle']);
+          }
+          return p
+              .rotate('x', -(spec['x'] ?? 0))
+              .rotate('y', -(spec['y'] ?? 0));
+        }
+
+        for (final face in (element['faces'] as Json).entries) {
+          final (origin, right, bottom) = switch (face.key) {
+            'up' => (
+              _Point(a.x, b.y, a.z),
+              _Point(b.x, b.y, a.z),
+              _Point(a.x, b.y, b.z),
+            ),
+            'down' => (
+              _Point(a.x, a.y, b.z),
+              _Point(b.x, a.y, b.z),
+              _Point(a.x, a.y, a.z),
+            ),
+            'east' => (b, _Point(b.x, b.y, a.z), _Point(b.x, a.y, b.z)),
+            'west' => (_Point(a.x, b.y, a.z), _Point(a.x, b.y, b.z), a),
+            'south' => (_Point(a.x, b.y, b.z), b, _Point(a.x, a.y, b.z)),
+            'north' => (
+              _Point(b.x, b.y, a.z),
+              _Point(a.x, b.y, a.z),
+              _Point(b.x, a.y, a.z),
+            ),
+            _ => throw FormatException(face.key),
+          };
+          final plane = _Surface(
+            transform(origin),
+            transform(right),
+            transform(bottom),
+            texture(face.value['texture']),
+            face.value['tintindex'] != null,
+            element['shade'] != false,
+          );
+          if (plane.det > 0.00001) surfaces.add(plane);
+        }
+      }
+    }
+    surfaces.sort((a, b) => a.depth.compareTo(b.depth));
+    for (final surface in surfaces) {
+      surface.draw(target);
+    }
+    return target;
+  }
+}
+
+class _Point {
+  final double x, y, z;
+  const _Point(this.x, this.y, this.z);
+  factory _Point.read(List v) =>
+      _Point(v[0].toDouble() - 8, v[1].toDouble() - 8, v[2].toDouble() - 8);
+  double get u => 34 + (x - z) * 2;
+  double get v => 34 + (x + z) - y * 2;
+  double get depth => x + y + z;
+  _Point rotate(String axis, num angle) {
+    if (angle == 0) return this;
+    final c = math.cos(angle * math.pi / 180),
+        s = math.sin(angle * math.pi / 180);
+    return axis == 'x'
+        ? _Point(x, y * c - z * s, y * s + z * c)
+        : _Point(x * c + z * s, y, z * c - x * s);
+  }
+}
+
+class _Surface {
+  final _Point a, b, c;
+  final im.Image texture;
+  final bool tint, shade;
+  _Surface(this.a, this.b, this.c, this.texture, this.tint, this.shade);
+  double get depth => (b.depth + c.depth) / 2;
+  double get det => (b.u - a.u) * (c.v - a.v) - (c.u - a.u) * (b.v - a.v);
+
+  void draw(im.Image target) {
+    final light =
+        !shade || (c.u - a.u).abs() > 0.001 && (b.u - a.u).abs() > 0.001
+        ? 1.0
+        : b.v < a.v
+        ? .70
+        : .86;
+    final d = det;
+    for (final pixel in target) {
+      final x = pixel.x + 0.5 - a.u, y = pixel.y + 0.5 - a.v;
+      final u = (x * (c.v - a.v) - y * (c.u - a.u)) / d;
+      final v = (y * (b.u - a.u) - x * (b.v - a.v)) / d;
+      if (u < 0 || u >= 1 || v < 0 || v >= 1) continue;
+      final p = texture.getPixel(
+        (u * texture.width).floor(),
+        (v * texture.width).floor(),
+      );
+      final alpha = p.aNormalized;
+      if (alpha == 0) continue;
+      final back = pixel.aNormalized * (1 - alpha), out = alpha + back;
+      num blend(num front, num base, double color) =>
+          (front * light * alpha * color + base * back) / out;
+      pixel.setRgba(
+        blend(p.r, pixel.r, tint ? 0.54 : 1),
+        blend(p.g, pixel.g, tint ? 0.85 : 1),
+        blend(p.b, pixel.b, tint ? 0.39 : 1),
+        255 * out,
+      );
+    }
+  }
+}

@@ -34,6 +34,7 @@ jobs:
           export NODE_PATH="$PWD/build/playwright/node_modules"
           IRIS_WEB_ROOT=build/hosting node tool/browser.cjs
           node tool/landscapes.cjs
+          node tool/landmarks.cjs
           node tool/foundations.cjs
           node tool/health.cjs
           node tool/geography.cjs

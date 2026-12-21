@@ -427,6 +427,7 @@ extension _Templates on _Studio {
     'generators',
     'procedural',
     'objects',
+    'structures',
     'expressions',
     'spawners',
     'entities',
@@ -447,6 +448,9 @@ extension _Templates on _Studio {
       );
       final paths = library.byType[kind] ?? const <String>[];
       String name(String file) {
+        if (kind == 'structures') {
+          return catalog.landmarks[loadKey(file)]!.name;
+        }
         if (kind == 'regions') {
           return catalog.regions[loadKey(file).split('/').last]!.name;
         }
@@ -544,6 +548,13 @@ extension _Templates on _Studio {
                                 seed,
                                 0,
                               ).model().render(widget.atlas, pixels: 360);
+                            } else if (kind == 'structures') {
+                              final landmark =
+                                  catalog.landmarks[loadKey(file)]!;
+                              preview = objectUI
+                                  .fixed(landmark.variants.first)
+                                  .model
+                                  .render(widget.atlas, pixels: 360);
                             } else if (kind == 'objects') {
                               preview = objectUI
                                   .fixed(item.source.files[file]!)

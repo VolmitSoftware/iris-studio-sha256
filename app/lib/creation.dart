@@ -57,6 +57,9 @@ class Creation {
   Uint8List? model;
   bool jigsaw = false;
   String? kit;
+  final landmarks = <String>{};
+  bool get hasStructures =>
+      kit != null || model != null && jigsaw || landmarks.isNotEmpty;
   String caveTemplate = 'Pillar halls';
   String fluid = 'water';
   double? landShare;
@@ -166,8 +169,9 @@ class Creation {
     if (kit != null && !jigsawTemplates.contains(kit))
       'Choose a structure template.',
     if (scale <= 0) 'Terrain scale must be positive.',
-    if ((kit != null || model != null && jigsaw) &&
-        (spacing <= 8 || spacing > 4096))
+    if (landmarks.any((id) => catalog?.landmarks.containsKey(id) != true))
+      'Choose a landmark from the catalog.',
+    if (hasStructures && (spacing <= 8 || spacing > 4096))
       'Use structure spacing between 9 and 4096 chunks.',
     if (scale > 512) 'Terrain scale must be at most 512.',
     if (footprint < 0 || footprint > 1) 'Use an island threshold from 0 to 1.',
@@ -223,6 +227,7 @@ class Creation {
     model,
     jigsaw,
     kit,
+    landmarks.join(","),
     spacing,
     skyBottom,
     skyTop,
@@ -304,15 +309,25 @@ class Creation {
         'caves': ['halls'],
       },
       if (spawns) 'entitySpawners': ['night'],
-      if (model != null && jigsaw)
+      if (landmarks.isNotEmpty || model != null && jigsaw)
         'structures': [
-          {
-            'structures': ['landmark'],
-            'placementId': 'landmark',
-            'spacing': spacing,
-            'separation': 8,
-            'anchor': 'SURFACE',
-          },
+          if (landmarks.isNotEmpty)
+            {
+              'structures': landmarks.toList(),
+              'placementId': 'wild-landmarks',
+              'spacing': spacing,
+              'separation': 8,
+              'salt': 463075321,
+              'anchor': 'SURFACE',
+            },
+          if (model != null && jigsaw)
+            {
+              'structures': ['landmark'],
+              'placementId': 'landmark',
+              'spacing': spacing,
+              'separation': 8,
+              'anchor': 'SURFACE',
+            },
         ],
     });
     if (author.isNotEmpty || description.isNotEmpty) {
@@ -475,6 +490,7 @@ class Creation {
       rivers: rivers,
       floating: base == Foundation.skylands ? floating : null,
     );
+    catalog?.addLandmarks(files, landmarks);
     final result = Pack(key, files);
     if (kit == null) return result;
     final identity = [

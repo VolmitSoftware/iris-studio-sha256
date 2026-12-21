@@ -8,6 +8,7 @@ class _WizardState {
   List<String> issues = [];
   String description = '', error = '', regionQuery = '';
   int turn = 0;
+  Landmark? landmark;
   bool distribution = false, allFiles = false;
   void prepare(_Studio app, Creation draft, bool valid) {
     final key = draft.fingerprint;
@@ -32,6 +33,7 @@ class _WizardState {
       pack != null,
       step,
       turn % 4,
+      landmark,
       distribution,
       exact,
     );
@@ -127,9 +129,16 @@ class _WizardState {
         final recipe = Recipe(source.read('procedural/trees/canopy.json'));
         bytes = image(Growth(source, recipe, d.seed, 0).model());
         description = 'Tree sketch   ·   ${d.branches} branches';
+      } else if (step == 10 && landmark != null) {
+        final item = landmark!;
+        bytes = image(app.objectUI.fixed(item.variants.first).model);
+        description = '${item.name}   ·   ${item.variants.length} in pool';
       } else if (step == 10 && d.kit != null) {
         final first = source.files.keys.firstWhere(
-          (s) => s.startsWith('structures/') && s != 'structures/landmark.json',
+          (s) =>
+              s.startsWith('structures/') &&
+              !s.startsWith('structures/wild/') &&
+              s != 'structures/landmark.json',
         );
         final trace = JigGraph(source).sketch(source.read(first), d.seed);
         bytes = image(
@@ -257,6 +266,12 @@ class _WizardState {
 extension _WizardPreview on _Studio {
   Widget wizardPreview(Creation d, bool ready) {
     final ui = wizardUI;
+    if (ui.landmark == null &&
+        d.landmarks.isNotEmpty &&
+        d.kit == null &&
+        d.model == null) {
+      ui.landmark = d.catalog!.landmarks[d.landmarks.first];
+    }
     ui.draw(this, d, step);
     final preview = ui.bytes;
     final source = ui.pack;
@@ -280,7 +295,7 @@ extension _WizardPreview on _Studio {
             ),
         ],
       ),
-      if (step == 10 && (d.kit != null || d.jigsaw && d.model != null))
+      if (step == 10 && d.hasStructures)
         jigTabs(
           ['Model', 'Distribution'],
           ui.distribution ? 'Distribution' : 'Model',

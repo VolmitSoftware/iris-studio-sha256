@@ -267,9 +267,12 @@ class Model {
     final tiles = <String, im.Image>{};
     final visible = points.take((points.length * fraction).ceil()).toList()
       ..sort((a, b) => a.depth.compareTo(b.depth));
+    // A cold offline browser can have shape definitions but no block images.
+    // Only substitute a material diagram if the entire model would be empty.
+    // A partially textured model keeps its original transparent faces.
     for (final p in visible) {
-      final id = p.block.split(':').last.split('[').first;
-      final tile = tiles.putIfAbsent(p.block, () {
+      tiles.putIfAbsent(p.block, () {
+        final id = p.block.split(':').last.split('[').first;
         final state = <String, String>{};
         if (p.block.contains('[')) {
           for (final pair
@@ -293,21 +296,83 @@ class Model {
           atlas.blocks.contains(id) ? id : 'stone',
           oriented,
         );
-        if (highlight != null && highlight != p.block) {
-          for (final pixel in sprite) {
-            pixel.a = pixel.a * .12;
-          }
-        }
         return im.copyResize(sprite, width: edge, height: edge);
       });
+    }
+    if (!tiles.values.any((tile) => tile.any((p) => p.a != 0))) {
+      tiles.updateAll(
+        (block, _) => im.copyResize(
+          _diagramBlock(block.split(':').last.split('[').first),
+          width: edge,
+          height: edge,
+        ),
+      );
+    }
+    if (highlight != null) {
+      for (final entry in tiles.entries) {
+        if (entry.key == highlight) continue;
+        for (final pixel in entry.value) {
+          pixel.a = pixel.a * .12;
+        }
+      }
+    }
+    for (final p in visible) {
       im.compositeImage(
         canvas,
-        tile,
+        tiles[p.block]!,
         dstX: ((p.u - left + 3) * scale).round() - edge ~/ 2,
         dstY: ((p.v - top + 3) * scale).round() - edge ~/ 2,
       );
     }
     return im.encodePng(canvas);
+  }
+
+  static im.Image _diagramBlock(String id) {
+    const edge = 32;
+    final tile = im.Image(width: edge, height: edge, numChannels: 4);
+    if (isAir(id) ||
+        const {
+          'barrier',
+          'structure_void',
+          'light',
+          'moving_piston',
+        }.contains(id)) {
+      return tile;
+    }
+    const palette = {
+      0x7eaa60: ['moss', 'leaves', 'grass'],
+      0xe2a8bf: ['cherry', 'pink'],
+      0xb68cec: ['amethyst', 'purple'],
+      0x57a99b: ['prismarine', 'warped', 'cyan'],
+      0xff9c43: ['magma', 'lava', 'lantern'],
+      0xa7554d: ['nether', 'crimson', 'red_'],
+      0x5388cf: ['water', 'blue'],
+      0x94d6eb: ['ice', 'glass', 'diamond'],
+      0xe8e4d9: ['snow', 'quartz', 'bone'],
+      0xe4cc91: ['sand', 'birch'],
+      0x895c40: ['log', 'dirt', 'spruce'],
+      0xc8945d: ['planks', 'oak', 'wood'],
+      0x565365: ['basalt', 'deepslate', 'black', 'obsidian'],
+    };
+    final color = palette.keys.firstWhere(
+      (key) => palette[key]!.any(id.contains),
+      orElse: () => 0xa0a9b8,
+    );
+    for (final pixel in tile) {
+      final dx = (pixel.x + .5 - edge / 2).abs() / 2;
+      if (pixel.y + .5 < dx || pixel.y + .5 > edge - dx) continue;
+      final shade = pixel.y + .5 < edge / 2 - dx
+          ? 1
+          : pixel.x < edge / 2
+          ? .76
+          : .55;
+      pixel
+        ..r = (color >> 16) * shade
+        ..g = ((color >> 8) & 255) * shade
+        ..b = (color & 255) * shade
+        ..a = 255;
+    }
+    return tile;
   }
 }
 

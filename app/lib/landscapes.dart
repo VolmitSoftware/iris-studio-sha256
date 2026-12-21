@@ -11,9 +11,16 @@ class LandscapeCatalog {
   final Map<String, Uint8List> _files;
   final _editions = <String, Json>{};
   final regions = <String, Habitat>{};
+  final landmarks = <String, Landmark>{};
   LandscapeCatalog(Uint8List archive) : _files = Pack.readArchive(archive) {
     for (final source in ['overworld', 'underworld']) {
       final manifest = _editions[source] = _read('$source/catalog.json');
+      for (final entry in (manifest['landmarks'] as Json).entries) {
+        final id = entry.key;
+        landmarks[id] = Landmark(id, source, entry.value['name'], [
+          for (final path in entry.value['models']) _files['$source/$path']!,
+        ]);
+      }
       for (final path in (manifest['graph'] as Json).keys.where(
         (p) => p.startsWith('regions/wild/'),
       )) {
@@ -48,7 +55,40 @@ class LandscapeCatalog {
       ],
       assignments: const {},
     );
+    if (only == null) {
+      addLandmarks(
+        files,
+        landmarks.values.where((m) => m.source == source).map((m) => m.id),
+      );
+    }
     return Pack(source, files);
+  }
+
+  /// Copy selected structures and their complete pool, piece and model graphs.
+  void addLandmarks(Map<String, Uint8List> files, Iterable<String> ids) {
+    for (final id in ids) {
+      final source = landmarks[id]!.source;
+      final graph = _editions[source]!['graph'] as Json;
+      void copy(String path) {
+        final bytes = _files['$source/$path']!;
+        if (files.containsKey(path)) {
+          if (!identical(files[path], bytes)) {
+            throw FormatException('Landmark conflicts with $path.');
+          }
+          return;
+        }
+        files[path] = bytes;
+        final edges = graph[path] as Json?;
+        if (edges == null) return;
+        for (final targets in edges.values) {
+          for (final target in targets) {
+            copy(target);
+          }
+        }
+      }
+
+      copy('structures/$id.json');
+    }
   }
 
   Json fallbacks(String edition) => _editions[edition]!['fallbacks'];
@@ -240,4 +280,10 @@ class Habitat {
   int get color =>
       int.tryParse('${_doc["color"]}'.replaceAll('#', ''), radix: 16) ??
       0x778899;
+}
+
+class Landmark {
+  final String id, source, name;
+  final List<Uint8List> variants;
+  const Landmark(this.id, this.source, this.name, this.variants);
 }

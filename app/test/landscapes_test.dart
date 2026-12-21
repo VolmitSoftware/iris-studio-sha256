@@ -5,6 +5,7 @@ import 'package:iris_studio/components.dart';
 import 'package:iris_studio/templates.dart';
 import 'package:iris_studio/geography.dart';
 import 'package:iris_studio/landscapes.dart';
+import 'package:iris_studio/iob.dart';
 import 'package:iris_studio/pack.dart';
 import 'package:iris_studio/resources.dart';
 import 'package:iris_studio/schema.dart';
@@ -195,6 +196,60 @@ void main() {
     expect(inspector.index(shallow).exportErrors, isEmpty);
     d.habitats.clear();
     expect(d.build().files, isNot(contains('loot/global-clutter.json')));
+  });
+
+  test('editable landmark pools include only the selected builds', () {
+    final d = start(Foundation.blank);
+    final initial = d.fingerprint;
+    d.landmarks.addAll(['wild/watchtowers', 'wild/soul-crystals']);
+    d.spacing = 19;
+    expect(d.fingerprint, isNot(initial));
+    final pack = Pack.unzip(d.build().zip());
+    final index = inspector.index(pack);
+    expect(index.exportErrors, isEmpty);
+    expect(index.reachable, containsAll(pack.files.keys));
+    final placement = pack.read(pack.dimension)['structures'].single;
+    expect(placement['structures'], d.landmarks.toList());
+    expect(placement['spacing'], 19);
+    expect(index.targets('objects'), hasLength(5));
+    expect(index.targets('structures'), hasLength(2));
+    expect(index.targets('jigsaw-pools'), hasLength(2));
+    expect(index.targets('jigsaw-pieces'), hasLength(5));
+    d.landmarks.clear();
+    expect(d.build().files, hasLength(4));
+    d.landmarks.add('wild/unknown');
+    expect(d.build, throwsFormatException);
+  });
+
+  test('catalog pieces fit their bounds and coexist with every starter', () {
+    final draft = start(Foundation.underworld);
+    draft.landmarks.addAll(catalog.landmarks.keys);
+    draft.kit = 'Basic dungeon';
+    draft.model = catalog.landmarks.values.first.variants.first;
+    draft.jigsaw = true;
+    final pack = draft.build();
+    final index = inspector.index(pack);
+    expect(index.exportErrors, isEmpty);
+    expect(index.reachable, containsAll(pack.files.keys));
+    expect(pack.read(pack.dimension)['structures'], hasLength(3));
+    expect(catalog.landmarks, hasLength(17));
+    for (final item in catalog.landmarks.values) {
+      final pieces = pack.read('jigsaw-pools/${item.id}.json')['pieces'];
+      expect(pieces, hasLength(item.variants.length));
+      for (final bytes in item.variants) {
+        final model = FixedObject.read(bytes);
+        final (w, h, d) = (model.width, model.height, model.depth);
+        bool inside(int x, int size) =>
+            x >= -(size ~/ 2) && x < size - size ~/ 2;
+        expect(
+          model.model.voxels.every(
+            (v) => inside(v.x, w) && inside(v.y, h) && inside(v.z, d),
+          ),
+          isTrue,
+          reason: item.name,
+        );
+      }
+    }
   });
 
   test('rejects mixed editions and empty land pools', () {

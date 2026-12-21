@@ -5,6 +5,7 @@ import 'dart:typed_data';
 import 'package:archive/archive.dart';
 import 'package:iris_studio/atlas.dart';
 import 'package:iris_studio/pack.dart';
+import 'package:iris_studio/iob.dart';
 import 'package:iris_studio/resources.dart';
 import 'package:iris_studio/schema.dart';
 
@@ -174,6 +175,74 @@ const regions = {
 };
 const nether = {'embers', 'souls', 'warped', 'basalt'};
 
+// Group the original IrisDimensions builds by silhouette. Each start pool
+// rolls one complete model, with ordinary editable pieces and equal weights.
+const landmarks = {
+  'overworld': {
+    'watchtowers': ('Watchtowers', 'tower tower-twin'),
+    'broken-mill': ('Broken mill', 'brokmill1'),
+    'woodland-homes': ('Woodland homes', 'hut rustic4'),
+    'temple': ('Temple ruins', 'ruins-greek-temple'),
+    'sandstone-ruins': ('Sandstone ruins', 'ruins-desert-1 ruins-desert-2'),
+    'lost-outposts': ('Lost outposts', 'ruin2 ruin3 ruin4'),
+    'fallen-swords': (
+      'Fallen swords',
+      'swordnp1 swordnp2 swordnpstr1 swordnpstr2',
+    ),
+    'stone-gates': ('Stone gates', 'giantportal1 giantportal2 giantportal3'),
+    'oak-spindles': ('Oak spindles', 'oakspindle1 oakspindle3 oakspindle5'),
+    'amethyst': ('Amethyst geodes', 'amethyst1 amethyst3 amethyst5'),
+    'marsh-giants': (
+      'Marsh giants',
+      'swampforearm1 swampforearm3 swampforearm5',
+    ),
+    'buried-hands': ('Buried hands', 'bonehand1 bonehand2 bonehand3'),
+  },
+  'underworld': {
+    'titan-skull': ('Titan skull', 'basalt/clutter/skull1'),
+    'magma-spires': (
+      'Magma spires',
+      'soul/clutter/magmaspire1 soul/clutter/magmaspire2 soul/clutter/magmaspire3',
+    ),
+    'soul-crystals': (
+      'Soul crystals',
+      'soul/structures/crystal1 soul/structures/crystal5 soul/structures/crystal7',
+    ),
+    'bone-spires': (
+      'Bone spires',
+      'basalt/clutter/bonespire1 basalt/clutter/bonespire6 basalt/clutter/bonespire14',
+    ),
+    'crimson-spires': (
+      'Crimson spires',
+      'crimson/trees/jungle/spire1 crimson/trees/jungle/spire3 crimson/trees/jungle/spire6',
+    ),
+  },
+};
+
+// Several older .iob headers understate the occupied bounds by one block.
+// Widen just those axes in the catalog copy. Keep all coordinates, block
+// states and block entity payloads intact for the Iris structure compiler.
+void fitLandmark(Uint8List bytes) {
+  final object = FixedObject.read(bytes);
+  if (object.model.voxels.isEmpty) throw StateError('Empty landmark');
+  final header = ByteData.sublistView(bytes);
+  int fit(int size, int pos) {
+    final needed = pos < 0 ? -2 * pos : 2 * pos + 1;
+    return size < needed ? needed : size;
+  }
+
+  int x = object.width, y = object.height, z = object.depth;
+  for (final v in object.model.voxels) {
+    x = fit(x, v.x);
+    y = fit(y, v.y);
+    z = fit(z, v.z);
+  }
+  header
+    ..setInt32(0, x)
+    ..setInt32(4, y)
+    ..setInt32(8, z);
+}
+
 void main(List<String> args) {
   final root = args.firstOrNull ?? '../../../IrisDimensions';
   final inspector = PackInspector(
@@ -327,7 +396,41 @@ void main(List<String> args) {
       }
       deposits[key.split('/').last] = band;
     }
+    final builds = <String, Json>{};
+    for (final entry in landmarks[source]!.entries) {
+      final id = 'wild/${entry.key}';
+      final (name, variants) = entry.value;
+      final pieces = <Json>[];
+      final models = <String>[];
+      final prefix = source == 'overworld' ? 'structures' : 'underworld';
+      for (final variant in variants.split(' ')) {
+        final piece = '$id/${variant.split('/').last}';
+        final model = 'objects/$piece.iob';
+        final original = File('$dir/objects/$prefix/$variant.iob');
+        // Biomes may use the same source as an ordinary object. Keep their
+        // copy intact when adapting the header for jigsaw assembly.
+        files[model] = original.readAsBytesSync();
+        fitLandmark(files[model]!);
+        collect('jigsaw-pieces/$piece.json', {
+          'object': piece,
+          'displayName': '$name ${pieces.length + 1}',
+          'rotatable': true,
+          'connectors': [],
+        });
+        models.add(model);
+        pieces.add({'piece': piece, 'weight': 1, 'chance': 1});
+      }
+      collect('jigsaw-pools/$id.json', {'pieces': pieces});
+      collect('structures/$id.json', {
+        'startPool': id,
+        'maxDepth': 1,
+        'maxSizeChunks': 8,
+        'placeMode': 'CENTER_HEIGHT',
+      });
+      builds[id] = {'name': name, 'models': models};
+    }
     final metadata = {
+      'landmarks': builds,
       'graph': graph,
       'names': names,
       'features': features,

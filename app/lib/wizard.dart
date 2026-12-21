@@ -80,7 +80,7 @@ extension _Wizard on _Studio {
 
   Widget wizard(double width, double height) {
     final d = draft!;
-    if (d.kit == null && (!d.jigsaw || d.model == null)) {
+    if (!d.hasStructures) {
       wizardUI.distribution = false;
       invalid.remove('Spacing in chunks');
       numbers.remove('Spacing in chunks');
@@ -428,19 +428,67 @@ extension _Wizard on _Studio {
             for (final kit in jigsawTemplates)
               tool(
                 kit,
-                () => setState(() => d.kit = kit),
+                () => setState(() {
+                  d.kit = kit;
+                  ui.landmark = null;
+                  ui.distribution = false;
+                }),
                 active: d.kit == kit,
               ),
           ]),
-          if (d.kit != null && (!d.jigsaw || d.model == null))
-            number(
-              'Spacing in chunks',
-              d.spacing,
-              (v) => d.spacing = v.toInt(),
-              min: 9,
-              max: 4096,
-            ),
-          group('Landmark'),
+          if (d.catalog != null && d.catalog!.landmarks.isNotEmpty) ...[
+            group('Surface landmarks'),
+            bar([
+              action('Browse landmarks', () => browseLandmarks(d)),
+              if (d.landmarks.isNotEmpty)
+                tool(
+                  'Clear landmarks',
+                  () => setState(() {
+                    d.landmarks.clear();
+                    ui.landmark = null;
+                  }),
+                ),
+            ]),
+            if (d.landmarks.isNotEmpty) ...[
+              hint(
+                'Iris chooses one of these sets per placement attempt. Each set has its own pool of models.',
+              ),
+              for (final id in d.landmarks)
+                Row(
+                  children: [
+                    Expanded(
+                      child: rowItem(
+                        d.catalog!.landmarks[id]!.name,
+                        () => setState(() {
+                          ui.landmark = d.catalog!.landmarks[id];
+                          ui.distribution = false;
+                        }),
+                        leading: Image.memory(
+                          objectUI.icon(
+                            d.catalog!.landmarks[id]!.variants.first,
+                            widget.atlas,
+                          ),
+                          alt: id,
+                          width: 42,
+                          height: 42,
+                        ),
+                        active: ui.landmark?.id == id,
+                        height: 48,
+                      ),
+                    ),
+                    tool(
+                      'Remove ${d.catalog!.landmarks[id]!.name}',
+                      () => setState(() {
+                        d.landmarks.remove(id);
+                        if (ui.landmark?.id == id) ui.landmark = null;
+                      }),
+                      icon: ArcaneIcon.x,
+                    ),
+                  ],
+                ),
+            ],
+          ],
+          group('Custom model'),
           action(
             d.model == null
                 ? 'Import a fixed model (.iob)'
@@ -450,6 +498,8 @@ extension _Wizard on _Studio {
               if (bytes != null) {
                 objectUI.fixed(bytes);
                 d.model = bytes;
+                ui.landmark = null;
+                ui.distribution = false;
               }
             }),
           ),
@@ -468,17 +518,17 @@ extension _Wizard on _Studio {
               value: d.jigsaw,
               onChanged: (v) => setState(() => d.jigsaw = v),
             ),
-            if (d.jigsaw)
-              number(
-                'Spacing in chunks',
-                d.spacing,
-                (v) => d.spacing = v.toInt(),
-                min: 9,
-                max: 4096,
-              )
-            else
+            if (!d.jigsaw)
               hint('The model has a 3% placement chance per chunk.'),
           ],
+          if (d.hasStructures)
+            number(
+              'Spacing in chunks',
+              d.spacing,
+              (v) => d.spacing = v.toInt(),
+              min: 9,
+              max: 4096,
+            ),
           group('Creatures and loot'),
           if (d.habitats.isNotEmpty) ...[
             Checkbox(
@@ -855,5 +905,137 @@ extension _Habitats on _Studio {
         ],
       ),
     );
+  }
+}
+
+extension _LandmarkPicker on _Studio {
+  void browseLandmarks(Creation draft) {
+    final all = draft.catalog!.landmarks;
+    final selected = {...draft.landmarks};
+    var current =
+        wizardUI.landmark ??
+        all.values.firstWhere((item) => item.source == draft.edition);
+    var variant = 0, rotation = 0;
+    final pictures = <(Uint8List, int), Uint8List>{};
+    void select(Landmark item) => setState(() {
+      current = item;
+      variant = rotation = 0;
+    });
+    panel('Surface landmarks', (width, height) {
+      final items = all.values
+          .where((item) => item.source == current.source)
+          .toList();
+      final bytes = current.variants[variant];
+      final model = objectUI.fixed(bytes);
+      final image = pictures.putIfAbsent((
+        bytes,
+        rotation,
+      ), () => model.model.render(widget.atlas, angle: rotation, pixels: 460));
+      final compact = width < 544;
+      final bodyHeight = math.max(220.0, height - 98);
+      final preview = stack([
+        heading(current.name),
+        hint(
+          '${model.width} × ${model.height} × ${model.depth} blocks   ·   ${model.model.voxels.length} visible',
+        ),
+        Image.memory(
+          image,
+          alt: '${current.name} preview',
+          height: compact ? 154 : math.max(116, bodyHeight - 164),
+          fillWidth: true,
+        ),
+        bar([
+          tool(
+            'Rotate landmark',
+            () => setState(() => rotation = (rotation + 1) % 4),
+            icon: ArcaneIcon.rotateCw,
+          ),
+          for (final i in Iterable.generate(current.variants.length))
+            tool(
+              'Model ${i + 1}',
+              () => setState(() => variant = i),
+              active: variant == i,
+            ),
+        ]),
+        bar([
+          action(
+            selected.contains(current.id) ? 'Remove set' : 'Add set',
+            () => setState(() {
+              if (!selected.add(current.id)) selected.remove(current.id);
+            }),
+            primary: !selected.contains(current.id),
+          ),
+          hint('${current.variants.length} in pool'),
+        ]),
+      ], gap: 6);
+      final list = ListView.builder(
+        key: ValueKey(current.source),
+        height: compact ? 174 : bodyHeight,
+        itemCount: items.length,
+        itemExtent: 58,
+        itemBuilder: (_, i) {
+          final item = items[i];
+          return rowItem(
+            item.name,
+            () => select(item),
+            active: item == current,
+            height: 58,
+            leading: Image.memory(
+              objectUI.icon(item.variants.first, widget.atlas),
+              alt: item.name,
+              width: 50,
+              height: 50,
+            ),
+            trailing: selected.contains(item.id)
+                ? ArcaneIcon.check(size: IconSize.sm)
+                : null,
+          );
+        },
+      );
+      return scroll(
+        stack([
+          bar([
+            for (final edition in ['overworld', 'underworld'])
+              tool(
+                words(edition),
+                () => select(
+                  all.values.firstWhere((item) => item.source == edition),
+                ),
+                active: current.source == edition,
+                tab: true,
+              ),
+          ]),
+          if (compact) ...[
+            list,
+            preview,
+          ] else
+            Row(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              spacing: 14,
+              children: [
+                SizedBox(width: 220, child: list),
+                Expanded(child: preview),
+              ],
+            ),
+          bar([
+            action('Use selection', () {
+              draft.landmarks
+                ..clear()
+                ..addAll(selected);
+              wizardUI.landmark = selected.isEmpty
+                  ? null
+                  : selected.contains(current.id)
+                  ? current
+                  : all[selected.last];
+              wizardUI.distribution = false;
+              closePanel();
+            }, primary: true),
+            action('Cancel', closePanel),
+            hint('${selected.length} selected'),
+          ]),
+        ], gap: 8),
+        height,
+      );
+    });
   }
 }

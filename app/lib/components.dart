@@ -1,4 +1,5 @@
 import 'atlas.dart';
+import 'caves.dart';
 import 'creation.dart';
 import 'pack.dart';
 
@@ -62,8 +63,7 @@ extension Components on Pack {
 
     switch (kind) {
       case 'caves':
-        add('caves', key);
-        owner['carvingEnabled'] = true;
+        return placeCave(asset, parent, mode: owner['caveMode'] ?? 'ADD');
       case 'procedural':
       case 'objects':
         add('objects', {

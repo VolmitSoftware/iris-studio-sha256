@@ -5,6 +5,7 @@ import 'atlas.dart';
 
 import 'pack.dart';
 import 'preview.dart';
+import 'caves.dart';
 
 typedef Report = void Function(String activity, [double? fraction]);
 
@@ -202,6 +203,12 @@ abstract class StudioHost {
       throw UnsupportedError('Requires desktop');
   void closeStudio() {}
   void cancelPreview() {}
+  Future<CaveVolume> cave(
+    Pack pack,
+    int seed,
+    CavePosition position, {
+    Report? report,
+  }) => throw UnsupportedError('Requires desktop');
   Future<Float32List> noise(
     Pack pack,
     int seed,

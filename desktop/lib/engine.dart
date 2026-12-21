@@ -6,6 +6,7 @@ import 'dart:typed_data';
 import 'package:iris_studio/host.dart';
 import 'package:iris_studio/pack.dart';
 import 'package:iris_studio/preview.dart';
+import 'package:iris_studio/caves.dart';
 import 'package:iris_studio/resources.dart';
 
 /// A child JVM owns a single snapshot. It can be reused for additional views
@@ -138,6 +139,30 @@ class Engine {
         picks: [for (final section in picks) PickSection.from(section)],
       );
     });
+  }
+
+  Future<CaveVolume> cave(
+    Pack pack,
+    int seed,
+    CavePosition position, {
+    Report? report,
+  }) {
+    final path = position.path;
+    final key = path == null
+        ? '-'
+        : base64Url.encode(
+            utf8.encode(path.replaceFirst(RegExp(r'\.json$'), '')),
+          );
+    return _request(
+      pack,
+      seed,
+      'cave ${position.x} ${position.z} ${position.y} $key ${position.offset}',
+      report,
+      (dir, bytes) async {
+        final meta = jsonDecode(await File('$dir/cave.json').readAsString());
+        return CaveVolume.decode(bytes, meta);
+      },
+    );
   }
 
   Future<Float32List> noise(

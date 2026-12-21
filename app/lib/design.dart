@@ -142,6 +142,7 @@ extension _Design on _Studio {
                       : 'New $type',
                   () => newResource(type: type),
                 ),
+              if (types.contains('caves')) action('Cave templates', createCave),
               if (types.contains('procedural'))
                 action('New template', createRecipe),
               if (files.isNotEmpty)
@@ -178,6 +179,9 @@ extension _Design on _Studio {
   }
 
   Widget design(double w, double h, Json doc) {
+    if (fileType == 'caves' || fileType.startsWith('snippet/cave-')) {
+      return caveDesigner(w, h, doc);
+    }
     if (fileType == 'image-maps') return imageEditor(w, h, doc);
     if (fileType == 'procedural') return recipeDesigner(w, h, doc);
     if (fileType == 'generators' || fileType == 'expressions') {

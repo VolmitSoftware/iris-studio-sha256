@@ -1,6 +1,7 @@
 package art.arcane.iris.probe;
 
 import art.arcane.iris.generation.runtime.Engine;
+import art.arcane.iris.generation.mantle.CavePreview;
 import art.arcane.iris.generation.noise.IrisGeneratorStyle;
 import art.arcane.volmlib.util.math.RNG;
 import java.util.function.DoubleBinaryOperator;
@@ -85,6 +86,7 @@ public final class StudioPreview {
                         case "chunk" -> preview.chunk(x, z);
                         case "map" -> preview.map(x, z, request);
                         case "noise" -> preview.noise(x, z, request);
+                        case "cave" -> preview.cave(x, z, request);
                         default -> throw new IllegalArgumentException("Unknown preview operation");
                     }
                     for (var issue : RealPackProbeSupport.drainReported()) {
@@ -108,6 +110,31 @@ public final class StudioPreview {
         try (var writer = new ChunkDump.Writer(RESULT, header)) {
             writer.write(ChunkDump.capture(x, z, chunk.blocks(), chunk.biomes(), chunk.height()));
         }
+    }
+
+    private void cave(int x, int z, String[] args) throws Exception {
+        int y = Integer.parseInt(args[3]);
+        var key = value(args[4]);
+        progress("Sampling " + (key == null ? "combined carving" : key));
+        var volume = CavePreview.sample(engine, x, y, z, key == null ? CavePreview.COMBINED : key, Long.parseLong(args[5]));
+        Map<String,Integer> biomes = new LinkedHashMap<>();
+        int n = CavePreview.SIZE;
+        try (var out = new DataOutputStream(new java.io.BufferedOutputStream(Files.newOutputStream(RESULT)))) {
+            for (int j=0; j<n; j++) {
+                for (int k=0; k<n; k++) {
+                    for (int i=0; i<n; i++) {
+                        out.writeByte(volume.cell(i, j, k).ordinal());
+                        String biome = volume.biome(i, j, k);
+                        int id = biome == null ? 0 : biomes.computeIfAbsent(biome, b -> biomes.size()+1);
+                        out.writeShort(id);
+                        if (volume.hasDensity()) out.writeFloat(volume.density(i,j,k));
+                    }
+                }
+            }
+        }
+        Files.writeString(Path.of("cave.json"), JSON.toJson(Map.of(
+                "origin", new int[]{volume.x0(), volume.y0(), volume.z0()}, "size", n,
+                "seed", Long.toString(volume.seed()), "density", volume.hasDensity(), "biomes", biomes.keySet())));
     }
 
     // Keep this in sync with NoiseExplorerGUI.loadPackGeneratorSources().

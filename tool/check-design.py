@@ -56,6 +56,14 @@ with ZipFile(Path(__file__).resolve().parent.parent / 'build/tools.zip') as arch
         assert bindings[1] == {'key': 'inlet', 'map': 'shore', 'application': 'MASK'}
         assert bindings[2]['application'] == 'SURFACE_BLOCK'
         assert read('image-maps/ground')['colors'] == {'#3FA24B': 'minecraft:moss_block', '#1859C2': 'minecraft:blue_terracotta'}
+    pools = read('caves/pools')
+    assert pools['fluidLevel'] == 12 and pools['fluid'] == 'WATER'
+    assert pools['cavern']['size'] == 72
+    assert pools['cavern']['pillars'] == {'spacing': 19, 'thickness': {'min': 3, 'max': 7}, 'flare': 4}
+    dimension = read('dimensions/river-fields')
+    assert dimension['caves'] == ['pools'] and dimension['caveMode'] == 'ADD'
+    assert dimension['carvingEnabled'] is True
+    print('Verified water level, variable pillars and cave assignment.')
     print('Verified PNG data, height encoding, transform and dimension bindings.')
     print('Verified layered noise, fracture controls, terrain band and expression.')
     print('Verified palette weights, states, object placement, curves, locks, roles and variants.')

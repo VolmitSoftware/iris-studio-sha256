@@ -21,6 +21,7 @@ import 'package:iris_studio/creation.dart';
 import 'package:iris_studio/host.dart';
 import 'package:iris_studio/pack.dart';
 import 'package:iris_studio/preview.dart';
+import 'package:iris_studio/caves.dart';
 import 'package:iris_studio/schema.dart';
 import 'package:iris_studio/studio.dart';
 import 'package:path_provider/path_provider.dart';
@@ -155,6 +156,13 @@ class Desktop extends StudioHost with WidgetsBindingObserver {
       engine.openStudio(pack, seed, options);
   @override
   void closeStudio() => unawaited(engine.closeStudio());
+  @override
+  Future<CaveVolume> cave(
+    Pack pack,
+    int seed,
+    CavePosition position, {
+    Report? report,
+  }) => engine.cave(pack, seed, position, report: report);
   @override
   Future<Float32List> noise(
     Pack pack,
@@ -383,6 +391,7 @@ class _CheckedDesktop extends Desktop {
       'F2': 'comparison',
       'N': 'noise',
       'I': 'images',
+      'F1': 'cave',
     }.entries) {
       onKey!(view.key, false, false);
       await saveFrame(view.value);

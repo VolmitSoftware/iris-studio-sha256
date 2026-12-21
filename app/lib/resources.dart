@@ -126,6 +126,24 @@ class PackInspector {
       }
       final node = schemas.resolve(type, raw, value);
       final target = node['x-target'] as String?;
+      // PackDimensionValidator rejects intermediate sampling intervals,
+      // even when they fall inside the numeric range.
+      if (type == 'dimensions' &&
+          trace.length == 1 &&
+          const {
+            'terrainSamplingStep',
+            'biomeBoundsSamplingStep',
+            'caveDensitySamplingStep',
+          }.contains(trace.first) &&
+          node['enum'] is List) {
+        final options = node['enum'] as List;
+        if (!options.contains(value)) {
+          final issue = '${location()} must be one of ${options.join(", ")}';
+          facts.issues.add(issue);
+          facts.locations[issue] = (file: path, trail: List.of(trace));
+          return;
+        }
+      }
       if (value is Json) {
         final block = value['block'], catalog = schemas.registry['blocks'];
         if (block is String &&

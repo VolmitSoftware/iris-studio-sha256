@@ -367,8 +367,8 @@ class NoiseSketch {
     };
   }
 
-  NoiseGrid sample(NoiseRequest request, {List<int>? solo}) {
-    final doc = pack.read(request.path);
+  NoiseGrid sample(NoiseRequest request, {List<int>? solo, Json? override}) {
+    final doc = override ?? pack.read(request.path);
     final source = request.path.startsWith('expressions/')
         ? _formula(doc)
         : _generator(doc, solo);

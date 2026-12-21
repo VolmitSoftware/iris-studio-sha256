@@ -642,7 +642,8 @@ extension _Properties on _Studio {
         ? '$key'
         : words('$key');
     final titleKey = key is int ? '#${key + 1}' : '$key';
-    final isComplex = value is Map || value is List;
+    final listed = (schema['enum'] as List? ?? []).isNotEmpty;
+    final isComplex = !listed && (value is Map || value is List);
     final block = schema['x-block'] == true;
     final image = block && value is String
         ? value
@@ -734,7 +735,7 @@ extension _Properties on _Studio {
           ],
         ),
       );
-    } else if (value is bool) {
+    } else if (value is bool && !listed) {
       editor = Row(
         children: [
           tool('On', () => c.put(key, true), active: value, height: 25),
@@ -885,10 +886,40 @@ extension _Properties on _Studio {
         : schema['x-block'] == true
         ? value
         : null;
+    final numeric = schema['type'] == 'integer' || schema['type'] == 'number';
+    final options = schema['enum'];
+    final candidate = has ? value : schema['default'];
+    final issue = has ? numericIssue(schema, value) : null;
+    final scale = candidate is num && candidate.isFinite && c.document is Json
+        ? SettingScale.forField(
+            c.type,
+            c.trail,
+            key,
+            schema,
+            c.document,
+            advanced: advanced,
+          )
+        : null;
+    final fallback = schema['default'];
+    final properties = [
+      schema['x-label'],
+      c.required(key) ? "Required" : "Optional",
+      if (advanced) has ? "Set" : "Unset",
+    ];
     return stack([
-      heading(key is int ? 'Item ${key + 1}' : words('$key')),
+      heading(
+        key is int
+            ? 'Item ${key + 1}'
+            : advanced
+            ? '$key'
+            : words('$key'),
+      ),
       label(
-        key is int ? crumbs.join(' / ') : '$key',
+        advanced
+            ? settingPointer([...c.trail, key])
+            : key is int
+            ? crumbs.join(' / ')
+            : '$key',
         mono: true,
         size: 12,
         selectable: true,
@@ -896,14 +927,62 @@ extension _Properties on _Studio {
       ),
       if (explanation.isNotEmpty) label(explanation, wrap: true, size: 12),
       rule(),
-      label(
-        '${schema['x-label']}   ·   ${c.required(key) ? "Required" : "Optional"}',
-        muted: true,
-        size: 12,
-      ),
+      label(properties.join('   ·   '), muted: true, size: 12),
+      if (advanced && choices.length > 1)
+        hint('Formats   ${choices.map((e) => e["x-label"]).join(" / ")}'),
+      if (advanced && schema['x-registry'] != null)
+        label(
+          'Registry   ${schema["x-registry"]}',
+          mono: true,
+          size: 11,
+          wrap: true,
+        ),
       if (schema.containsKey('default'))
-        hint('Default   ${summary(schema["default"])}'),
-      if (schema['minimum'] != null || schema['maximum'] != null)
+        bar([
+          hint('Default   ${summary(fallback)}'),
+          if (has &&
+              value != fallback &&
+              (numeric &&
+                      fallback is num &&
+                      numericIssue(schema, fallback) == null ||
+                  fallback is bool && schema['type'] == 'boolean'))
+            tool(
+              'Use default',
+              () {
+                closePanel();
+                c.put(key, fallback);
+              },
+              height: 23,
+              padding: 4,
+            ),
+        ]),
+      if (issue != null)
+        label(issue, size: 12, wrap: true, color: const Color(0xffed6565)),
+      if (numeric && options is List && options.isNotEmpty)
+        bar([
+          for (final n in options)
+            _Press(
+              'Set $key to $n',
+              () {
+                closePanel();
+                c.put(key, n);
+              },
+              active: has && value == n,
+              outlined: true,
+              child: label('$n', mono: true),
+            ),
+        ])
+      else if (scale != null)
+        _SettingPreview(
+          c,
+          key,
+          scale,
+          candidate,
+          seed,
+          pack,
+          key: ValueKey('${c.path}-${settingPointer([...c.trail, key])}'),
+        )
+      else if (schema['minimum'] != null || schema['maximum'] != null)
         hint(
           'Range   ${schema['minimum'] ?? "−∞"} to ${schema['maximum'] ?? "∞"}',
         ),
@@ -926,16 +1005,6 @@ extension _Properties on _Studio {
         ),
         label(block, mono: true, size: 11, wrap: true),
       ],
-      if (value is num &&
-          schema['minimum'] is num &&
-          schema['maximum'] is num &&
-          schema['minimum'] < schema['maximum'] &&
-          value >= schema['minimum'] &&
-          value <= schema['maximum'])
-        _RangeSetting(value, schema, (n) {
-          closePanel();
-          c.put(key, n);
-        }, key: ValueKey('$path-${c.trail}-$key')),
       if (target != null) ...[
         label('Source   $target', wrap: true, size: 12),
         if (dest != null && pack.files.containsKey(dest))
@@ -947,7 +1016,9 @@ extension _Properties on _Studio {
             closePanel();
             descend(key);
           }, primary: true),
-        if (!has)
+        if (!has &&
+            scale == null &&
+            !(numeric && options is List && options.isNotEmpty))
           action('Add setting', () {
             closePanel();
             chooseProperty(c, key, schema);
@@ -1224,48 +1295,4 @@ class _ScalarState extends State<_Scalar> {
         ),
     ],
   );
-}
-
-class _RangeSetting extends StatefulWidget {
-  final num value;
-  final Json schema;
-  final void Function(num) write;
-  const _RangeSetting(this.value, this.schema, this.write, {super.key});
-  @override
-  State<_RangeSetting> createState() => _RangeSettingState();
-}
-
-class _RangeSettingState extends State<_RangeSetting> {
-  num? updated;
-  @override
-  void didUpdateWidget(_RangeSetting oldWidget) {
-    if (oldWidget.value != widget.value) updated = null;
-  }
-
-  @override
-  Widget build(BuildContext context) {
-    final value = updated ?? widget.value;
-    final min = (widget.schema['minimum'] as num).toDouble();
-    final max = (widget.schema['maximum'] as num).toDouble();
-    return stack([
-      Slider(
-        label: 'Adjust value',
-        min: min,
-        max: max,
-        value: value.toDouble(),
-        onChanged: (n) => setState(
-          () => updated = widget.schema['type'] == 'integer'
-              ? n.round()
-              : double.parse(n.toStringAsPrecision(5)),
-        ),
-      ),
-      Row(
-        children: [
-          Expanded(child: label('$value', mono: true)),
-          if (updated != null)
-            tool('Apply value', () => widget.write(updated!), active: true),
-        ],
-      ),
-    ], gap: 4);
-  }
 }

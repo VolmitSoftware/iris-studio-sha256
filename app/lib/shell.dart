@@ -224,6 +224,14 @@ extension _Shell on _Studio {
               ),
               'Menu' => scroll(
                 stack([
+                  if (narrow)
+                    rowItem(
+                      advanced ? 'Switch to Guided' : 'Switch to Advanced',
+                      () {
+                        closePanel();
+                        setState(() => advanced = !advanced);
+                      },
+                    ),
                   for (final name in [
                     if (session != null) 'Server snapshot',
                     'Search everywhere',
@@ -357,7 +365,9 @@ extension _Shell on _Studio {
               tool(
                 advanced ? 'Advanced' : 'Guided',
                 () => setState(() => advanced = !advanced),
-                tip: 'Switch between explanatory labels and exact property names',
+                tip: advanced
+                    ? 'Use suggested ranges and presets'
+                    : 'Show exact paths and full ranges',
               ),
             if (w > 880)
               tool('Export dimension', () => navigate('Export dimension')),

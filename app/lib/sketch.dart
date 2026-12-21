@@ -11,12 +11,17 @@ import 'water.dart';
 
 /// Offline assignment sketch. Uses the draft's linked regions, weights,
 /// biome colours, generator ranges and layer counts. It does not execute Iris.
-WorldMap sketch(Pack pack, MapRequest r, int seed) {
+WorldMap sketch(
+  Pack pack,
+  MapRequest r,
+  int seed, {
+  Map<String, Json> overrides = const {},
+}) {
   final n = r.size;
   final ids = ByteData(n * n * 2);
   final result = im.Image(width: n, height: n);
   final labels = <int, MapSubject>{};
-  final docs = <String, Json>{};
+  final docs = <String, Json>{...overrides};
   Json read(String path) => docs.putIfAbsent(path, () {
     if (!pack.files.containsKey(path)) return {};
     try {

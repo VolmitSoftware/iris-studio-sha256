@@ -3,6 +3,7 @@ part of 'studio.dart';
 class _NoiseState {
   String file = '', section = 'Layer', note = '', error = '', cacheKey = '';
   bool solo = false, exact = false, relief = false, fit = false;
+  bool more = false;
   int x = 0, z = 0, turn = 0, seed = 1337;
   double span = 512, elevation = 1;
   Pack? source;
@@ -25,6 +26,7 @@ class _NoiseState {
   void load(String path, Pack pack, NoiseAtlas atlas) {
     if (path != file) {
       file = path;
+      more = false;
       node = [0];
       solo = false;
       section = 'Layer';
@@ -339,6 +341,14 @@ extension _NoiseEditor on _Studio {
               hint('${data.clipped} clipped   ${data.invalid} invalid'),
               hint('X ${ui.x}   Z ${ui.z}   ${ui.span.round()} blocks'),
             ], gap: 12),
+            if (advanced)
+              label(
+                'Grid   ${data.size} × ${data.size}    Seed   ${ui.seed}    Step   ${(ui.span / data.size).toStringAsPrecision(4)} blocks',
+                mono: true,
+                muted: true,
+                size: 11,
+                wrap: true,
+              ),
             if (ui.note.isNotEmpty)
               label(ui.note, mono: true, size: 12, wrap: true),
             if (ui.fit)
@@ -360,6 +370,12 @@ extension _NoiseEditor on _Studio {
   Widget noiseControls(NoiseGraph graph) {
     final ui = noiseUI, doc = graph.doc;
     final indices = ui.node;
+    final full = advanced || ui.more;
+    Widget moreParameters() => tool(
+      ui.more ? 'Fewer parameters' : 'More parameters',
+      () => setState(() => ui.more = !ui.more),
+      active: ui.more,
+    );
     final layer = graph.at(indices);
     final nodes = graph.nodes().toList();
     final trail = NoiseGraph.trail(indices);
@@ -445,6 +461,10 @@ extension _NoiseEditor on _Studio {
         previewGridFields()
       else if (ui.section == 'Output') ...[
         heading('Composite output'),
+        if (!advanced)
+          hint(
+            'Zoom controls feature size. Exponent reshapes the peaks and valleys. Opacity scales the combined result.',
+          ),
         enumRow(
           'combine',
           doc['multiplicitive'] == true ? 'Multiply' : 'Average',
@@ -457,63 +477,70 @@ extension _NoiseEditor on _Studio {
           ('opacity', 1, 0, null),
           ('exponent', 1, .001, null),
           ('surfaceDetail', 1, 0, 1),
-          ('offsetX', 0, null, null),
-          ('offsetZ', 0, null, null),
+          if (full) ('offsetX', 0, null, null),
+          if (full) ('offsetZ', 0, null, null),
         ])
           inspectorField(
             'Generator ${field.$1}',
             doc[field.$1] ?? field.$2,
             (v) => mutate((d) => d[field.$1] = v),
-            title: words(field.$1),
+            title: advanced ? field.$1 : words(field.$1),
             decimal: field.$1 != 'seed',
             min: field.$3,
             max: field.$4,
           ),
-        group('Interpolation'),
-        if (interp is String)
-          rowItem(interp, () => openResource('$interp.json'))
-        else ...[
-          if (methods is List)
-            enumRow(
-              'interpolation',
-              method,
-              methods.cast<String>(),
-              (v) => interpEdit('function', v),
+        if (!advanced) moreParameters(),
+        if (full) ...[
+          group('Interpolation'),
+          if (interp is String)
+            rowItem(interp, () => openResource('$interp.json'))
+          else ...[
+            if (methods is List)
+              enumRow(
+                'interpolation',
+                method,
+                methods.cast<String>(),
+                (v) => interpEdit('function', v),
+              ),
+            inspectorField(
+              'Horizontal scale',
+              interp is Json ? interp['horizontalScale'] ?? 7 : 7,
+              (n) => interpEdit('horizontalScale', n),
+              decimal: true,
+              min: 1,
+              max: 8192,
             ),
-          inspectorField(
-            'Horizontal scale',
-            interp is Json ? interp['horizontalScale'] ?? 7 : 7,
-            (n) => interpEdit('horizontalScale', n),
-            decimal: true,
-            min: 1,
-            max: 8192,
-          ),
+          ],
+          group('Cliffs and cells'),
+          for (final field in [
+            ('cliffHeightMin', 0, 0, 8192),
+            ('cliffHeightMax', 0, 0, 8192),
+            ('cellFractureHeight', 0, null, null),
+            ('cellFractureZoom', 1, .001, null),
+            ('cellFractureShuffle', 12, 0, null),
+            ('cellPercentSize', .75, 0, 1),
+          ])
+            inspectorField(
+              field.$1,
+              doc[field.$1] ?? field.$2,
+              (v) => mutate((d) => d[field.$1] = v),
+              title: advanced ? field.$1 : words(field.$1),
+              decimal: true,
+              min: field.$3,
+              max: field.$4,
+              width: 137,
+            ),
+          if (doc['cliffHeightGenerator'] is Json)
+            tool(
+              'Cliff generator settings',
+              () => jump(['cliffHeightGenerator']),
+            ),
         ],
-        group('Cliffs and cells'),
-        for (final field in [
-          ('cliffHeightMin', 0, 0, 8192),
-          ('cliffHeightMax', 0, 0, 8192),
-          ('cellFractureHeight', 0, null, null),
-          ('cellFractureZoom', 1, .001, null),
-          ('cellFractureShuffle', 12, 0, null),
-          ('cellPercentSize', .75, 0, 1),
-        ])
-          inspectorField(
-            field.$1,
-            doc[field.$1] ?? field.$2,
-            (v) => mutate((d) => d[field.$1] = v),
-            title: words(field.$1),
-            decimal: true,
-            min: field.$3,
-            max: field.$4,
-            width: 137,
-          ),
-        if (doc['cliffHeightGenerator'] is Json)
-          tool(
-            'Cliff generator settings',
-            () => jump(['cliffHeightGenerator']),
-          ),
       ] else ...[
+        if (!advanced)
+          hint(
+            'Layers combine to shape the terrain. A fracture warps its parent layer. Select Solo to see a layer on its own.',
+          ),
         bar([
           action('Add layer', () => add(false)),
           if (indices.isNotEmpty && layer is Json)
@@ -571,6 +598,15 @@ extension _NoiseEditor on _Studio {
             tool('Settings for layer', () => jump(trail)),
           ], gap: 1),
           rule(),
+          if (advanced)
+            label(
+              settingPointer(trail),
+              mono: true,
+              size: 12,
+              muted: true,
+              selectable: true,
+              wrap: true,
+            ),
           if (layer is! Json)
             rowItem(
               'Open noise snippet',
@@ -673,30 +709,32 @@ extension _NoiseEditor on _Studio {
               ('opacity', 1, 0, 1),
               ('octaves', 1, 1, 16),
               ('exponent', 1, .0001, null),
-              ('offsetX', 0, null, null),
-              ('offsetZ', 0, null, null),
-              ('offsetY', 0, null, null),
+              if (full) ('offsetX', 0, null, null),
+              if (full) ('offsetZ', 0, null, null),
+              if (full) ('offsetY', 0, null, null),
             ])
               inspectorField(
                 'Layer ${f.$1}',
                 layer[f.$1] ?? f.$2,
                 (v) => field(f.$1, v),
-                title: words(f.$1),
+                title: advanced ? f.$1 : words(f.$1),
                 decimal: !['seed', 'octaves'].contains(f.$1),
                 min: f.$3,
                 max: f.$4,
               ),
-            for (final key in [
-              'negative',
-              'parametric',
-              'bezier',
-              'sinCentered',
-            ])
-              Checkbox(
-                label: words(key),
-                value: layer[key] == true,
-                onChanged: (v) => field(key, v),
-              ),
+            if (!advanced) moreParameters(),
+            if (full)
+              for (final key in [
+                'negative',
+                'parametric',
+                'bezier',
+                'sinCentered',
+              ])
+                Checkbox(
+                  label: words(key),
+                  value: layer[key] == true,
+                  onChanged: (v) => field(key, v),
+                ),
           ],
         ],
       ],

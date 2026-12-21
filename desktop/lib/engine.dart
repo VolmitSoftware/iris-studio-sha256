@@ -6,6 +6,7 @@ import 'dart:typed_data';
 import 'package:iris_studio/host.dart';
 import 'package:iris_studio/atlas.dart';
 import 'package:iris_studio/pack.dart';
+import 'package:iris_studio/distribution.dart';
 import 'package:iris_studio/preview.dart';
 import 'package:iris_studio/caves.dart';
 import 'package:iris_studio/resources.dart';
@@ -221,13 +222,27 @@ class Engine {
   Future<List<Model>> models(Pack pack, String key, {Report? report}) =>
       _request(pack, null, key, report, (_, bytes) async => Model.parse(bytes));
 
+  Future<ExportResult> prepareExport(
+    Pack source,
+    ExportRequest request, {
+    Report? report,
+  }) => _request(source, null, '', report, (dir, bytes) async {
+    final data = jsonDecode(utf8.decode(bytes)) as Json;
+    final successful = (data['errors'] as List).isEmpty;
+    final product = successful && request.kind != ExportKind.validate
+        ? await File('$dir/product').readAsBytes()
+        : null;
+    return ExportResult(data, product);
+  }, export: request);
+
   Future<T> _request<T>(
     Pack pack,
     int? seed,
     String command,
     Report? report,
-    Future<T> Function(String, Uint8List) decode,
-  ) async {
+    Future<T> Function(String, Uint8List) decode, {
+    ExportRequest? export,
+  }) async {
     _idle?.cancel();
     if (_running ||
         _session?.pack != pack ||
@@ -245,7 +260,7 @@ class Engine {
           await dir.delete();
           throw const PreviewCancelled();
         }
-        session = _session = _Session(home, dir, pack, seed);
+        session = _session = _Session(home, dir, pack, seed, export: export);
       }
       final data = await session
           .run(command, report)
@@ -256,7 +271,9 @@ class Engine {
             ),
           );
       if (_generation != operation) throw const PreviewCancelled();
-      report?.call('Rendering preview');
+      report?.call(
+        export == null ? 'Rendering preview' : 'Reading the export report',
+      );
       final result = await decode(session.dir.path, data);
       if (_generation != operation) throw const PreviewCancelled();
       if (seed == null) {
@@ -288,7 +305,15 @@ class _Session {
   Process? _java;
   Completer<void>? _response;
   final StudioWindow? window;
-  _Session(this.home, this.dir, this.pack, this.seed, {this.window});
+  final ExportRequest? export;
+  _Session(
+    this.home,
+    this.dir,
+    this.pack,
+    this.seed, {
+    this.window,
+    this.export,
+  });
 
   Future<void> openWindow() async {
     final ready = _response = Completer<void>();
@@ -450,7 +475,11 @@ class _Session {
         done++;
       }
       _check();
-      status?.call(seed == null ? 'Building object variants' : 'Starting Iris');
+      status?.call(
+        seed == null && export == null
+            ? 'Building object variants'
+            : 'Starting Iris',
+      );
       final java = _java = await Process.start('$home/runtime/bin/java', [
         '--add-modules',
         'jdk.incubator.vector',
@@ -466,7 +495,11 @@ class _Session {
         '-Djava.io.tmpdir=${dir.path}',
         '-cp',
         '$home/lib/*',
-        if (seed == null) ...[
+        if (export != null) ...[
+          'StudioExport',
+          pack.key,
+          ...export!.arguments,
+        ] else if (seed == null) ...[
           'StudioObjects',
           root,
           command,

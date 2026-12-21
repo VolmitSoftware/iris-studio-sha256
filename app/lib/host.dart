@@ -4,6 +4,7 @@ import 'dart:math' as math;
 import 'atlas.dart';
 
 import 'pack.dart';
+import 'distribution.dart';
 import 'preview.dart';
 import 'caves.dart';
 
@@ -202,6 +203,11 @@ abstract class StudioHost {
   bool get canExportFolder => false;
   Future<bool> exportFolder(Pack pack) =>
       throw UnsupportedError('Requires desktop');
+  Future<ExportResult> prepareExport(
+    Pack source,
+    ExportRequest request, {
+    Report? report,
+  }) => throw UnsupportedError('Requires desktop');
   bool get hasEngine => false;
   bool get hasStudioWindow => false;
   Future<void> openStudio(Pack pack, int seed, StudioWindow options) =>

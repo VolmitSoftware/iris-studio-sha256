@@ -20,6 +20,7 @@ import 'package:iris_studio/atlas.dart';
 import 'package:iris_studio/creation.dart';
 import 'package:iris_studio/host.dart';
 import 'package:iris_studio/pack.dart';
+import 'package:iris_studio/distribution.dart';
 import 'package:iris_studio/preview.dart';
 import 'package:iris_studio/caves.dart';
 import 'package:iris_studio/schema.dart';
@@ -148,6 +149,12 @@ class Desktop extends StudioHost with WidgetsBindingObserver {
         '${File(Platform.resolvedExecutable).parent.path}/${Platform.isMacOS ? '../Resources/' : ''}engine',
   );
   @override
+  Future<ExportResult> prepareExport(
+    Pack source,
+    ExportRequest request, {
+    Report? report,
+  }) => engine.prepareExport(source, request, report: report);
+  @override
   bool get hasEngine => engine.installed;
   @override
   bool get hasStudioWindow => hasEngine;
@@ -223,8 +230,18 @@ class Desktop extends StudioHost with WidgetsBindingObserver {
   @override
   Future<Pack?> open({bool folder = false}) async {
     if (!folder) {
-      final bytes = await pick('zip');
-      return bytes == null ? null : Isolate.run(() => Pack.unzip(bytes));
+      final file = await openFile(
+        acceptedTypeGroups: [
+          const XTypeGroup(
+            label: 'Iris dimension',
+            extensions: ['zip', 'iris'],
+          ),
+        ],
+      );
+      if (file == null) return null;
+      final name = file.name;
+      final bytes = await file.readAsBytes();
+      return Isolate.run(() => Pack.unzip(bytes, filename: name));
     }
     final path = await getDirectoryPath();
     if (path == null) return null;

@@ -68,7 +68,17 @@ class Pack {
         if (e.key.startsWith(prefix)) e.key.substring(prefix.length): e.value,
     });
   }
-  factory Pack.unzip(Uint8List bytes) => Pack.open(readArchive(bytes));
+  factory Pack.unzip(Uint8List bytes, {String? filename}) {
+    final pack = Pack.open(readArchive(bytes));
+    if (filename != null && filename.toLowerCase().endsWith('.iris')) {
+      final id = filename.substring(0, filename.length - 5);
+      if (identifier.hasMatch(id) &&
+          pack.files.containsKey('dimensions/$id.json')) {
+        return Pack(id, pack.files);
+      }
+    }
+    return pack;
+  }
 
   static Map<String, Uint8List> readArchive(Uint8List bytes) {
     final entries = <String, Uint8List>{};

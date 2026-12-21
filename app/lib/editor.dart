@@ -857,6 +857,7 @@ extension _Editor on _Studio {
                       : null,
                 ),
               action('Save as template', () => saveTemplate(pack.dimension)),
+              action('Git handoff', ready ? gitExport : null),
               if (picture != null || world != null)
                 action(
                   'Save screenshot',
@@ -865,9 +866,12 @@ extension _Editor on _Studio {
                   }),
                 ),
             ]),
-            hint(
-              'Save a reusable starting point in My templates. Choose Save ZIP for an ordinary Iris pack.',
-            ),
+            if (host.hasEngine)
+              nativeExports(ready)
+            else
+              hint(
+                'For .iris compilation, native verification and Minecraft datapacks, open the ZIP in Iris Studio desktop.',
+              ),
           ] else ...[
             bar([
               action(

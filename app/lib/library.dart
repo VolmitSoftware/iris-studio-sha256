@@ -24,6 +24,7 @@ extension _Library on _Studio {
         'Open ZIP',
         busy ? null : () => openProject(false),
         leading: ArcaneIcon.archive(size: IconSize.sm),
+        tip: 'Open an Iris pack ZIP or compiled .iris file',
       ),
       rowItem(
         'My templates',

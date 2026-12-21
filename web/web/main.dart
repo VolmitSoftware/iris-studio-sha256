@@ -111,8 +111,10 @@ class Browser extends StudioHost {
   @override
   Future<Pack?> open({bool folder = false}) async {
     if (!folder) {
-      final data = await pick('zip');
-      return data == null ? null : Pack.unzip(data);
+      final selected = await files('zip,.iris');
+      if (selected.isEmpty) return null;
+      final file = selected.single;
+      return Pack.unzip(await bytes(file), filename:file.name);
     }
     final selected = await files('', folder: true);
     if (selected.isEmpty) return null;

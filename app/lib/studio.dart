@@ -42,6 +42,7 @@ part 'color.dart';
 part 'library.dart';
 
 part 'wizard.dart';
+part 'wizard_preview.dart';
 part 'lab.dart';
 part 'compare.dart';
 part 'noise_editor.dart';
@@ -88,7 +89,7 @@ class _Studio extends State<Studio> {
       blockQuery = '',
       selectedBlock = 'grass_block';
   bool editState = false, inspecting = false;
-  int templateIndex = 1;
+  int templateIndex = Foundation.standard.index;
   String customState = '', customValue = '';
   var busy = false, advanced = false;
   var paletteUI = _PaletteState();
@@ -100,6 +101,7 @@ class _Studio extends State<Studio> {
   int? cut;
   Chunk? chunk;
   Uint8List? picture;
+  var wizardUI = _WizardState();
   Creation? draft;
   String region = '', biome = '';
   Foundation biomePreset = Foundation.overworld;
@@ -377,6 +379,7 @@ class _Studio extends State<Studio> {
   }
 
   void start(Foundation template) => setState(() {
+    wizardUI = _WizardState();
     draft = Creation(template);
     step = 0;
     invalid.clear();

@@ -81,13 +81,7 @@ extension _Library on _Studio {
               Expanded(
                 child: stack([
                   label(type.title, bold: templateIndex == i),
-                  label(
-                    type == Foundation.blank
-                        ? 'Four starter resources'
-                        : '${type.low} to ${type.high} above sea level',
-                    size: 11,
-                    muted: true,
-                  ),
+                  label(type.summary, size: 11, muted: true),
                 ], gap: 1),
               ),
             ],
@@ -109,6 +103,7 @@ extension _Library on _Studio {
         height: (h * .52).clamp(190, 520),
         fillWidth: true,
       ),
+      hint(chosen.summary),
       label(
         'Surface    ${words(draft.surface)}  ·  ${words(draft.rock)}',
         size: 13,
@@ -142,7 +137,10 @@ extension _Library on _Studio {
                     crossAxisAlignment: CrossAxisAlignment.start,
                     spacing: 22,
                     children: [
-                      SizedBox(width: 238, child: templates),
+                      SizedBox(
+                        width: 285,
+                        child: scroll(templates, h - 36, id: 'foundations'),
+                      ),
                       Expanded(child: island(inset(preview, x: 16, y: 12))),
                     ],
                   )

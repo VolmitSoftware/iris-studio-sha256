@@ -19,6 +19,15 @@ extension Components on Pack {
               ..key = 'sample')
             .build();
     final biome = template.read('biomes/starter.json');
+    // A single biome assistant imports terrain and layers. Vegetation
+    // and model placements are optional additions with their own files.
+    biome.remove('proceduralObjects');
+    if (biome['floatingChildBiomes'] is List) {
+      for (final island
+          in (biome['floatingChildBiomes'] as List).whereType<Json>()) {
+        if (island['biome'] == 'starter') island['biome'] = id;
+      }
+    }
     final link = biome['generators'].first as Json;
     final source = template.read('generators/${link["generator"]}.json');
     // Iris groups identical generators by value. Keep each new biome's

@@ -9,70 +9,37 @@ import 'creation.dart';
 
 class Landscape {
   final Atlas atlas;
-  final _tiles = <String, im.Image>{};
   Landscape(this.atlas);
-  void _place(
-    im.Image canvas,
-    String block,
-    int x,
-    int y, [
-    Map<String, String> state = const {},
-  ]) {
-    final key = block.split(':').last.split('[').first;
-    final tile = _tiles.putIfAbsent(
-      '$key$state',
-      () => im.copyResize(
-        atlas.render(atlas.blocks.contains(key) ? key : 'stone', state),
-        width: 34,
-        height: 34,
-      ),
-    );
-    im.compositeImage(canvas, tile, dstX: x - 17, dstY: y - 17);
-  }
-
-  /// A schematic cross-section for choosing materials and height ranges.
-  /// Engine output is displayed separately and never uses these heights.
+  Object? _lastDraft;
+  Uint8List? _lastPreview;
   Uint8List diagram(Creation draft) {
-    final rise = ((draft.high - draft.low) / 13).ceil().clamp(0, 7);
-    final extra = rise * 16 + (draft.trees ? 64 : 0);
-    final canvas = im.Image(width: 392, height: 286 + extra, numChannels: 4);
-    for (var z = 0; z < 9; z++) {
-      for (var x = 0; x < 15; x++) {
-        final noise =
-            (math.sin(x * .53 / draft.scale + draft.seed) +
-                math.cos(z * .7 + x * .25) +
-                2) /
-            4;
-        final offset = (draft.low + (draft.high - draft.low) * noise);
-        final h = (4 + (offset - draft.low) / 13).round().clamp(3, 11);
-        final px = 148 + (x - z) * 16;
-        final py = 91 + extra + (x + z) * 8;
-        for (var y = 0; y <= h; y++) {
-          if (y < h - 2 && x != 14 && z != 8) continue;
-          if (draft.caves && y > 0 && y < h - 1 && (x - 6).abs() < 3) continue;
-          _place(
-            canvas,
-            y == h ? draft.surface : draft.rock,
-            px,
-            py - 16 * y,
-            y == h ? draft.surfaceState : draft.rockState,
-          );
-        }
-        if (offset < 0 || (draft.rivers && x == 7)) {
-          _place(canvas, 'water', px, py - 16 * h - 7);
-        }
-        if (draft.trees && x % 5 == 2 && z % 6 == 3) {
-          for (var i = 1; i <= 3; i++) {
-            _place(canvas, draft.trunk, px, py - 16 * (h + i));
-          }
-          for (final dx in [-1, 0, 1]) {
-            _place(canvas, draft.foliage, px + dx * 14, py - 16 * (h + 3));
-          }
-          _place(canvas, draft.foliage, px, py - 16 * (h + 4));
-        }
-      }
+    final key = (
+      draft.base,
+      draft.low,
+      draft.high,
+      draft.trees,
+      draft.seed,
+      draft.scale,
+      draft.surface,
+      draft.surfaceState.toString(),
+      draft.rock,
+      draft.rockState.toString(),
+      draft.rivers,
+      draft.caves,
+      draft.flowers,
+      draft.fluid,
+      draft.treeHeight,
+      draft.trunk,
+      draft.foliage,
+      draft.landShare,
+      draft.footprint,
+      draft.skyTop,
+    );
+    if (key != _lastDraft) {
+      _lastPreview = illustrateWorld(draft).render(atlas, pixels: 690);
+      _lastDraft = key;
     }
-    return im.encodePng(canvas);
+    return _lastPreview!;
   }
 
   Uint8List surface(Chunk chunk, {int? cut, int angle = 0}) {
@@ -111,6 +78,8 @@ class Landscape {
 bool isAir(String id) => const {
   'air',
   'minecraft:air',
+  'cave_air',
+  'void_air',
   'minecraft:cave_air',
   'minecraft:void_air',
 }.contains(id);
@@ -316,3 +285,166 @@ class Model {
     return im.encodePng(canvas);
   }
 }
+
+/// Representative cutaway for a foundation. Coordinates and relief are
+/// compressed so that the full setting, including any roof, fits in one view.
+Model illustrateWorld(Creation draft) {
+  final result = Model();
+  final kind = draft.base;
+  final random = math.Random(draft.seed);
+  final blocks = <(int, int, int), String>{};
+  String state(String id, Map<String, String> props) => props.isEmpty
+      ? id
+      : '$id[${props.entries.map((e) => "${e.key}=${e.value}").join(",")}]';
+  final rock = state(draft.rock, draft.rockState),
+      surface = state(draft.surface, draft.surfaceState);
+  void place(int x, int y, int z, String block) => blocks[(x, y, z)] = block;
+  void tree(int x, int y, int z) {
+    final height = (draft.treeHeight ~/ 3 + 2).clamp(3, 8);
+    for (int n = 1; n < height; n++) {
+      place(x, y + n, z, draft.trunk);
+    }
+    for (int u = -2; u <= 2; u++) {
+      for (int v = -2; v <= 2; v++) {
+        for (int j = -1; j <= 1; j++) {
+          if (u * u + v * v + 3 * j * j > 5 || u == 0 && v == 0 && j < 0) {
+            continue;
+          }
+          place(x + u, y + height + j, z + v, draft.foliage);
+        }
+      }
+    }
+  }
+
+  final relief = ((draft.high - draft.low) / 9).clamp(0.0, 13.0);
+  final flat = draft.high == draft.low;
+  const w = 26, d = 20;
+  final ground = List.generate(w, (x) => List.filled(d, 0));
+  final sea = kind.hasCoast || draft.low < 0 ? 6 : 3;
+  final scale = draft.scale.clamp(.27, 3.5);
+  for (int x = 0; x < w; x++) {
+    for (int z = 0; z < d; z++) {
+      final ridge =
+          (math.cos(x * .45 / scale + draft.seed) +
+              math.sin((x + z) * .48 / scale) +
+              math.cos(z * .66 / scale) +
+              3) /
+          6;
+      final coast = kind.hasCoast
+          ? ((draft.landShare ?? kind.chance) -
+                    (.38 +
+                        .2 * math.cos(x * .36) +
+                        .3 * math.cos(z * .43) +
+                        .22 * math.cos((x + z) * .38))) *
+                6
+          : 0;
+      var h = (sea + coast + ridge * relief + (flat ? 1 : 0)).round().clamp(
+        2,
+        18,
+      );
+      if (draft.fluid == 'lava' &&
+          (z - 12 - 3 * math.cos(x * .43)).abs() < 2.8) {
+        h = sea - 2;
+      }
+      if (draft.rivers && (x - w * .5 - 3 * math.cos(z * .41)).abs() <= 1.6) {
+        h = sea - 1;
+      }
+      ground[x][z] = h;
+    }
+  }
+  for (int x = 0; x < w; x++) {
+    for (int z = 0; z < d; z++) {
+      final h = ground[x][z];
+      final edge = x == 0 || z == 0 || x == w - 1 || z == d - 1;
+      final lower = edge
+          ? 0
+          : [
+                  ground[x - 1][z],
+                  ground[x + 1][z],
+                  ground[x][z - 1],
+                  ground[x][z + 1],
+                ].reduce(math.min) -
+                1;
+      final hole =
+          draft.caves &&
+          (math.pow(x - w * .47, 2) / 13 + math.pow(z - d + 1, 2) / 20 < 1);
+      for (int y = hole || edge ? 0 : math.min(lower, h); y <= h; y++) {
+        if (hole && y > 0 && y < h - 1) continue;
+        final id = y == h
+            ? (h < sea && kind.hasCoast
+                  ? draft.fluid == 'lava'
+                        ? 'blackstone'
+                        : 'sand'
+                  : surface)
+            : y > h - 3 && draft.surface == 'grass_block'
+            ? 'dirt'
+            : rock;
+        place(x, y, z, id);
+      }
+      for (int y = h + 1; y <= sea; y++) {
+        place(x, y, z, draft.fluid);
+      }
+      if (h >= sea && !edge) {
+        if (draft.trees &&
+            x % 7 == 3 &&
+            z % 7 == 3 &&
+            random.nextDouble() > .18) {
+          tree(x, h, z);
+        } else if ((draft.flowers || kind.decorations.isNotEmpty) &&
+            random.nextDouble() < .08) {
+          place(
+            x,
+            h + 1,
+            z,
+            draft.flowers
+                ? 'poppy'
+                : kind.decorations.first['palette'][0]['block'],
+          );
+        }
+      }
+      if (kind == Foundation.skylands) {
+        for (final (i, j, r) in [(8, 8, 6), (19, 13, 4)]) {
+          final mass = r * r - (x - i) * (x - i) - (z - j) * (z - j);
+          if (mass <= r * r * (draft.footprint - .52)) continue;
+          final top =
+              14 +
+              ((draft.skyTop - 160) / 14).round().clamp(0, 9) +
+              (i == 8 ? 4 : 0);
+          final bottom = top - 1 - (mass / r).round().clamp(0, 7);
+          for (int y = bottom; y <= top; y++) {
+            place(
+              x,
+              y,
+              z,
+              y == top
+                  ? surface
+                  : y == top - 1
+                  ? 'dirt'
+                  : rock,
+            );
+          }
+          if (draft.trees && x == i && z == j) tree(i, top, j);
+        }
+      }
+      if (kind.roof && x + z < 24) {
+        final ceiling = 22 - (ridgeHeight(x, z) * 4).round();
+        for (int y = ceiling; y <= 24; y++) {
+          place(x, y, z, y == ceiling ? 'dripstone_block' : rock);
+        }
+        if (x % 9 == 1 && z % 8 == 1) {
+          for (int y = h; y <= ceiling; y++) {
+            place(x, y, z, rock);
+          }
+        }
+      }
+    }
+  }
+  for (final e in blocks.entries) {
+    final (x, y, z) = e.key;
+    result.voxels.add((x: x, y: y, z: z, block: e.value));
+  }
+  return result;
+}
+
+double ridgeHeight(int x, int z) =>
+    (2 + math.cos(x * .68) + math.sin(z * .5)) / 4;

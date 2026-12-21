@@ -80,29 +80,18 @@ extension _Wizard on _Studio {
 
   Widget wizard(double width, double height) {
     final d = draft!;
+    if (d.kit == null && (!d.jigsaw || d.model == null)) {
+      wizardUI.distribution = false;
+      invalid.remove('Spacing in chunks');
+      numbers.remove('Spacing in chunks');
+    }
     final errors = [...d.errors, for (final field in invalid) 'Check $field'];
+    final ui = wizardUI;
+    ui.prepare(this, d, errors.isEmpty);
+    errors.addAll(ui.issues);
     final ready = errors.isEmpty;
     final review = step == _steps.length - 1;
-    final preview = stack([
-      Image.memory(
-        landscape.diagram(d),
-        alt: 'Illustrative surface and geology',
-        height: 236,
-        fillWidth: true,
-      ),
-      heading(d.name.isEmpty ? d.base.title : d.name),
-      hint(
-        'Terrain sketch · ${d.surface.replaceAll('_', ' ')} over ${d.rock.replaceAll('_', ' ')}',
-      ),
-      hint('Y ${d.floor} to ${d.ceiling - 1}   /   Sea Y ${d.sea}'),
-      hint(
-        '${d.regions.length + 1} regions   /   ${d.biomes.length + 1} biomes',
-      ),
-      if (step == 0)
-        hint(
-          'packs/${d.key.isEmpty ? "…" : d.key}/dimensions/${d.key.isEmpty ? "…" : d.key}.json',
-        ),
-    ]);
+    final preview = wizardPreview(d, ready);
     final fields = stack([
       heading('${step + 1}   ${_steps[step]}'),
       ...switch (step) {
@@ -133,14 +122,25 @@ extension _Wizard on _Studio {
           ),
         ],
         1 => [
-          hint('Choose a starting surface and elevation range.'),
+          hint(d.base.summary),
           bar([
             for (final t in Foundation.values)
               action(
                 t.title,
                 () => setState(() {
                   d.preset(t);
-                  for (final key in ['Low offset', 'High offset']) {
+                  for (final key in [
+                    'Low offset',
+                    'High offset',
+                    'Sea level',
+                    'Terrain scale',
+                    'Land chance',
+                    'Rainfall',
+                    'Trunk height',
+                    'Island threshold',
+                    'Minimum island Y',
+                    'Maximum island Y',
+                  ]) {
                     numbers.remove(key);
                     invalid.remove(key);
                   }
@@ -148,6 +148,7 @@ extension _Wizard on _Studio {
                 primary: d.base == t,
               ),
           ]),
+          hint('Starting settings stay editable at every step.'),
           action(
             'Use an existing ZIP',
             () => run(() async {
@@ -188,8 +189,44 @@ extension _Wizard on _Studio {
               decimal: true,
               min: .01,
             ),
+            number(
+              'Land chance',
+              d.landShare ?? d.base.chance,
+              (v) => d.landShare = v.toDouble(),
+              decimal: true,
+              min: 0,
+              max: 1,
+            ),
             number('Generator seed', d.seed, (v) => d.seed = v.toInt()),
           ]),
+          if (d.base == Foundation.skylands) ...[
+            group('Floating meadows'),
+            bar([
+              number(
+                'Minimum island Y',
+                d.skyBottom,
+                (v) => d.skyBottom = v.toInt(),
+                min: 0,
+              ),
+              number(
+                'Maximum island Y',
+                d.skyTop,
+                (v) => d.skyTop = v.toInt(),
+                min: 0,
+              ),
+              number(
+                'Island threshold',
+                d.footprint,
+                (v) => d.footprint = v.toDouble(),
+                decimal: true,
+                min: 0,
+                max: 1,
+              ),
+            ]),
+            hint(
+              'Higher thresholds leave fewer islands. These heights are absolute world coordinates.',
+            ),
+          ],
         ],
         4 => [
           hint(
@@ -215,7 +252,10 @@ extension _Wizard on _Studio {
             for (final key in d.regions)
               action(
                 'Remove $key',
-                () => setState(() => d.regions.remove(key)),
+                () => setState(() {
+                  d.regions.remove(key);
+                  d.assignments.remove(key);
+                }),
               ),
           ]),
           number(
@@ -254,8 +294,17 @@ extension _Wizard on _Studio {
                   : null,
             ),
             for (final key in d.biomes.keys)
-              action('Remove $key', () => setState(() => d.biomes.remove(key))),
+              action(
+                'Remove $key',
+                () => setState(() {
+                  d.biomes.remove(key);
+                  for (final choices in d.assignments.values) {
+                    choices.remove(key);
+                  }
+                }),
+              ),
           ]),
+          if (d.biomes.isNotEmpty) wizardAssignments(d),
         ],
         6 => [
           material(
@@ -280,16 +329,37 @@ extension _Wizard on _Studio {
             min: 0,
             max: 1,
           ),
+          bar([
+            for (final f in ['water', 'lava'])
+              tool(
+                'Ocean $f',
+                () => setState(() => d.fluid = f),
+                active: d.fluid == f,
+              ),
+          ]),
           hint('Iris follows the terrain to route streams and fill hollows.'),
         ],
         8 => [
           Checkbox(
-            label: 'Caverns with stone pillars',
+            label: d.caveTemplate == 'Pillar halls'
+                ? 'Caverns with stone pillars'
+                : 'Enable ${d.caveTemplate}',
             value: d.caves,
             onChanged: (v) => setState(() => d.caves = v),
           ),
+          bar([
+            for (final name in caveTemplates.keys)
+              tool(
+                name,
+                () => setState(() {
+                  d.caveTemplate = name;
+                  d.caves = true;
+                }),
+                active: d.caves && d.caveTemplate == name,
+              ),
+          ]),
           hint(
-            'Chambers form between Y −48 and 30. Open caves/halls after creation to adjust the depth and pillar spacing.',
+            'Choose a cave to enable it. Edit its geometry in Cave explorer after creating the project.',
           ),
         ],
         9 => [
@@ -323,6 +393,29 @@ extension _Wizard on _Studio {
           ),
         ],
         10 => [
+          group('Structure kit'),
+          bar([
+            tool(
+              'None',
+              () => setState(() => d.kit = null),
+              active: d.kit == null,
+            ),
+            for (final kit in jigsawTemplates)
+              tool(
+                kit,
+                () => setState(() => d.kit = kit),
+                active: d.kit == kit,
+              ),
+          ]),
+          if (d.kit != null && (!d.jigsaw || d.model == null))
+            number(
+              'Spacing in chunks',
+              d.spacing,
+              (v) => d.spacing = v.toInt(),
+              min: 9,
+              max: 4096,
+            ),
+          group('Landmark'),
           action(
             d.model == null
                 ? 'Import a fixed model (.iob)'
@@ -356,6 +449,7 @@ extension _Wizard on _Studio {
                 d.spacing,
                 (v) => d.spacing = v.toInt(),
                 min: 9,
+                max: 4096,
               )
             else
               hint('The model has a 3% placement chance per chunk.'),
@@ -368,9 +462,26 @@ extension _Wizard on _Studio {
         ],
         _ => [
           if (ready) ...[
-            hint('These files will be created in a local draft.'),
-            for (final file in d.build().files.keys)
-              Text(file, family: FontFamily.mono, size: FontSize.sm),
+            heading('${ui.pack!.files.length} files ready'),
+            hint(
+              'Resource references checked. Create the project to save your draft locally.',
+            ),
+            for (final e in ui.pack!.health.counts.entries)
+              Row(
+                children: [
+                  Expanded(child: label(words(e.key))),
+                  label('${e.value}', mono: true),
+                ],
+              ),
+            bar([
+              action(
+                ui.allFiles ? 'Hide files' : 'Review files',
+                () => setState(() => ui.allFiles = !ui.allFiles),
+              ),
+            ]),
+            if (ui.allFiles)
+              for (final file in ui.pack!.files.keys)
+                label(file, mono: true, size: 12, wrap: true),
           ],
         ],
       },
@@ -385,7 +496,7 @@ extension _Wizard on _Studio {
         else
           action(
             'Create project',
-            ready ? () => setState(() => load(d.build())) : null,
+            ready && !busy ? () => setState(() => load(ui.pack!)) : null,
             primary: true,
           ),
       ]),

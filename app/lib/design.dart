@@ -10,6 +10,7 @@ const _toolTypes = {
   'Objects': ['objects'],
   'Procedural': ['procedural'],
   'Noise': ['generators', 'expressions'],
+  'Entities and loot': ['spawners', 'entities', 'loot', 'markers'],
   'Hydrology': ['dimensions', 'regions', 'biomes'],
   'Image maps': ['image-maps', 'images'],
   'Cave explorer': [
@@ -155,6 +156,14 @@ extension _Design on _Studio {
           stack([
             heading(view),
             if (files.isEmpty) hint('Choose a resource to start designing.'),
+            if (view == 'Entities and loot')
+              bar([
+                action(
+                  'Create spawn group',
+                  () => newPopulation(),
+                  primary: true,
+                ),
+              ]),
             bar([
               for (final type in types.where((t) => !t.contains('/')))
                 action(
@@ -205,6 +214,9 @@ extension _Design on _Studio {
   }
 
   Widget design(double w, double h, Json doc) {
+    if (_toolTypes['Entities and loot']!.contains(fileType)) {
+      return populationDesigner(w, h, doc);
+    }
     if (fileType == 'structures') return jigReplayView(w, h, doc);
     if (fileType == 'jigsaw-pieces') return jigPieceView(w, h, doc);
     if (fileType == 'jigsaw-pools') return jigPoolView(w, h, doc);

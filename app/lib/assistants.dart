@@ -27,6 +27,10 @@ extension _Assistants on _Studio {
           file,
     ]..sort();
     return stack([
+      bar([
+        action('Create spawn group', () => newPopulation(owner: path)),
+        action('Entities and loot', () => showView('Entities and loot')),
+      ]),
       if (type == 'regions' || type == 'biomes') ...[
         heading(type == 'regions' ? 'Create a land biome' : 'Grow a tree'),
         TextInput(

@@ -13,6 +13,7 @@ import 'host.dart';
 import 'pack.dart';
 import 'revisions.dart';
 import 'templates.dart';
+import 'population.dart';
 import 'navigation.dart';
 import 'materials.dart';
 import 'iob.dart';
@@ -44,6 +45,7 @@ part 'property_search.dart';
 part 'color.dart';
 part 'library.dart';
 part 'template_editor.dart';
+part 'population_editor.dart';
 
 part 'wizard.dart';
 part 'wizard_preview.dart';

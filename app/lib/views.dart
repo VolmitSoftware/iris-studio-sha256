@@ -20,6 +20,7 @@ const _views = [
   _View('Generators', 'Noise', 'noise', 'N'),
   _View('Generators', 'Image maps', 'image-maps', 'I'),
   _View('Generators', 'Hydrology', 'rivers', 'H'),
+  _View('Generators', 'Entities and loot', 'objects', 'E'),
   _View('Inspect', 'Cave explorer', 'cave-biomes', 'F1'),
   _View('Inspect', 'Compare objects', 'objects', 'F2'),
   _View('Inspect', 'Object designer', 'procedural', 'D'),

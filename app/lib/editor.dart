@@ -201,6 +201,7 @@ extension _Editor on _Studio {
             'entities',
             'loot',
             'spawners',
+            'markers',
             'image-maps',
             'expressions',
           ].contains(fileType))

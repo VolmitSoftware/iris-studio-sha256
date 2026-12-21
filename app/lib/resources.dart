@@ -3,6 +3,7 @@ import 'dart:typed_data';
 
 import 'atlas.dart';
 import 'pack.dart';
+import 'population.dart';
 import 'schema.dart';
 import 'image_map.dart';
 
@@ -172,6 +173,11 @@ class PackInspector {
       final doc = jsonDecode(utf8.decode(bytes));
       if (doc is! Json && schema.isNotEmpty) {
         facts.issues.add('$path must contain a JSON object');
+      }
+      if (doc is Json && (type == 'loot' || type == 'spawners')) {
+        facts.issues.addAll(
+          populationErrors(type, doc).map((s) => '$path   /   $s'),
+        );
       }
       scan(doc, schema);
     } on FormatException catch (error) {

@@ -16,4 +16,5 @@ tool/mac-libraries.sh "$engine"
 unset IRIS_STUDIO_ENGINE
 cd desktop
 flutter pub get --offline --enforce-lockfile
+../tool/mcp.sh
 exec flutter run -d macos --debug --hot --no-pub --no-devtools --no-dds --pid-file="../build/live.pid"

@@ -13,6 +13,7 @@ done
 tool/mac-libraries.sh "$engine"
 cd desktop
 flutter pub get --offline --enforce-lockfile
+../tool/mcp.sh
 
 # Flutter 3.47.9's AOT compiler drops private window FFI structs still
 # referenced by the macOS snapshot. Preserve them in a build-only package
@@ -42,6 +43,8 @@ output=$(mktemp -d "$PWD/../build/package.XXXXXX")
 app="$output/Iris Studio.app"
 ditto build/macos/Build/Products/Release/iris_studio_desktop.app "$app"
 ditto "$engine" "$app/Contents/Resources/engine"
+install -m 755 ../build/iris-studio-mcp "$app/Contents/MacOS/iris-studio-mcp"
+codesign --force --sign - "$app/Contents/MacOS/iris-studio-mcp"
 codesign --force --sign - --entitlements macos/Runner/Release.entitlements "$app"
 codesign --verify --strict "$app"
 echo "$app" > ../build/app-path

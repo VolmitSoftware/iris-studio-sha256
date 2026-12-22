@@ -131,6 +131,7 @@ class Engine implements StandaloneNoiseWorker, MapWorker {
     int seed,
     MapRequest request, {
     Report? report,
+    bool progressive = false,
   }) {
     String encode(String? s) =>
         s == null ? '-' : base64Url.encode(utf8.encode(s));
@@ -149,7 +150,8 @@ class Engine implements StandaloneNoiseWorker, MapWorker {
       encode(request.highlight),
       request.visibleWidth,
       request.visibleHeight,
-      if (request.structure != null) encode(request.structure),
+      if (request.structure != null || progressive) encode(request.structure),
+      if (progressive) 'progressive',
     ].join(' ');
     if (line.contains(RegExp(r'[\r\n]'))) {
       throw const FormatException('Invalid map layer');

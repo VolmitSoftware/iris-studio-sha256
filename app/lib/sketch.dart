@@ -127,7 +127,7 @@ WorldMap sketch(
     2: MapSubject(2, 0x3070be, 'water/river', 'River'),
     3: MapSubject(3, 0x408caa, 'water/pond', 'Pond'),
     4: MapSubject(4, 0x28608c, 'water/lake', 'Lake'),
-    5: MapSubject(5, 0x235098, 'water/major_river', 'Major river'),
+    5: MapSubject(5, 0x1c48a0, 'water/major_river', 'Major river'),
   };
   final focus = dimension['focus'];
   final focused =

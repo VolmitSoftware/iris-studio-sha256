@@ -47,6 +47,7 @@ public final class StudioPreview {
     private record TileKey(int x, int z, double step, int size, MapLayer layer) {}
     private TileKey last;
     private MapTile cached;
+    private MapTileRenderer.TileRender pendingWater;
     private String measurements;
     private boolean complete;
     private long waterRevision;
@@ -241,6 +242,7 @@ public final class StudioPreview {
         String region = args.length > 10 ? value(args[10]) : null;
         String highlight = args.length > 11 ? value(args[11]) : null;
         String target = args.length > 14 ? value(args[14]) : null;
+        boolean progressive = args.length > 15 && args[15].equals("progressive");
         if (target != null) placementStarts(x, z, step * size, target);
         var layer = region == null
                 ? new MapLayer(type, null, PickDisplay.valueOf(args[9]), Boolean.parseBoolean(args[8]))
@@ -257,18 +259,23 @@ public final class StudioPreview {
         if (!query.equals(last) || cached == null || (shade && !cached.hasHeights())
                 || (water && (!complete || revision != waterRevision))) {
             progress("Sampling " + size + " × " + size + " map");
-            var job = renderer.prepareTile(x - size * step / 2, z - size * step / 2, step, size, layer, true);
+            // Keep resolved rasters and terrain samples across partial frames.
+            // A pan or a change of scale always starts a different tile.
+            var job = pendingWater != null && query.equals(last) ? pendingWater
+                    : renderer.prepareTile(x - size * step / 2, z - size * step / 2, step, size, layer, true);
             cached = job.render(() -> false);
             if (type == TileType.RIVER && !job.complete()) {
                 progress("Planning surface water");
                 long started = System.nanoTime();
-                while (!job.complete() && System.nanoTime() - started < 30_000_000_000L) {
+                long budget = progressive ? 1_000_000_000L : 30_000_000_000L;
+                while (!job.complete() && System.nanoTime() - started < budget) {
                     Thread.sleep(100);
                     cached = job.render(() -> false);
                 }
             }
             complete = job.complete();
-            waterRevision = revision;
+            pendingWater = type == TileType.RIVER && !complete ? job : null;
+            waterRevision = renderer.previewRevision() + renderer.riverRevision();
             last = query;
             measurements = null;
         }
@@ -287,6 +294,12 @@ public final class StudioPreview {
         // of shading and borders. Use the renderer's own unshaded palette.
         BufferedImage plain = type == TileType.RIVER ? tile.image(MapStyle.PLAIN) : null;
         BufferedImage image = tile.image(style);
+        if (plain != null && highlight != null) {
+            // MapTile owns the styled image. A highlight must never change
+            // its cached pixels or the unshaded feature IDs.
+            image = new BufferedImage(image.getColorModel(), image.copyData(null),
+                    image.isAlphaPremultiplied(), null);
+        }
         Map<Short, Subject> labels = new LinkedHashMap<>();
         Map<Integer, Short> waterIds = new LinkedHashMap<>();
         if (type == TileType.HEIGHT) {

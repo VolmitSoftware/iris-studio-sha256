@@ -27,6 +27,7 @@ import com.google.gson.Gson;
 
 import javax.imageio.ImageIO;
 import java.awt.image.BufferedImage;
+import java.awt.image.DataBufferInt;
 import java.io.BufferedReader;
 import java.io.DataOutputStream;
 import java.io.File;
@@ -34,6 +35,7 @@ import java.io.InputStreamReader;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.util.Arrays;
 import java.util.LinkedHashMap;
 import java.util.Map;
 
@@ -55,6 +57,73 @@ public final class StudioPreview {
     private java.util.List<String> surfaceMaterials;
     private boolean complete;
     private long waterRevision;
+    private long lastSample;
+    private Thread focus;
+    private Partial partial;
+
+    // Both images matter. A shaded pixel can change without changing its
+    // feature, and a dimmed highlight can hide changes to the label grid.
+    private record Partial(String[] command, BufferedImage labels, BufferedImage styled) {
+        boolean matches(Partial other) {
+            return other != null && Arrays.equals(command, other.command)
+                    && samePixels(labels, other.labels) && samePixels(styled, other.styled);
+        }
+
+        private static boolean samePixels(BufferedImage a, BufferedImage b) {
+            return a.getRaster().getDataBuffer() instanceof DataBufferInt left
+                    && b.getRaster().getDataBuffer() instanceof DataBufferInt right
+                    && Arrays.equals(left.getData(), right.getData());
+        }
+    }
+
+    // The water map stops at the viewport. A falling column at its edge
+    // can have its source in the next chunk, even with shading turned off.
+    private boolean waterReady(MapTileRenderer.TileRender job, TileKey key) {
+        if (!job.complete()) return false;
+        if (key.layer().type() != TileType.RIVER || key.step() > 2) return true;
+        var runtime = engine.getComplex().getHydrologyRuntime();
+        if (!runtime.enabled()) return true;
+        double radius = key.size() * key.step() / 2;
+        int x0 = (int) Math.floor(key.x() - radius) >> 4;
+        int z0 = (int) Math.floor(key.z() - radius) >> 4;
+        int x1 = ((int) Math.ceil(key.x() + radius) - 1) >> 4;
+        int z1 = ((int) Math.ceil(key.z() + radius) - 1) >> 4;
+        boolean ready = true;
+        for (int x = x0 - 1; x <= x1 + 1; x++) {
+            ready &= !runtime.rasterPreview(x, z0 - 1).provisional();
+            ready &= !runtime.rasterPreview(x, z1 + 1).provisional();
+        }
+        for (int z = z0; z <= z1; z++) {
+            ready &= !runtime.rasterPreview(x0 - 1, z).provisional();
+            ready &= !runtime.rasterPreview(x1 + 1, z).provisional();
+        }
+        return ready;
+    }
+
+    private long revision() {
+        return renderer.previewRevision() + renderer.riverRevision();
+    }
+
+    // Ask Iris for the central chunk as a foreground sample. Its catchment
+    // then takes priority over offscreen shading. Keep the command stream
+    // available for a pan or a handoff to 3D while Iris plans it.
+    private void focusWater(int x, int z) {
+        if (focus != null && focus.isAlive()) return;
+        var runtime = engine.getComplex().getHydrologyRuntime();
+        if (!runtime.enabled()) return;
+        focus = Thread.startVirtualThread(() -> {
+            try (var lease = engine.acquireGenerationLease("studio_water");
+                 var area = runtime.openPregeneration()) {
+                // Keep world-generation prefetch settings from expanding a
+                // single preview request beyond its contributing neighbors.
+                area.bound(x >> 9, z >> 9, x >> 9, z >> 9);
+                runtime.raster(x >> 4, z >> 4);
+            } catch (Exception error) {
+                System.err.println("Water focus failed: " + error);
+            }
+        });
+    }
+
     private static String value(String token) {
         return token.equals("-") ? null : new String(java.util.Base64.getUrlDecoder().decode(token), StandardCharsets.UTF_8);
     }
@@ -95,6 +164,8 @@ public final class StudioPreview {
                 for (String line; (line = reader.readLine()) != null;) {
                     if (line.equals("quit")) break;
                     String[] request = line.split(" ");
+                    // Generation writes the same result file and can add cave pools.
+                    if (!request[0].equals("map")) preview.partial = null;
                     int x = Integer.parseInt(request[1]);
                     int z = Integer.parseInt(request[2]);
                     switch (request[0]) {
@@ -317,6 +388,8 @@ public final class StudioPreview {
     }
 
     private void map(int x, int z, String[] args) throws Exception {
+        var previous = partial;
+        partial = null;
         TileType type = TileType.valueOf(args[3]);
         double step = Double.parseDouble(args[4]);
         int size = Integer.parseInt(args[5]);
@@ -337,30 +410,42 @@ public final class StudioPreview {
             style = style.withHighlight(new MapStyle.Highlight(kind, key, key));
         }
         var query = new TileKey(x, z, step, size, layer);
-        long revision = renderer.previewRevision() + renderer.riverRevision();
+        long revision = revision();
         boolean water = type == TileType.RIVER || layer.waterOverlay();
         if (!query.equals(last) || cached == null || (shade && !cached.hasHeights())
                 || (water && (!complete || revision != waterRevision))) {
             progress("Sampling " + size + " × " + size + " map");
             // Keep resolved rasters and terrain samples across partial frames.
             // A pan or a change of scale always starts a different tile.
-            var job = pendingWater != null && query.equals(last) ? pendingWater
-                    : renderer.prepareTile(x - size * step / 2, z - size * step / 2, step, size, layer, true);
-            cached = job.render(() -> false);
-            if (type == TileType.RIVER && !job.complete()) {
+            boolean resume = pendingWater != null && query.equals(last) && (!shade || cached.hasHeights());
+            if (!resume && type == TileType.RIVER && step <= 2) focusWater(x, z);
+            var job = resume ? pendingWater
+                    : renderer.prepareTile(x - size * step / 2, z - size * step / 2, step, size, layer, shade);
+            if (!resume || revision != waterRevision) {
+                lastSample = System.nanoTime();
+                cached = job.render(() -> false);
+                complete = waterReady(job, query);
+            }
+            if (type == TileType.RIVER && !complete) {
                 progress("Planning surface water");
                 long started = System.nanoTime();
-                long budget = progressive ? 1_000_000_000L : 30_000_000_000L;
-                while (!job.complete() && System.nanoTime() - started < budget) {
-                    Thread.sleep(100);
-                    cached = job.render(() -> false);
+                long budget = progressive ? 250_000_000L : 30_000_000_000L;
+                while (!complete && System.nanoTime() - started < budget) {
+                    Thread.sleep(40);
+                    long next = revision();
+                    // Retry periodically even if Iris dropped a speculative
+                    // request and no completion advanced the revision.
+                    if (next == revision && System.nanoTime() - lastSample < 1_000_000_000L) continue;
+                    revision = next;
+                    lastSample = System.nanoTime();
+                    if (!job.complete()) cached = job.render(() -> false);
+                    complete = waterReady(job, query);
                 }
             }
-            complete = job.complete();
             pendingWater = type == TileType.RIVER && !complete ? job : null;
-            waterRevision = renderer.previewRevision() + renderer.riverRevision();
+            waterRevision = revision;
             last = query;
-            measurements = null;
+            if (!resume) measurements = null;
             surfaceMaterials = null;
         }
         MapTile tile = cached;
@@ -376,6 +461,14 @@ public final class StudioPreview {
         // The Rivers layer reports water types, including dry cells, independently
         // of shading and borders. Use the renderer's own unshaded palette.
         BufferedImage plain = type == TileType.RIVER ? tile.image(MapStyle.PLAIN) : null;
+        BufferedImage image = tile.image(style);
+        if (plain != null && progressive && !complete) {
+            partial = new Partial(args, plain, image);
+            if (partial.matches(previous)) {
+                System.out.println("STUDIO_UNCHANGED");
+                return;
+            }
+        }
         // Keep feature IDs independent of the material under the pointer.
         // A cached highlight reuses both the plain tile and its material file.
         if (surfaceMaterials == null) {
@@ -384,7 +477,6 @@ public final class StudioPreview {
         }
         Files.writeString(Path.of("coverage.json"), JSON.toJson(Map.of(
                 "complete", complete, "materials", surfaceMaterials)));
-        BufferedImage image = tile.image(style);
         var poolPixels = plain == null ? null : pools.project(x, z, size, step);
         if (plain != null && (highlight != null || !poolPixels.isEmpty())) {
             // MapTile owns the styled image. A highlight must never change

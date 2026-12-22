@@ -349,10 +349,23 @@ class Engine implements StandaloneNoiseWorker, MapWorker {
             ),
           );
       if (_generation != operation) throw const PreviewCancelled();
-      report?.call(
-        export == null ? 'Rendering preview' : 'Reading the export report',
-      );
-      final result = await decode(session.dir.path, data);
+      final T result;
+      if (data == null) {
+        final cached = session.partial;
+        if (cached == null || cached.command != command || cached.frame is! T) {
+          throw const FormatException('Missing partial water preview');
+        }
+        result = cached.frame as T;
+      } else {
+        report?.call(
+          export == null ? 'Rendering preview' : 'Reading the export report',
+        );
+        result = await decode(session.dir.path, data);
+        session.partial = result is WorldMap && !result.complete &&
+                result.request.layer == 'RIVER'
+            ? (command: command, frame: result)
+            : null;
+      }
       if (_generation != operation) throw const PreviewCancelled();
       if (seed == null) {
         await _closePreview();
@@ -409,6 +422,8 @@ class _Session {
   Report? status;
   Process? _java;
   Completer<void>? _response;
+  ({String command, WorldMap frame})? partial;
+  bool _unchanged = false;
   final StudioWindow? window;
   final ExportRequest? export;
   final PreviewInputs? inputs;
@@ -526,6 +541,8 @@ class _Session {
       unawaited(_windowEvent(line));
     } else if (line.startsWith('STUDIO_PROGRESS ')) {
       status?.call(line.substring(16));
+    } else if (line == 'STUDIO_UNCHANGED') {
+      _unchanged = true;
     } else if (line == 'STUDIO_READY') {
       _complete();
     } else if (RegExp(
@@ -662,8 +679,9 @@ class _Session {
     }
   }
 
-  Future<Uint8List> run(String command, Report? report, {Pack? dependencies}) async {
+  Future<Uint8List?> run(String command, Report? report, {Pack? dependencies}) async {
     status = report;
+    _unchanged = false;
     _check();
     if (dependencies != null) {
       _preparing = true;
@@ -685,6 +703,7 @@ class _Session {
     await done.future;
     _check();
     status = null;
+    if (_unchanged && partial != null) return null;
     return File('${dir.path}/preview.bin').readAsBytes();
   }
 }

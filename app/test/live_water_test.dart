@@ -38,6 +38,26 @@ void main() {
   });
 
   test(
+    'unchanged batches preserve the displayed frame until new data arrives',
+    () async {
+      final first = frame(), next = frame(), finalMap = frame(complete: true);
+      final batches = [first, first, first, next, next, finalMap].iterator;
+      final visible = <WorldMap>[];
+      final result = await followWater(
+        sample: () async {
+          expect(batches.moveNext(), isTrue);
+          return batches.current;
+        },
+        active: () => true,
+        partial: visible.add,
+        progressive: true,
+      );
+      expect(visible, [first, next]);
+      expect(result, same(finalMap));
+    },
+  );
+
+  test(
     'discard a stale frame before displaying or requesting another',
     () async {
       int calls = 0;

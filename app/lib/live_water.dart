@@ -10,6 +10,7 @@ Future<WorldMap> followWater({
 }) async {
   final elapsed = Stopwatch()..start();
   var attempts = 0;
+  WorldMap? previous;
   while (true) {
     final map = await sample();
     if (!active()) throw const PreviewCancelled();
@@ -22,6 +23,9 @@ Future<WorldMap> followWater({
     }
     // A pending catchment can be completely empty. Keep the loader or
     // previous visible frame instead of reporting a dry landscape.
-    if (map.shares.isNotEmpty) partial(map);
+    // The bundled engine reuses a frame while its catchment is unchanged.
+    // Leave selection, hover and the displayed image alone during that wait.
+    if (!identical(previous, map) && map.shares.isNotEmpty) partial(map);
+    previous = map;
   }
 }

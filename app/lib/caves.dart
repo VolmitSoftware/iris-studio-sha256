@@ -5,6 +5,7 @@ import 'package:image/image.dart' as im;
 
 import 'atlas.dart';
 import 'pack.dart';
+import 'region.dart';
 
 const caveTemplates = <String, Json>{
   'Pillar halls': {
@@ -222,6 +223,18 @@ class CaveVolume {
     return CaveCell.values[cells[i]].rgb;
   }
 
+  RegionVolume openings(String channel, {CaveVolume? other}) {
+    bool visible(int cell) => cell != CaveCell.rock.index && cell != CaveCell.pillar.index;
+    return RegionVolume.field(n, y, (a,b,c) {
+      final i = index(a,b,c);
+      if (!visible(cells[i]) &&
+          !(channel == 'Difference' && other != null && visible(other.cells[i]))) {
+        return 0;
+      }
+      return _color(i,channel,other);
+    });
+  }
+
   Uint8List render(
     CavePlane axis,
     int slice, {
@@ -325,6 +338,7 @@ CaveVolume caveSketch(
   CavePosition p,
   int seed, {
   Pack? pack,
+  int horizontalStep=1,
 }) {
   final world = WorldHeight.read(dimension, pack);
   final floor = world.floor, top = world.ceiling;
@@ -348,9 +362,9 @@ CaveVolume caveSketch(
   final biome = '${doc["biome"] ?? ""}';
   final salt = seed + p.offset + caveNumber(doc['seed'], 0).round();
   final out = CaveVolume(
-    p.x - 32,
+    p.x - 32*horizontalStep,
     (p.y - 32).clamp(floor, math.max(floor, top - 64)),
-    p.z - 32,
+    p.z - 32*horizontalStep,
     '$salt',
     ['', biome],
     density: noise is Map ? Float32List(CaveVolume.total) : null,
@@ -389,9 +403,9 @@ CaveVolume caveSketch(
   double sq(double d) => d * d;
   double dist(double v, double step) => (v + step / 2) % step - step / 2;
   for (int k = 0; k < 64; k++) {
-    final z = out.z + k;
+    final z = out.z + k*horizontalStep;
     for (int i = 0; i < 64; i++) {
-      final x = out.x + i;
+      final x = out.x + i*horizontalStep;
       final sway = math.sin((x + z) * .08 + shift) * 3;
       final dx = dist(x + sway, width * 1.36),
           dz = dist(z - sway, width * 1.36);

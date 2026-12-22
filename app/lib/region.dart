@@ -13,7 +13,12 @@ class RegionVolume {
   final int x, z, floor, height, chunks;
   final List<String> palette;
   final Uint32List _runs, _offsets;
-  late final int width = chunks * 16;
+  // Objects only allocate occupied columns. Index zero is the empty column.
+  final Map<int, int>? _modelColumns;
+  final int? modelSpan;
+  final Uint32List? _chunkColumns;
+  final List<int>? diagnosticColors;
+  late final int width = modelSpan ?? chunks * 16;
   int get regionX => x ~/ chunks;
   int get regionZ => z ~/ chunks;
   bool containsChunk(int chunkX, int chunkZ) =>
@@ -30,8 +35,162 @@ class RegionVolume {
     this.chunks,
     this.palette,
     this._runs,
-    this._offsets,
-  );
+    this._offsets, [
+    this._modelColumns,
+    this.modelSpan,
+    this._chunkColumns,
+    this.diagnosticColors,
+  ]);
+
+  /// Reuse the generator's runs and chunk addressing. Only gaps between
+  /// terrain layers count, so open sky and surface oceans stay invisible.
+  late final RegionVolume cavities = _invert();
+  RegionVolume _invert() {
+    final kinds = <int>[];
+    for (final block in palette) {
+      final name = block.split('[').first.split(':').last;
+      kinds.add(isAir(block) ? 1 : switch (name) {
+        'water' || 'bubble_column' => 2,
+        'lava' => 3,
+        _ when name.endsWith('_leaves') || name.endsWith('_log') ||
+            name.endsWith('_wood') || name.endsWith('_sapling') ||
+            name.endsWith('_grass') || name.endsWith('_flower') ||
+            const {'grass', 'vine', 'snow', 'kelp', 'seagrass', 'fern',
+              'dandelion', 'poppy', 'moss_carpet', 'bamboo'}.contains(name) => -1,
+        _ => 0,
+      });
+    }
+    final offsets = Uint32List(_offsets.length);
+    final runs = Uint32List(_runs.length);
+    int length = 0;
+    for (var i = 1; i < _offsets.length; i++) {
+      final start = _offsets[i-1], end = _offsets[i];
+      var roof = end-1;
+      while (roof >= start && kinds[_runs[roof] >>> 16] != 0) { roof--; }
+      var grounded = false;
+      int previous = -1;
+      for (var j = start; j < end; j++) {
+        final entry = _runs[j], kind = kinds[entry >>> 16];
+        if (kind == 0) grounded = true;
+        final id = grounded && j < roof && kind > 0 ? kind : 0;
+        if (id == previous) continue;
+        runs[length++] = (entry & 65535) | (id << 16);
+        previous = id;
+      }
+      offsets[i] = length;
+    }
+    return RegionVolume._(x,z,floor,height,chunks,
+      const ['air','opening','water','lava'], Uint32List.sublistView(runs,0,length), offsets, _modelColumns,
+      modelSpan, _chunkColumns, const [0,0x83ebcf,0x489bff,0xff6935]);
+  }
+
+  late final bool hasOpenings = _runs.any((entry) => entry >>> 16 != 0);
+
+  /// Starting a section at the build ceiling would usually show empty sky.
+  /// Choose the layer with the most visible cells using interval endpoints.
+  late final int busiestLayer = () {
+    final changes = Int32List(height+1);
+    for(int i=1;i<_offsets.length;i++){
+      var end=height;
+      for(int k=_offsets[i]-1;k>=_offsets[i-1];k--){
+        final entry=_runs[k],start=entry&65535;
+        if(_air[entry>>>16]==0){
+          changes[start]++;
+          changes[end]--;
+        }
+        end=start;
+      }
+    }
+    int count=0,peak=0,layer=height~/2;
+    for(int i=0;i<height;i++){
+      count+=changes[i];
+      if(count>peak){peak=count;layer=i;}
+    }
+    return floor+layer;
+  }();
+
+  /// An isolated, color-coded cubic field, in the same order as Iris chunks.
+  factory RegionVolume.field(int size,int floor,int Function(int,int,int) color) {
+    if (size < 16 || size % 16 != 0) throw ArgumentError.value(size,'size');
+    final ids = <int,int>{0:0};
+    final offsets = Uint32List(size*size+1);
+    final runs = <int>[];
+    var column = 0;
+    for (int cx=0;cx<size;cx+=16) {
+      for (int cz=0;cz<size;cz+=16) {
+        for (int x=cx;x<cx+16;x++) {
+          for (int z=cz;z<cz+16;z++) {
+            offsets[column++] = runs.length;
+            var last = -1;
+            for (int y=0;y<size;y++) {
+              final rgb = color(x,y,z);
+              if (rgb == last) continue;
+              final id = ids.putIfAbsent(rgb,()=>ids.length);
+              if (id > 65535) throw const FormatException('Field palette overflow');
+              runs.add(id<<16 | y);
+              last = rgb;
+            }
+          }
+        }
+      }
+    }
+    offsets.last = runs.length;
+    return RegionVolume._(0,0,floor,size,size~/16,
+      ['air',for(final c in ids.keys.skip(1)) '#${c.toRadixString(16).padLeft(6,'0')}'],
+      Uint32List.fromList(runs),offsets,null,size,null,ids.keys.toList());
+  }
+
+  /// Encode an object in the same vertical runs the region camera reads.
+  /// Preserve signed Y coordinates and air gaps independently of file order.
+  factory RegionVolume.model(Model model) {
+    final size = model.size;
+    final span = math.max(1, math.max(size.width, size.depth));
+    final chunks = (span + 15) ~/ 16;
+    final width = span;
+    var minX = model.voxels.firstOrNull?.x ?? 0;
+    var minZ = model.voxels.firstOrNull?.z ?? 0;
+    var floor = model.voxels.firstOrNull?.y ?? 0;
+    for (final v in model.voxels) {
+      minX = math.min(minX, v.x);
+      minZ = math.min(minZ, v.z);
+      floor = math.min(floor, v.y);
+    }
+    final dx = (width - size.width) ~/ 2 - minX;
+    final dz = (width - size.depth) ~/ 2 - minZ;
+    final ids = <String, int>{'air': 0};
+    final stacks = <int, Map<int, int>>{};
+    for (final v in model.voxels) {
+      final key = (v.x + dx) * width + v.z + dz;
+      final id = ids.putIfAbsent(v.block, () => ids.length);
+      (stacks[key] ??= {})[v.y - floor] = id;
+    }
+    if (size.height > 65536 || ids.length > 65536) {
+      throw const FormatException('Object exceeds the layer or palette range.');
+    }
+    final columns = <int, int>{};
+    final offsets = <int>[0];
+    final runs = <int>[0];
+    for (final entry in stacks.entries) {
+      columns[entry.key] = offsets.length;
+      offsets.add(runs.length);
+      final levels = entry.value.keys.toList()..sort();
+      var last = -1;
+      if (levels.first != 0) runs.add(0);
+      for (final y in levels) {
+        final id = entry.value[y]!;
+        if (last >= 0 && y != last + 1) runs.add(last + 1);
+        if (last < 0 || y != last + 1 || runs.last >>> 16 != id) {
+          runs.add(id << 16 | y);
+        }
+        last = y;
+      }
+      if (last + 1 < size.height) runs.add(last + 1);
+    }
+    offsets.add(runs.length);
+    return RegionVolume._(0, 0, floor, math.max(1, size.height), chunks,
+        ids.keys.toList(), Uint32List.fromList(runs), Uint32List.fromList(offsets),
+        columns, span);
+  }
 
   factory RegionVolume.read(Uint8List bytes) {
     const error = FormatException('Invalid Iris region');
@@ -85,8 +244,42 @@ class RegionVolume {
     return RegionVolume._(x, z, floor, height, chunks, palette, runs, offsets);
   }
 
-  int _column(int u, int v) =>
-      (((u >> 4) * chunks + (v >> 4)) << 8) + ((u & 15) << 4) + (v & 15);
+  int _column(int u, int v) {
+    if (_modelColumns case final columns?) return columns[u * width + v] ?? 0;
+    final chunk = (u >> 4) * chunks + (v >> 4);
+    return (_chunkColumns?[chunk] ?? (chunk << 8)) + ((u & 15) << 4) + (v & 15);
+  }
+
+  /// Build the same chunk-major runs used by Iris, without allocating a
+  /// dense 512 × 512 × world-height buffer for the offline estimate.
+  static Future<RegionVolume> estimate(
+    int x, int z, int floor, int height, List<String> palette,
+    void Function(int u, int v, void Function(int y, int material) emit) column,
+    bool Function() active,
+  ) async {
+    const width = 512;
+    final offsets = Uint32List(width * width + 1);
+    var runs = Uint32List(width * width * 5);
+    int count = 0;
+    void emit(int y, int material) {
+      if (count == runs.length) {
+        runs = Uint32List(count * 2)..setAll(0, runs);
+      }
+      runs[count++] = (material << 16) | y;
+    }
+    for (int i = 0; i < width * width; i++) {
+      if (i % 16384 == 0) {
+        await Future<void>.delayed(Duration.zero);
+        if (!active()) throw const FormatException('Estimate cancelled');
+      }
+      offsets[i] = count;
+      column(((i >> 13) << 4) | ((i >> 4) & 15),
+          ((i >> 4) & 496) | (i & 15), emit);
+    }
+    offsets.last = count;
+    return RegionVolume._(x, z, floor, height, 32, palette,
+        Uint32List.sublistView(runs, 0, count), offsets);
+  }
 
   int _run(int column, int y) {
     int lo = _offsets[column], hi = _offsets[column + 1];
@@ -111,6 +304,55 @@ class RegionVolume {
   /// One stateful renderer per visible area. The cursor for a column only
   /// crosses the runs between the previous and requested heights.
   RegionRenderer renderer(Atlas atlas) => RegionRenderer._(this, atlas);
+}
+
+/// Append aligned 8×8 groups as Iris completes them. Unfinished chunks point
+/// at a shared air chunk. Published slices never mutate under a moving camera.
+class RegionStream {
+  final int x, z;
+  final _ids = <String, int>{'minecraft:air': 0};
+  final _chunks = Uint32List(1024);
+  final _offsets = Uint32List(1025 * 256 + 1);
+  var _runs = Uint32List(1024 * 256 * 4);
+  int _length = 256, _columns = 256;
+  int? _floor, _height;
+
+  RegionStream(this.x, this.z) {
+    for (var i = 0; i <= 256; i++) {
+      _offsets[i] = i;
+    }
+  }
+
+  RegionVolume append(RegionVolume tile) {
+    final dx = tile.x - x, dz = tile.z - z;
+    _floor ??= tile.floor;
+    _height ??= tile.height;
+    if (tile.chunks != 8 || dx < 0 || dx > 24 || dz < 0 || dz > 24 ||
+        dx % 8 != 0 || dz % 8 != 0 || tile.floor != _floor ||
+        tile.height != _height || _chunks[dx * 32 + dz] != 0) {
+      throw const FormatException('Unexpected region tile returned by Iris');
+    }
+    final remap = [for (final key in tile.palette)
+      _ids.putIfAbsent(key, () => _ids.length) << 16];
+    if (_ids.length > 65536) throw const FormatException('Region palette overflow');
+    final end = _length + tile._runs.length;
+    if (end > _runs.length) {
+      _runs = Uint32List(math.max(end, _runs.length * 2))..setAll(0, _runs);
+    }
+    for (int i = 0; i < 64; i++) {
+      _chunks[(dx + i ~/ 8) * 32 + dz + i % 8] = _columns + i * 256;
+    }
+    for (int i = 1; i < tile._offsets.length; i++) {
+      _offsets[++_columns] = _length + tile._offsets[i];
+    }
+    for (final run in tile._runs) {
+      _runs[_length++] = remap[run >>> 16] | (run & 65535);
+    }
+    return RegionVolume._(x, z, tile.floor, tile.height, 32, _ids.keys.toList(),
+        Uint32List.sublistView(_runs, 0, _length),
+        Uint32List.sublistView(_offsets, 0, _columns + 1),
+        null, null, Uint32List.fromList(_chunks));
+  }
 }
 
 class Pixels {
@@ -206,6 +448,10 @@ class RegionRenderer {
 
   int _color(int id) {
     if (_base[id] != 0) return _base[id];
+    if (area.diagnosticColors case final colors?) {
+      final rgb = colors[id];
+      return _base[id] = 0xff000000 | (rgb >> 16) | (rgb & 0xff00) | ((rgb & 255) << 16);
+    }
     final name = area.palette[id].split('[').first.split(':').last;
     return _base[id] = _colors.putIfAbsent(name, () {
       int r = 0, g = 0, b = 0, count = 0;
@@ -234,6 +480,42 @@ class RegionRenderer {
       0xff000000 |
       ((((c & 0xff00ff) * light) >>> 8) & 0xff00ff) |
       ((((c & 0xff00) * light) >>> 8) & 0xff00);
+
+  /// One pixel per block. Vertical sections keep positive Y at the top.
+  Pixels section(String axis,int coordinate) {
+    final width=area.width;
+    final runs=area._runs, offsets=area._offsets, air=area._air;
+    final result=Pixels(width,axis=='Y' ? width : area.height);
+    if(axis=='Y'){
+      final y=coordinate-area.floor;
+      RangeError.checkValueInInterval(y,0,area.height-1);
+      for(int z=0;z<width;z++){
+        for(int x=0;x<width;x++){
+          final id=runs[area._run(area._column(x,z),y)]>>>16;
+          if(air[id]==0) result.rgba[z*width+x]=_color(id);
+        }
+      }
+      return result;
+    }
+    final across=axis=='X';
+    final at=coordinate-(across ? area.x : area.z)*16;
+    RangeError.checkValueInInterval(at,0,width-1);
+    for(int i=0;i<width;i++){
+      final column=across ? area._column(at,i) : area._column(i,at);
+      var end=area.height;
+      for(int k=offsets[column+1]-1;k>=offsets[column];k--){
+        final entry=runs[k], start=entry&65535, id=entry>>>16;
+        if(air[id]==0) {
+          final color=_color(id);
+          for(int y=start;y<end;y++){
+            result.rgba[(area.height-y-1)*width+i]=color;
+          }
+        }
+        end=start;
+      }
+    }
+    return result;
+  }
 
   Pixels render({int? cut, int turn = 0, int stride = 1}) {
     if (stride != 1 && stride != 2) throw ArgumentError.value(stride);

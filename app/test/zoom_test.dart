@@ -31,6 +31,28 @@ class _TestAtlas implements Atlas {
 }
 
 void main() {
+  test('inverted terrain omits sky, tree gaps and exposed water', () {
+    final area=RegionVolume.read(volume('stone')).cavities;
+    expect(area.block(47,47,-16),'air');
+    expect(area.block(47,47,-15),'opening');
+    expect(area.block(47,47,-4),'opening');
+    expect(area.block(47,47,-3),'air');
+    expect(area.block(47,47,-2),'air');
+    expect(area.block(50,50,-1),'air');
+    expect(RegionVolume.read(volume('water')).cavities.hasOpenings,isFalse);
+    expect(area.busiestLayer,-15);
+    final renderer=area.renderer(_TestAtlas());
+    final horizontal=renderer.section('Y',-8);
+    expect(horizontal.rgba[47*64+47],0xffcfeb83);
+    expect(horizontal.rgba.where((p)=>p!=0),hasLength(1));
+    for(final axis in ['X','Z']){
+      final frame=renderer.section(axis,axis=='X' ? -17 : 47);
+      expect(frame.rgba.where((p)=>p!=0),hasLength(12));
+      expect(frame.rgba[30*64+47],0xffcfeb83);
+      expect(frame.rgba[31*64+47],0);
+    }
+  });
+
   test('camera accounts for fit, density, overscan and bounds', () {
     RegionCrop? view(
       double z,

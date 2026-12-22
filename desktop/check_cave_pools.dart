@@ -230,8 +230,9 @@ Future<void> main(List<String> args) async {
       }
       if (feature?.path == 'water/cave_pool') marked++;
     }
-    if (marked != pools || !overlay.complete)
+    if (marked != pools || !overlay.complete) {
       throw StateError('Incomplete biome overlay');
+    }
     stdout.writeln(
       'Checked all biome pixels and labels, including $marked pools.',
     );

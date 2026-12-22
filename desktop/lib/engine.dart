@@ -4,18 +4,22 @@ import 'dart:io';
 import 'dart:typed_data';
 
 import 'package:iris_studio/host.dart';
+import 'package:iris_studio/live_noise.dart';
 import 'package:iris_studio/atlas.dart';
 import 'package:iris_studio/pack.dart';
 import 'package:iris_studio/distribution.dart';
 import 'package:iris_studio/preview.dart';
 import 'package:iris_studio/caves.dart';
 import 'package:iris_studio/resources.dart';
+import 'preview_inputs.dart';
 
-/// A child JVM owns a single snapshot. It can be reused for additional views
-/// until an edit, seed change or cancellation invalidates that snapshot.
-class Engine {
+/// A world JVM owns a single immutable snapshot. Independent fields use a
+/// separate JVM that releases its inputs between requests.
+class Engine implements StandaloneNoiseWorker, MapWorker {
   final String home;
-  Engine(this.home);
+  final PreviewInputs? _shared;
+  late final inputs = _shared ?? PreviewInputs();
+  Engine(this.home, {PreviewInputs? sharedInputs}) : _shared = sharedInputs;
   bool get installed => File('$home/runtime/bin/java').existsSync();
   _Session? _session;
   _Session? _window;
@@ -40,7 +44,14 @@ class Engine {
       await dir.delete();
       throw const PreviewCancelled();
     }
-    final window = _window = _Session(home, dir, pack, seed, window: options);
+    final window = _window = _Session(
+      home,
+      dir,
+      pack,
+      seed,
+      window: options,
+      inputs: inputs,
+    );
     try {
       await window.openWindow().timeout(const Duration(minutes: 5));
     } catch (_) {
@@ -56,10 +67,32 @@ class Engine {
     );
   }
 
+  /// Move a completed plan between views without ever sharing an active
+  /// command stream. Both views must belong to the same desktop workspace.
+  bool reuseIdleFrom(Engine source, Pack pack, int seed) {
+    final session = source._session;
+    if (session == null || session.field != null || _running || source._running ||
+        identical(source, this) || home != source.home ||
+        !identical(inputs, source.inputs) ||
+        !identical(session.pack, pack) || session.seed != seed ||
+        source._idle?.isActive != true ||
+        identical(_session?.pack, pack) && _session?.seed == seed) {
+      return false;
+    }
+    cancel();
+    source._idle?.cancel();
+    source._session = null;
+    _session = session;
+    session.status = null;
+    _idle = Timer(const Duration(minutes: 3), cancel);
+    return true;
+  }
+
   int _generation = 0;
   bool _running = false;
   Timer? _idle;
 
+  @override
   void cancel() {
     _generation++;
     _idle?.cancel();
@@ -71,6 +104,7 @@ class Engine {
 
   Future<void> close() async {
     await Future.wait([closeStudio(), _closePreview()]);
+    if (_shared == null) await inputs.clear();
   }
 
   Future<void> _closePreview() async {
@@ -88,9 +122,10 @@ class Engine {
         return chunk;
       });
 
-  Future<Uint8List> generateRegion(Pack pack, int seed, int x, int z, {Report? report}) =>
-      _request(pack, seed, 'region $x $z 32', report, (_, bytes) async => bytes);
+  Future<Uint8List> generateRegion(Pack pack, int seed, int x, int z, {Report? report, int chunks = 32}) =>
+      _request(pack, seed, 'region $x $z $chunks', report, (_, bytes) async => bytes);
 
+  @override
   Future<WorldMap> map(
     Pack pack,
     int seed,
@@ -207,12 +242,25 @@ class Engine {
     );
   }
 
+  @override
   Future<Float32List> noise(
     Pack pack,
     int seed,
     NoiseRequest grid, {
     Report? report,
-  }) {
+  }) => _noise(pack, seed, grid, report, standalone: false);
+
+  @override
+  Future<Float32List> sampleField(
+    Pack dependencies,
+    int seed,
+    NoiseRequest grid, {
+    Report? report,
+  }) => _noise(dependencies, seed, grid, report, standalone: true);
+
+  Future<Float32List> _noise(
+    Pack pack, int seed, NoiseRequest grid, Report? report, {required bool standalone}
+  ) {
     final key = base64Url.encode(utf8.encode(loadKey(grid.path)));
     final type = switch (grid.path.split('/').first) {
       'expressions' => 'expression',
@@ -232,7 +280,7 @@ class Engine {
         out[i] = data.getFloat32(i * 4);
       }
       return out;
-    });
+    }, standalone: standalone);
   }
 
   Future<List<Model>> models(Pack pack, String key, {Report? report}) =>
@@ -258,12 +306,14 @@ class Engine {
     Report? report,
     Future<T> Function(String, Uint8List) decode, {
     ExportRequest? export,
+    bool standalone = false,
   }) async {
     _idle?.cancel();
-    if (_running ||
-        _session?.pack != pack ||
-        _session?.seed != seed ||
-        seed == null) {
+    final reuse = standalone
+        ? _session?.field != null
+        : _session?.field == null && _session?.pack == pack &&
+            _session?.seed == seed && seed != null;
+    if (_running || !reuse) {
       cancel();
     }
     _running = true;
@@ -276,10 +326,13 @@ class Engine {
           await dir.delete();
           throw const PreviewCancelled();
         }
-        session = _session = _Session(home, dir, pack, seed, export: export);
+        session = _session = _Session(home, dir, pack, seed, export: export,
+            field: standalone ? FieldInputs('${dir.path}/input') : null,
+            inputs: seed == null || standalone ? null : inputs);
       }
       final data = await session
-          .run(command, report)
+          .run(standalone ? '$command $seed' : command, report,
+              dependencies: standalone ? pack : null)
           .timeout(
             const Duration(minutes: 5),
             onTimeout: () => throw TimeoutException(
@@ -308,10 +361,37 @@ class Engine {
   }
 }
 
+// A Flutter hot reload cannot replace the jar in the signed application.
+// In a local macOS debug build, load the workspace bridge ahead of the
+// bundled one. Installed and release builds use only their own libraries.
+String _classPath(String home) {
+  final libraries = '$home/lib/*';
+  String? bridge;
+  assert(() {
+    const suffix = '/desktop/build/macos/Build/Products/Debug/';
+    final exe = Platform.resolvedExecutable;
+    final offset = exe.lastIndexOf(suffix);
+    if (!Platform.isMacOS || offset < 0 || !home.startsWith(exe.substring(0, offset + suffix.length))) {
+      return true;
+    }
+    final root = exe.substring(0, offset);
+    final path = File('$root/build/engine-path');
+    if (path.existsSync()) {
+      final engine = path.readAsStringSync().trim();
+      final jar = File('$engine/lib/studio-objects.jar');
+      if (engine.startsWith('$root/build/engine.') && jar.existsSync()) {
+        bridge = jar.path;
+      }
+    }
+    return true;
+  }());
+  return bridge == null ? libraries : '$bridge:$libraries';
+}
+
 class _Session {
   final String home;
   final Directory dir;
-  final Pack pack;
+  Pack pack;
   final int? seed;
   final _closed = Completer<void>();
   Future<void> get finished => _closed.future;
@@ -322,12 +402,20 @@ class _Session {
   Completer<void>? _response;
   final StudioWindow? window;
   final ExportRequest? export;
+  final PreviewInputs? inputs;
+  final FieldInputs? field;
+  final _loaded = Completer<void>();
+  void _release() {
+    if (!_loaded.isCompleted) _loaded.complete();
+  }
   _Session(
     this.home,
     this.dir,
     this.pack,
     this.seed, {
     this.window,
+    this.inputs,
+    this.field,
     this.export,
   });
 
@@ -362,10 +450,21 @@ class _Session {
   Future<void> _dispose() async {
     try {
       await _java?.exitCode;
-      if (await dir.exists()) await dir.delete(recursive: true);
+      // A cancelled JVM can leave its filesystem clone helper finishing
+      // the working directory after exit. Retain the input lease until
+      // the session directory has been removed.
+      for (var retry = 0; await dir.exists(); retry++) {
+        try {
+          await dir.delete(recursive:true);
+        } on FileSystemException catch (e) {
+          if (retry >= 6 || ![39,66,145].contains(e.osError?.errorCode)) rethrow;
+          await Future<void>.delayed(Duration(milliseconds:40 << retry));
+        }
+      }
     } on FileSystemException catch (error) {
       stderr.writeln('Failed to remove temporary Iris preview: $error');
     } finally {
+      _release();
       _closed.complete();
     }
   }
@@ -407,6 +506,10 @@ class _Session {
 
   void _line(String line) {
     if (_cancelled) return;
+    // StudioPreview reports this only after openWorkspace cloned its input.
+    if (line == 'STUDIO_PROGRESS Loading ${pack.key} and its generators') {
+      _release();
+    }
     if (Platform.environment['IRIS_STUDIO_TRACE'] == '1') stderr.writeln(line);
     if (window != null &&
         line.startsWith('STUDIO_') &&
@@ -474,6 +577,9 @@ class _Session {
     _preparing = true;
     try {
       final root = '${dir.path}/input';
+      if (inputs != null) {
+        await inputs!.prepare(pack, root, _loaded.future, _check, status);
+      } else if (field == null) {
       var done = 0;
       final total = pack.files.length;
       // Report progress while copying. A cancellation never touches the source.
@@ -489,6 +595,7 @@ class _Session {
         }
         await file.writeAsBytes(entry.value);
         done++;
+      }
       }
       _check();
       status?.call(
@@ -510,8 +617,10 @@ class _Session {
         '-Duser.home=${dir.path}',
         '-Djava.io.tmpdir=${dir.path}',
         '-cp',
-        '$home/lib/*',
-        if (export != null) ...[
+        _classPath(home),
+        if (field != null)
+          'StudioNoise'
+        else if (export != null) ...[
           'StudioExport',
           pack.key,
           ...export!.arguments,
@@ -544,9 +653,20 @@ class _Session {
     }
   }
 
-  Future<Uint8List> run(String command, Report? report) async {
+  Future<Uint8List> run(String command, Report? report, {Pack? dependencies}) async {
     status = report;
     _check();
+    if (dependencies != null) {
+      _preparing = true;
+      try {
+        await field!.prepare(dependencies, report);
+        pack = dependencies;
+      } finally {
+        _preparing = false;
+        if (_cancelled) unawaited(_dispose());
+      }
+      _check();
+    }
     if (_java == null) await _prepare(command);
     _check();
     final done = _response = Completer<void>();

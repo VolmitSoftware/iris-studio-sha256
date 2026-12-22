@@ -6,6 +6,17 @@ import 'noise.dart';
 import 'pack.dart';
 import 'resources.dart';
 
+/// Hosts with Iris's standalone pack runtime can sample independent fields
+/// without creating a world or loading unrelated resources.
+abstract interface class StandaloneNoiseWorker implements NoiseWorker {
+  Future<Float32List> sampleField(
+    Pack dependencies,
+    int seed,
+    NoiseRequest request, {
+    Report? report,
+  });
+}
+
 /// Track the immutable bytes of this field, including missing references.
 /// Engine streams can use any part of a dimension, so keep those fields
 /// tied to the full revision.
@@ -23,13 +34,14 @@ class NoiseInputs {
         final doc = pack.read(file);
         for (final key in ['variables', 'functions']) {
           final rows = doc[key];
-          if (rows is List &&
-              rows.any(
-                (v) =>
-                    v is! Map ||
-                    v['engineValue'] != null ||
-                    v['engineStreamValue'] != null,
-              )) {
+          if (rows != null &&
+              (rows is! List ||
+                  rows.any(
+                    (v) =>
+                        v is! Map ||
+                        v['engineValue'] != null ||
+                        v['engineStreamValue'] != null,
+                  ))) {
             _dynamic = pack;
           }
         }
@@ -44,6 +56,23 @@ class NoiseInputs {
       project == pack.key &&
       (_dynamic == null || _dynamic == pack) &&
       _files.entries.every((e) => identical(pack.files[e.key], e.value));
+
+  /// Reuse the immutable byte arrays, including the original PNG bytes.
+  /// Incomplete or engine-dependent inputs still use normal pack validation.
+  late final Pack? standalone =
+      _dynamic != null ||
+          _files.values.any((bytes) => bytes == null) ||
+          _files.keys.any(
+            (name) => !const {
+              'generators',
+              'expressions',
+              'image-maps',
+              'images',
+              'snippet',
+            }.contains(name.split('/').first),
+          )
+      ? null
+      : Pack(project, _files.cast<String, Uint8List>());
 }
 
 /// One visible field owns one sampler. Changes to palette, layout or selection
@@ -72,6 +101,7 @@ class LiveNoise {
     NoiseRequest request, {
     NoiseInputs? inputs,
   }) {
+    if (inputs?.matches(pack, request.path) != true) inputs = null;
     final key = (
       inputs ?? pack,
       seed,
@@ -92,7 +122,13 @@ class LiveNoise {
     _timer = Timer(delay, () async {
       _running = true;
       try {
-        final data = await worker.noise(pack, seed, request);
+        final host = worker;
+        final dependencies = host is StandaloneNoiseWorker
+            ? inputs?.standalone
+            : null;
+        final data = host is StandaloneNoiseWorker && dependencies != null
+            ? await host.sampleField(dependencies, seed, request)
+            : await host.noise(pack, seed, request);
         if (revision != _revision) return;
         if (data.length != request.size * request.size) {
           throw const FormatException('Incomplete noise samples.');

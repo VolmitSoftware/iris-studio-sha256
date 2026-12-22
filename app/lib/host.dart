@@ -277,6 +277,11 @@ abstract interface class PreviewShare {
   void stop();
 }
 
+abstract interface class MapWorker {
+  Future<WorldMap> map(Pack pack, int seed, MapRequest request, {Report? report});
+  void cancel();
+}
+
 abstract interface class NoiseWorker {
   Future<Float32List> noise(Pack pack, int seed, NoiseRequest grid, {Report? report});
   void cancel();

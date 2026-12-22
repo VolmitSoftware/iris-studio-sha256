@@ -28,6 +28,32 @@ class _Worker implements NoiseWorker {
   }
 }
 
+class _FieldWorker extends _Worker implements StandaloneNoiseWorker {
+  final subsets = <Pack>[];
+  final full = <Pack>[];
+  @override
+  Future<Float32List> sampleField(
+    Pack dependencies,
+    int seed,
+    NoiseRequest grid, {
+    Report? report,
+  }) {
+    subsets.add(dependencies);
+    return super.noise(dependencies, seed, grid, report: report);
+  }
+
+  @override
+  Future<Float32List> noise(
+    Pack pack,
+    int seed,
+    NoiseRequest grid, {
+    Report? report,
+  }) {
+    full.add(pack);
+    return super.noise(pack, seed, grid, report: report);
+  }
+}
+
 void main() {
   final pack =
       (Creation(Foundation.overworld)
@@ -91,6 +117,7 @@ void main() {
         .write('$style.json', {'imageMap': 'field'})
         .write('image-maps/field.json', {'source': 'input'});
     final missing = NoiseInputs(inspector.index(source), path);
+    expect(missing.standalone, isNull);
     final expr = source.write('expressions/ridge.json', {'expression': 'x'});
     expect(missing.matches(expr, path), isFalse);
     final draft = expr.write('images/input.png', Uint8List(5));
@@ -99,6 +126,7 @@ void main() {
       isFalse,
     );
     final inputs = NoiseInputs(inspector.index(draft), path);
+    expect(inputs.standalone!.files, hasLength(6));
     for (final file in [
       path,
       '$layer.json',
@@ -107,6 +135,7 @@ void main() {
       'image-maps/field.json',
       'images/input.png',
     ]) {
+      expect(inputs.standalone!.files[file], same(draft.files[file]));
       expect(
         inputs.matches(draft.write(file, {}), path),
         isFalse,
@@ -128,6 +157,61 @@ void main() {
     expect(live.grid, isNotNull);
     live.dispose();
   });
+
+  test(
+    'a field worker never uses stale inputs or trims engine expressions',
+    () async {
+      final inspector = PackInspector(
+        Schemas(File('lib/assets/schemas.zip').readAsBytesSync()),
+      );
+      const expr = 'expressions/height.json';
+      const request = NoiseRequest(expr, size: 2);
+      final source = pack.write(expr, {'expression': 'sin(x)'});
+      final worker = _FieldWorker();
+      final live = LiveNoise(worker, () {}, delay: Duration.zero);
+      addTearDown(live.dispose);
+      final original = NoiseInputs(inspector.index(source), expr);
+      live.follow(source, 1, request, inputs: original);
+      await tick();
+      expect(worker.subsets.single.files.keys, [expr]);
+      final updated = source.write(expr, {'expression': 'cos(x)'});
+      live.follow(updated, 1, request, inputs: original);
+      await tick();
+      expect(worker.full.single, same(updated));
+      expect(worker.cancelled, 1);
+      worker.requests.first.complete(Float32List(4));
+      await tick();
+      expect(live.grid, isNull);
+      for (final row in [
+        {
+          'variables': [
+            {'engineValue': 'HEIGHT'},
+          ],
+        },
+        {
+          'functions': [
+            {'engineStreamValue': 'HEIGHT'},
+          ],
+        },
+        {'variables': 'invalid'},
+      ]) {
+        final dynamicField = source.write(expr, {
+          'expression': 'height',
+          ...row,
+        });
+        final inputs = NoiseInputs(inspector.index(dynamicField), expr);
+        expect(inputs.standalone, isNull);
+        expect(inputs.matches(dynamicField.write(path, {}), expr), isFalse);
+        live.follow(dynamicField, 1, request, inputs: inputs);
+        await tick();
+        expect(worker.full.last, same(dynamicField));
+      }
+      expect(worker.subsets, hasLength(1));
+      worker.requests.last.complete(Float32List(4));
+      await tick();
+      expect(live.grid, isNotNull);
+    },
+  );
 
   test(
     'coalesces edits, discards stale results and reuses the settled field',

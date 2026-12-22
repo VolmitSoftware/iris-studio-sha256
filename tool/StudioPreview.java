@@ -1,6 +1,7 @@
 package art.arcane.iris.probe;
 
 import art.arcane.iris.generation.runtime.Engine;
+import art.arcane.iris.pack.loading.IrisData;
 import art.arcane.iris.pack.value.IrisDirection;
 import art.arcane.iris.pack.value.IrisPosition;
 import art.arcane.iris.structure.graph.StructureGraphCatalog;
@@ -95,7 +96,7 @@ public final class StudioPreview {
                         case "chunk" -> preview.chunk(x, z);
                         case "region" -> StudioRegion.write(preview.engine, x, z, Integer.parseInt(request[3]), RESULT);
                         case "map" -> preview.map(x, z, request);
-                        case "noise" -> preview.noise(x, z, request);
+                        case "noise" -> noise(preview.engine.getData(), seed, x, z, request);
                         case "cave" -> preview.cave(x, z, request);
                         case "assemble" -> preview.assemble(value(request[3]), Long.parseLong(request[4]));
                         default -> throw new IllegalArgumentException("Unknown preview operation");
@@ -171,14 +172,13 @@ public final class StudioPreview {
     }
 
     // Keep this in sync with NoiseExplorerGUI.loadPackGeneratorSources().
-    private void noise(int x, int z, String[] args) throws Exception {
+    public static void noise(IrisData data, long seed, int x, int z, String[] args) throws Exception {
         var key = value(args[3]);
         double step = Double.parseDouble(args[4]);
         int size = Integer.parseInt(args[5]);
         if (size < 1 || size > 2048 || !Double.isFinite(step) || step <= 0) {
             throw new IllegalArgumentException("Invalid sampling grid");
         }
-        var data = engine.getData();
         var runtime = data.standalonePackRuntime();
         DoubleBinaryOperator sample;
         if (args[6].equals("image")) {

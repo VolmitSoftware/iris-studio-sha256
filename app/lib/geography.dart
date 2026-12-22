@@ -12,6 +12,7 @@ import 'preview.dart';
 import 'recipes.dart';
 
 import 'water.dart';
+export 'water_config.dart' show climates, climatePolicy;
 
 const terrainShapes = <String, (int, int, String?)>{
   'Rolling hills': (3, 32, null),
@@ -38,18 +39,6 @@ Json coverRecipe(String name) {
       for (final flower in flowers) {'block': 'minecraft:$flower'},
     ],
   };
-}
-
-const climates = <String, (double, double)>{
-  'Temperate': (1, 1),
-  'Tropical': (1.65, 2.3),
-  'Polar': (.4, .25),
-  'Arid': (.11, .16),
-  'Volcanic': (.05, 0),
-};
-Json climatePolicy(String name) {
-  final (rain, ponds) = climates[name]!;
-  return {'rainfall': rain, 'pondDensity': ponds};
 }
 
 class BiomePlan {

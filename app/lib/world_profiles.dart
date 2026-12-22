@@ -51,6 +51,7 @@ extension WorldProfile on Foundation {
     Foundation.volcanic,
   ].contains(this);
   double get chance => switch (this) {
+    Foundation.blank => .625,
     Foundation.islands => .31,
     Foundation.skylands || Foundation.cavernous => 1,
     Foundation.desert => .94,
@@ -225,11 +226,9 @@ extension StarterWorld on Creation {
       'derivative': 'minecraft:$target',
       'vanillaDerivative': 'minecraft:$target',
       'generators': [
-        {'generator': generator, 'min': -38, 'max': -5},
+        {'generator': generator, 'min': -deepDepth, 'max': -shallowDepth},
       ],
-      'layers': lava
-          ? materialLayers('Volcanic stone')
-          : materialLayers('Reef bed'),
+      'layers': materialLayers(seaLayers),
     };
   }
 
@@ -248,13 +247,7 @@ extension StarterWorld on Creation {
       'generators': [
         {'generator': generator, 'min': -1, 'max': 2},
       ],
-      'layers': materialLayers(
-        lava
-            ? 'Volcanic stone'
-            : cold
-            ? 'Glacial shelf'
-            : 'Sandstone',
-      ),
+      'layers': materialLayers(shoreLayers),
     };
   }
 }

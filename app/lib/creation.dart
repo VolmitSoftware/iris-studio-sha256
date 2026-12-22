@@ -8,7 +8,7 @@ import 'jigsaw_kits.dart';
 import 'materials.dart';
 import 'landscapes.dart';
 import 'noise.dart';
-import 'water.dart' show waterFluid;
+import 'water_config.dart' show waterFluid, climates, climatePolicy;
 part 'world_profiles.dart';
 
 enum Foundation {
@@ -65,6 +65,34 @@ class Creation {
       kit != null || model != null && jigsaw || landmarks.isNotEmpty;
   String caveTemplate = 'Pillar halls';
   String fluid = 'water';
+  bool? customCoast;
+  bool get coast => customCoast ?? base.hasCoast;
+  // Defaults follow the available water column. Keep explicit depths intact
+  // so changing the build floor never silently rewrites an authored range.
+  int? _shallowDepth, _deepDepth;
+  int get deepDepth => _deepDepth ?? (sea - floor).clamp(1, 38);
+  set deepDepth(int value) => _deepDepth = value;
+  int get shallowDepth => _shallowDepth ?? deepDepth.clamp(1, 5);
+  set shallowDepth(int value) => _shallowDepth = value;
+  int? beachWidth;
+  int get shoreWidth => beachWidth ?? (base == Foundation.tropical ? 6 : 3);
+  String? seaMaterial, shoreMaterial;
+  String get seaLayers =>
+      seaMaterial ?? (fluid == 'lava' ? 'Volcanic stone' : 'Reef bed');
+  String get shoreLayers =>
+      shoreMaterial ??
+      (fluid == 'lava'
+          ? 'Volcanic stone'
+          : base == Foundation.frozen
+          ? 'Glacial shelf'
+          : 'Sandstone');
+  final regionClimates = <String, String>{};
+  void removeRegion(String id) {
+    regions.remove(id);
+    assignments.remove(id);
+    regionClimates.remove(id);
+  }
+
   double? landShare;
   int skyBottom = 155, skyTop = 196;
   double footprint = .52;
@@ -174,7 +202,21 @@ class Creation {
     if (footprint < 0 || footprint > 1) 'Use an island threshold from 0 to 1.',
     if (waterDensity < 0 || waterDensity > 1)
       'Use a water density from 0 to 1.',
-    if (rainfall < 0) 'Rainfall cannot be negative.',
+    if (!rainfall.isFinite || rainfall < 0 || rainfall > 16)
+      'Use a rainfall multiplier from 0 to 16.',
+    if (regionClimates.values.any((name) => !climates.containsKey(name)))
+      'Choose a climate for each custom region.',
+    if (coast) ...[
+      if (shallowDepth < 1 || deepDepth < shallowDepth || deepDepth > 2032)
+        'Keep ocean depths between 1 and 2032, with shallow depth first.',
+      if (sea - deepDepth < floor)
+        'Ocean floor Y ${sea - deepDepth} is below the build floor Y $floor. Reduce deep depth in Water or raise sea level.',
+      if (shoreWidth < 0 || shoreWidth > 64)
+        'Use a minimum shore width from 0 to 64 blocks.',
+      if (!materialPresets.containsKey(seaLayers) ||
+          !materialPresets.containsKey(shoreLayers))
+        'Choose layers for the seabed and shore.',
+    ],
     if (branches < 1 || treeHeight < 2)
       'Use at least one branch and a trunk height of two or more.',
   ];
@@ -210,6 +252,13 @@ class Creation {
     biomes.toString(),
     assignments.toString(),
     rainfall,
+    regionClimates.toString(),
+    coast,
+    shallowDepth,
+    deepDepth,
+    shoreWidth,
+    seaLayers,
+    shoreLayers,
     waterDensity,
     rivers,
     caves,
@@ -239,8 +288,7 @@ class Creation {
     final gen = flat ? 'flat' : 'terrain';
     final starter = base == Foundation.blank;
     final land = ['starter', ...biomes.keys];
-    final coast = base.hasCoast;
-    final altGen = flat && biomes.values.any((b) => b.low != b.high);
+    final altGen = flat && (coast || biomes.values.any((b) => b.low != b.high));
     final regionKeys = ['starter', ...regions];
     final rooms = [
       for (final room in regionalRooms)
@@ -333,8 +381,10 @@ class Creation {
         'landBiomes': assigned(region, i, land),
         'seaBiomes': [coast ? 'coast/sea' : 'starter'],
         'shoreBiomes': [coast ? 'coast/shore' : 'starter'],
-        if (coast) 'shoreMinimumWidth': base == Foundation.tropical ? 6 : 3,
-        if (rivers)
+        if (coast) 'shoreMinimumWidth': shoreWidth,
+        if (regionClimates[region] case final climate?)
+          'hydrologyPolicy': climatePolicy(climate)
+        else if (rivers)
           'hydrologyPolicy': {'rainfall': rainfall, 'pondDensity': rainfall},
       });
     }
@@ -386,8 +436,9 @@ class Creation {
       });
     }
     if (coast) {
-      add('biomes/coast/sea', seaBiome(gen));
-      add('biomes/coast/shore', shoreBiome(gen));
+      // Flat land still needs a varying seabed to span the depth range.
+      add('biomes/coast/sea', seaBiome('terrain'));
+      add('biomes/coast/shore', shoreBiome('terrain'));
     }
     if (altGen) {
       add('generators/terrain', {

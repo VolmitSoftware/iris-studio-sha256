@@ -1,6 +1,19 @@
 import 'atlas.dart';
 import 'schema.dart';
 
+const climates = <String, (double, double)>{
+  'Temperate': (1, 1),
+  'Tropical': (1.65, 2.3),
+  'Polar': (.4, .25),
+  'Arid': (.11, .16),
+  'Volcanic': (.05, 0),
+};
+
+Json climatePolicy(String name) {
+  final (rain, ponds) = climates[name]!;
+  return {'rainfall': rain, 'pondDensity': ponds};
+}
+
 const riverTiers = <Json>[
   {
     'name': 'stream',

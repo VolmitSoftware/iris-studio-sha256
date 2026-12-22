@@ -3,8 +3,9 @@ set -euo pipefail
 cd "$(dirname "$0")/.."
 engine=$(cat build/engine-path)
 work=$(mktemp -d "$PWD/build/check.XXXXXX")
-# Only the export created by the repository's browser check is used here.
-unzip -q build/browser.zip -d "$work"
+trap 'rm -rf "$work"' EXIT
+# Accept a fresh output from tool/browser.cjs without replacing the baseline.
+unzip -q "${1:-build/browser.zip}" -d "$work"
 cd "$work"
 python3 - <<'PY'
 from pathlib import Path

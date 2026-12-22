@@ -1,10 +1,14 @@
 import 'dart:async';
+import 'dart:io';
 import 'dart:typed_data';
 
 import 'package:iris_studio/creation.dart';
 import 'package:iris_studio/host.dart';
 import 'package:iris_studio/live_noise.dart';
+import 'package:iris_studio/noise.dart';
 import 'package:iris_studio/pack.dart';
+import 'package:iris_studio/resources.dart';
+import 'package:iris_studio/schema.dart';
 import 'package:test/test.dart';
 
 class _Worker implements NoiseWorker {
@@ -34,6 +38,96 @@ void main() {
   const a = NoiseRequest(path, size: 2);
   const b = NoiseRequest(path, x: 17, size: 2);
   Future<void> tick() => Future<void>.delayed(Duration.zero);
+
+  test(
+    'refinement preserves every value and cancels a superseded field',
+    () async {
+      final atlas = NoiseAtlas(File('lib/assets/noise.zip').readAsBytesSync());
+      final data = pack.write(path, {
+        'composite': noiseTemplates['Eroded cliffs'],
+        'surfaceDetail': .5,
+      });
+      final sketch = NoiseSketch(data, atlas, 8712);
+      const request = NoiseRequest(
+        path,
+        size: 128,
+        span: 183.5,
+        x: -754,
+        z: -2,
+      );
+      for (final node in [
+        null,
+        [0],
+        [0, 0],
+      ]) {
+        final grid = await sketch.refine(request, () => true, solo: node);
+        expect(
+          grid!.data,
+          orderedEquals(sketch.sample(request, solo: node).data),
+        );
+      }
+      var checks = 0;
+      expect(await sketch.refine(request, () => ++checks == 1), isNull);
+      expect(checks, 2);
+    },
+  );
+
+  test('tracks nested snippets, expressions and image bytes across unrelated edits', () async {
+    final inspector = PackInspector(
+      Schemas(File('lib/assets/schemas.zip').readAsBytesSync()),
+    );
+    const layer = 'snippet/generator/warp';
+    const style = 'snippet/style/field';
+    final source = pack
+        .write(path, {
+          'composite': [
+            {
+              'style': {'expression': 'ridge'},
+              'fracture': [layer],
+            },
+          ],
+        })
+        .write('$layer.json', {'style': style})
+        .write('$style.json', {'imageMap': 'field'})
+        .write('image-maps/field.json', {'source': 'input'});
+    final missing = NoiseInputs(inspector.index(source), path);
+    final expr = source.write('expressions/ridge.json', {'expression': 'x'});
+    expect(missing.matches(expr, path), isFalse);
+    final draft = expr.write('images/input.png', Uint8List(5));
+    expect(
+      NoiseInputs(inspector.index(expr), path).matches(draft, path),
+      isFalse,
+    );
+    final inputs = NoiseInputs(inspector.index(draft), path);
+    for (final file in [
+      path,
+      '$layer.json',
+      '$style.json',
+      'expressions/ridge.json',
+      'image-maps/field.json',
+      'images/input.png',
+    ]) {
+      expect(
+        inputs.matches(draft.write(file, {}), path),
+        isFalse,
+        reason: file,
+      );
+    }
+    final unrelated = draft.write('biomes/other.json', {'name': 'Other'});
+    expect(inputs.matches(unrelated, path), isTrue);
+    final worker = _Worker();
+    final live = LiveNoise(worker, () {}, delay: Duration.zero);
+    live.follow(draft, 8, a, inputs: inputs);
+    await tick();
+    live.follow(unrelated, 8, a, inputs: inputs);
+    await tick();
+    expect(worker.requests, hasLength(1));
+    expect(worker.cancelled, 0);
+    worker.requests.single.complete(Float32List(4));
+    await tick();
+    expect(live.grid, isNotNull);
+    live.dispose();
+  });
 
   test(
     'coalesces edits, discards stale results and reuses the settled field',

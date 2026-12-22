@@ -282,12 +282,12 @@ class NoiseSketch {
   final NoiseAtlas atlas;
   final int seed;
   NoiseSketch(this.pack, this.atlas, this.seed);
-  Json _object(dynamic value) {
+  Json _object(dynamic value, [String type = 'snippet/generator']) {
     if (value is Json) return value;
-    if (value is String &&
-        value.startsWith('snippet/') &&
-        pack.files.containsKey('$value.json')) {
-      return pack.read('$value.json');
+    if (value is String && value.startsWith('snippet/')) {
+      final path = snippetFile(type, value);
+      if (path != null && pack.files.containsKey(path)) return pack.read(path);
+      if (pack.files.containsKey('$value.json')) return pack.read('$value.json');
     }
     throw FormatException('Unresolved noise source $value.');
   }
@@ -349,7 +349,7 @@ class NoiseSketch {
       other = atlas.source(name, tile + 71);
     }
     final zoom = _zoom(style), power = number(style, 'exponent', 1);
-    final warp = style['fracture'] == null ? null : _object(style['fracture']);
+    final warp = style['fracture'] == null ? null : _object(style['fracture'], 'snippet/style');
     final sample = warp == null ? null : _source(warp, roll + BigInt.from(2934), depth + 1);
     final multiplier = warp == null ? 0 : number(warp, 'multiplier', 1);
     final frequency = number(style, 'cellularFrequency') * .01;
@@ -387,7 +387,7 @@ class NoiseSketch {
     final layerSeed = BigInt.from(number(layer, 'seed').round());
     final style = layer['style'] == null
         ? <String, dynamic>{'style': 'IRIS'}
-        : _object(layer['style']);
+        : _object(layer['style'], 'snippet/style');
     final source = _source(style, salt + BigInt.from(33955677) - layerSeed, depth);
     final frequency = _zoom(layer);
     final ox = number(layer, 'offsetX'), oz = number(layer, 'offsetZ');
@@ -539,14 +539,38 @@ class NoiseSketch {
     final n = request.size;
     final samples = Float32List(n * n);
     for (int j = 0; j < n; j++) {
-      for (int i = 0; i < n; i++) {
-        samples[j * n + i] = source(
-          request.x + (i - n ~/ 2) * request.span / n,
-          request.z + (j - n ~/ 2) * request.span / n,
-        );
-      }
+      _row(request, source, samples, j);
     }
     return NoiseGrid(samples, n);
+  }
+
+  void _row(NoiseRequest request, Sample source, Float32List samples, int j) {
+    final n = request.size;
+    final z = request.z + (j - n ~/ 2) * request.span / n;
+    for (int i = 0; i < n; i++) {
+      samples[j * n + i] = source(request.x + (i - n ~/ 2) * request.span / n, z);
+    }
+  }
+
+  /// Yield between batches so the browser can process gestures and stop
+  /// work on an obsolete area before computing the rest of the field.
+  Future<NoiseGrid?> refine(NoiseRequest request, bool Function() active, {
+    List<int>? solo, Json? override,
+  }) async {
+    if (!active()) return null;
+    final source = sampler(request.path, solo: solo, override: override);
+    final n = request.size;
+    final samples = Float32List(n * n);
+    final clock = Stopwatch()..start();
+    for (int j = 0; j < n; j++) {
+      if (clock.elapsedMilliseconds >= 6) {
+        await Future<void>.delayed(Duration.zero);
+        if (!active()) return null;
+        clock.reset();
+      }
+      _row(request, source, samples, j);
+    }
+    return active() ? NoiseGrid(samples, n) : null;
   }
 }
 
@@ -561,8 +585,12 @@ enum NoiseColours {
   const NoiseColours(this.title, this.stops);
   int color(double value) {
     if (!value.isFinite) return 0xff2daa;
+    return lookup[slot(value)];
+  }
+
+  int slot(double value) {
     final t = (this == signed ? (value + 1) / 2 : value).clamp(0, 1);
-    return lookup[(t * 255).round()];
+    return (t * 255).round();
   }
 
   static final _tables = <NoiseColours, List<int>>{};
@@ -660,6 +688,21 @@ class NoiseGrid {
     double elevation = 1,
   }) {
     if (relief) return _terrain(colours, turn, elevation);
+    // The map uses exactly 256 stops. Encode those indices directly, except
+    // when invalid samples need the additional magenta diagnostic colour.
+    if (size >= 96 && invalid == 0) {
+      final canvas = im.Image(width: size, height: size, withPalette: true);
+      final lookup = colours.lookup;
+      for (int i = 0; i < lookup.length; i++) {
+        final c = lookup[i];
+        canvas.palette!.setRgb(i, c >> 16, (c >> 8) & 255, c & 255);
+      }
+      final pixels = Uint8List.view(canvas.buffer);
+      for (int i = 0; i < data.length; i++) {
+        pixels[i] = colours.slot(data[i]);
+      }
+      return im.encodePng(canvas, level: 1);
+    }
     final canvas = im.Image(width: size, height: size);
     for (int j = 0; j < size; j++) {
       for (int i = 0; i < size; i++) {

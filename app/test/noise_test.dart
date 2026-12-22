@@ -17,6 +17,31 @@ void main() {
             ..name = 'Field')
           .build();
   const path = 'generators/terrain.json';
+  test('field PNG preserves all palette stops and invalid sample markers', () {
+    final data = Float32List.fromList([
+      for (int i = 0; i < 128 * 128; i++) (i % 512) / 255 - 1,
+    ]);
+    for (final colours in NoiseColours.values) {
+      for (final invalid in [false, true]) {
+        data[0] = invalid ? double.nan : -1;
+        final png = NoiseGrid(data, 128).image(colours: colours);
+        final image = im.decodePng(png)!;
+        for (int i = 0; i < 512; i++) {
+          final p = image.getPixel(i % 128, i ~/ 128);
+          final rgb = p.r.toInt() << 16 | p.g.toInt() << 8 | p.b.toInt();
+          expect(rgb, colours.color(data[i]));
+        }
+      }
+    }
+  });
+
+  test('short snippet keys resolve in the generator and style folders', () {
+    final draft = pack.write(path, {'composite': ['snippet/hill']})
+      .write('snippet/generator/hill.json', {'style': 'snippet/height'})
+      .write('snippet/style/height.json', {'expression': 'fixed'})
+      .write('expressions/fixed.json', {'expression': '0.375'});
+    expect(NoiseSketch(draft, atlas, 123).sampler(path)(0, 0), .375);
+  });
   test('branch moves reindex nested destinations and preserve snippets', () {
     final graph = NoiseGraph(
       pack

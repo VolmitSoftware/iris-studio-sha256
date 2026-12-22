@@ -20,6 +20,7 @@ WorldMap sketch(
   Map<String, Json> overrides = const {},
   void Function(int index, int biome, double altitude, WaterColumn? water)?
   sample,
+  void Function(int index, int region)? sampleRegion,
 }) {
   final n = r.size;
   final ids = ByteData(n * n * 2);
@@ -267,6 +268,7 @@ WorldMap sketch(
         }
       }
       if (sample != null) {
+        sampleRegion?.call(j * n + i, region);
         sample(j * n + i, biome, altitude, course);
         continue;
       }

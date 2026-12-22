@@ -14,6 +14,8 @@ import 'sketch.dart';
 import 'water.dart';
 import 'water_sketch.dart';
 
+typedef _FallingColumn = ({int top, int base, int feature});
+
 /// The terrain map and the 3D preview use identical generator coordinates,
 /// biome blending, channel beds and pond levels. Heights are floor-relative
 /// here and converted to world Y at the boundary of each renderer.
@@ -26,7 +28,7 @@ typedef TerrainGrid = ({
   Int32List water,
   List<WaterColumn?> courses,
   WaterMaterials? waterMaterials,
-  Map<int, ({int top, int base})> falls,
+  Map<int, _FallingColumn> falls,
 });
 
 // Weighted palettes must make the same choice at a block on the map and
@@ -38,8 +40,7 @@ WaterMaterials _waterMaterials(
   MapRequest request,
   int seed,
   Map<int, WaterFall> drops,
-  Int32List water,
-  Map<int, ({int top, int base})> falls,
+  Map<int, _FallingColumn> falls,
 ) {
   final width = request.size, scale = request.scale;
   final left = request.x - width * scale / 2;
@@ -82,7 +83,8 @@ WaterMaterials _waterMaterials(
     if (drop == null) {
       ids.setUint16(i * 2, base);
     } else {
-      falls[i] = (top: water[drop.source], base: base);
+      final column = falls[i]!;
+      falls[i] = (top: column.top, base: base, feature: column.feature);
       ids.setUint16(i * 2, material(drop.source, drop.fluid));
     }
   }
@@ -284,32 +286,48 @@ Future<TerrainGrid> sampleTerrainGrid(
   }
   if (hasBasins) await levelBasins(courses, water, heights, active);
   WaterMaterials? waterMaterials;
-  final falls = <int, ({int top, int base})>{};
+  final falls = <int, _FallingColumn>{};
   if (inland && courses.any((c) => c != null)) {
-    if (request.scale <= 2 && (request.layer == 'RIVER' || includeMaterials)) {
+    final materials = request.layer == 'RIVER' || includeMaterials;
+    final overlay =
+        request.layer == 'BIOME' && request.water && request.display == 'PICKS';
+    if (request.scale <= 2 && (materials || overlay)) {
       final drops = !mantleWaterEnabled(dimension)
           ? const <int, WaterFall>{}
           : sketchFalls(courses, water, hydrology, scale: request.scale);
-      sealWaterEdges(
-        courses,
-        water,
-        heights,
-        hydrology,
-        seed,
-        x0,
-        z0,
-        scale: request.scale,
-      );
-      waterMaterials = _waterMaterials(
-        pack,
-        hydrology,
-        courses,
-        request,
-        seed,
-        drops,
-        water,
-        falls,
-      );
+      drops.forEach((i, drop) {
+        final level = water[drop.source];
+        falls[i] = (
+          top: level,
+          base: 0,
+          feature: dropFeature(
+            courses[drop.source]!,
+            courses[i]!,
+            level - water[i],
+          ),
+        );
+      });
+      if (materials) {
+        sealWaterEdges(
+          courses,
+          water,
+          heights,
+          hydrology,
+          seed,
+          x0,
+          z0,
+          scale: request.scale,
+        );
+        waterMaterials = _waterMaterials(
+          pack,
+          hydrology,
+          courses,
+          request,
+          seed,
+          drops,
+          falls,
+        );
+      }
     }
     final policies = {
       for (final entry in cache.entries)
@@ -484,7 +502,7 @@ Future<WorldMap> estimateTerrainMap(
     for (int x = 0; x < n; x++) {
       final i = z * n + x;
       final biome = grid.surface[i], region = grid.regions[i];
-      var feature = grid.courses[i]?.feature;
+      var feature = grid.falls[i]?.feature ?? grid.courses[i]?.feature;
       if (underground && feature == null) {
         final block = overview != null
             ? overview[i]

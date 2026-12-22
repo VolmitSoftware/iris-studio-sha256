@@ -18,6 +18,8 @@ const waterFeatures = <int, MapSubject>{
   3: MapSubject(3, 0x408caa, 'water/pond', 'Pond'),
   4: MapSubject(4, 0x28608c, 'water/lake', 'Lake'),
   5: MapSubject(5, 0x1c48a0, 'water/major_river', 'Major river'),
+  6: MapSubject(6, 0x87cce8, 'water/cascade', 'Cascade'),
+  7: MapSubject(7, 0xbeecff, 'water/waterfall', 'Waterfall'),
 };
 
 /// Offline assignment sketch. Uses the draft's linked regions, weights,

@@ -8,6 +8,7 @@ import 'water.dart';
 /// computes real catchment and flow from the terrain on desktop.
 typedef WaterColumn = ({
   int feature,
+  int waterfallMinDrop,
   int depth,
   int inset,
   String fluid,
@@ -51,6 +52,10 @@ class WaterSketch {
     final plants = scope['decorators'] ?? section['decorators'];
     return (
       feature: feature,
+      waterfallMinDrop: math.max(
+        2,
+        numberOr(section['waterfallMinDrop'], 6).round(),
+      ),
       depth: depth.round().clamp(1, 128),
       inset: inset.round().clamp(0, 64),
       fluid: fluid is String ? fluid : 'water',
@@ -139,6 +144,16 @@ Map<String, String> _seams(Json hydro) => <String, String>{
     if (row['seam'] is String && row['seam'].isNotEmpty)
       '${row["name"] ?? "water"}': row['seam'],
 };
+
+/// Preserve the basin identity at a pond edge. The upstream channel
+/// sets the split between a cascade and a waterfall. One block is a riffle.
+int dropFeature(WaterColumn upstream, WaterColumn landing, int drop) {
+  bool basin(int id) => id == 3 || id == 4;
+  if (drop < 2 || basin(landing.feature) || basin(upstream.feature)) {
+    return landing.feature;
+  }
+  return drop >= upstream.waterfallMinDrop ? 7 : 6;
+}
 
 /// The highest cardinal neighbor spills into a lower wet column. Read
 /// original profiles before sealing, so a crust on the landing does not
@@ -249,6 +264,7 @@ void sealWaterEdges(
     final c = courses[i]!;
     courses[i] = (
       feature: c.feature,
+      waterfallMinDrop: c.waterfallMinDrop,
       depth: c.depth,
       inset: c.inset,
       fluid: seams[c.fluid]!,

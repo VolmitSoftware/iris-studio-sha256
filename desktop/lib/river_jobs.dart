@@ -26,6 +26,7 @@ class RiverJobs {
     int seed,
     MapRequest request, {
     Report? report,
+    Engine? terrain,
   }) async {
     final revision = ++_revision;
     final batch = _batch;
@@ -34,6 +35,11 @@ class RiverJobs {
       await batch.ready;
     }
     if (revision != _revision) throw const PreviewCancelled();
+    // If a new region finished during the previous map batch, its engine
+    // owns the generated pools even when the surface planner has the same seed.
+    if (terrain != null) {
+      engine.reuseIdleFrom(terrain, pack, seed, preferSource: true);
+    }
     final done = Completer<void>();
     _batch = (pack: pack, seed: seed, ready: done.future);
     try {

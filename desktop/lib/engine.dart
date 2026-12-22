@@ -69,14 +69,14 @@ class Engine implements StandaloneNoiseWorker, MapWorker {
 
   /// Move a completed plan between views without ever sharing an active
   /// command stream. Both views must belong to the same desktop workspace.
-  bool reuseIdleFrom(Engine source, Pack pack, int seed) {
+  bool reuseIdleFrom(Engine source, Pack pack, int seed, {bool preferSource = false}) {
     final session = source._session;
     if (session == null || session.field != null || _running || source._running ||
         identical(source, this) || home != source.home ||
         !identical(inputs, source.inputs) ||
         !identical(session.pack, pack) || session.seed != seed ||
         source._idle?.isActive != true ||
-        identical(_session?.pack, pack) && _session?.seed == seed) {
+        !preferSource && identical(_session?.pack, pack) && _session?.seed == seed) {
       return false;
     }
     cancel();

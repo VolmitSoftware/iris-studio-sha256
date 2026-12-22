@@ -22,6 +22,7 @@ import art.arcane.iris.studio.map.components.MapStyle;
 import art.arcane.iris.studio.map.components.MapTile;
 import art.arcane.iris.studio.map.components.MapTileRenderer;
 import art.arcane.iris.studio.map.components.PickDisplay;
+import art.arcane.iris.studio.map.components.StudioPoolOverlay;
 import art.arcane.iris.studio.map.components.TileType;
 import com.google.gson.Gson;
 
@@ -56,6 +57,7 @@ public final class StudioPreview {
     private String measurements;
     private java.util.List<String> surfaceMaterials;
     private StudioPools.Projection poolPixels;
+    private MapTile withPools;
     private boolean complete;
     private long waterRevision;
     private long lastSample;
@@ -476,8 +478,9 @@ public final class StudioPreview {
         // The Rivers layer reports water types, including dry cells, independently
         // of shading and borders. Use the renderer's own unshaded palette.
         BufferedImage plain = type == TileType.RIVER ? tile.image(MapStyle.PLAIN) : null;
-        BufferedImage image = tile.image(style);
+        BufferedImage image = null;
         if (plain != null && progressive && !complete) {
+            image = tile.image(style);
             partial = new Partial(args, plain, image);
             if (partial.matches(previous)) {
                 System.out.println("STUDIO_UNCHANGED");
@@ -499,13 +502,16 @@ public final class StudioPreview {
         // Keep feature IDs independent of the material under the pointer.
         // A cached highlight reuses both the plain tile and its material file.
         if (surfaceMaterials == null) {
-            poolPixels = plain == null ? null : pools.project(x, z, size, step);
+            poolPixels = water && step <= 16 ? pools.project(x, z, size, step) : new StudioPools.Projection();
+            withPools = StudioPoolOverlay.apply(tile, renderer, step, poolPixels.wet(),
+                    plain == null ? null : waterIds.keySet());
             surfaceMaterials = plain != null && complete && step > 0 && step <= 2
                     ? surfaceMaterials(plain, waterIds.keySet(), size, x - size * step / 2, z - size * step / 2, step) : java.util.List.of();
         }
         Files.writeString(Path.of("coverage.json"), JSON.toJson(Map.of(
                 "complete", complete, "materials", surfaceMaterials)));
-        if (plain != null && (highlight != null || !poolPixels.wet().isEmpty())) {
+        if (image == null || withPools != tile) image = withPools.image(style);
+        if (plain != null && highlight != null) {
             // MapTile owns the styled image. A highlight must never change
             // its cached pixels or the unshaded feature IDs.
             image = new BufferedImage(image.getColorModel(), image.copyData(null),
@@ -529,7 +535,6 @@ public final class StudioPreview {
                         // Iris draws cave pools below every surface feature.
                         if (waterId < 0 && poolPixels.wet().get(j * size + i)) {
                             waterId = (short) HydrologyFeatureType.CAVE_POOL.code();
-                            image.setRGB(i, j, IrisRenderer.hydrologyFeatureColor(HydrologyFeatureType.CAVE_POOL));
                         }
                         out.writeShort(waterId);
                         if (highlight != null && (waterId < 0 || !highlight.equals("water/" + labels.get(waterId).key()))) {

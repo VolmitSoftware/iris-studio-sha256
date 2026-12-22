@@ -4,15 +4,19 @@ import 'package:image/image.dart' as im;
 import 'package:iris_studio/creation.dart';
 import 'package:iris_studio/host.dart';
 import 'package:iris_studio/live_water.dart';
+import 'package:iris_studio/mojang_io.dart';
 import 'package:iris_studio/pack.dart';
 import 'package:iris_studio/region.dart';
+import 'package:iris_studio/water_config.dart';
+import 'package:iris_studio/water_map.dart';
 
 import 'lib/engine.dart';
 import 'lib/river_jobs.dart';
 
 /// Use a high density of cave pools so a test that only preserves surface
 /// features cannot pass without consulting the completed chunk records.
-Future<void> main() async {
+Future<void> main(List<String> args) async {
+  final mixed = args.contains('--mixed');
   final source =
       (Creation(Foundation.blank)
             ..key = 'pools'
@@ -26,10 +30,17 @@ Future<void> main() async {
       'enabled': true,
       'density': 1,
       'climate': {'enabled': false},
+      if (mixed)
+        'fluids': [
+          waterFluid('water', 'water'),
+          waterFluid('lava', 'lava', 'crust'),
+          waterFluid('crust', 'obsidian'),
+        ],
       'underground': {
         'cavePools': {
           'enabled': true,
           'density': 4,
+          if (mixed) ...{'deepFluid': 'lava', 'deepFluidMaxY': 40},
           'minArea': 1,
           'freeboard': [0, 0],
           'streamChance': 0,
@@ -78,6 +89,7 @@ Future<void> main() async {
       volume = stream.append(RegionVolume.read(data));
     }
     final caves = volume.cavities;
+    final isolated = volume.caveFluids;
     final after = await rivers(pack, 1);
     if (!after.request.matches(before.request) ||
         !after.complete ||
@@ -88,20 +100,36 @@ Future<void> main() async {
     }
     final pixels = im.decodePng(after.image)!;
     int pools = 0, submerged = 0;
+    final fluids = <String, int>{};
     for (int z = 0; z < 512; z++) {
       for (int x = 0; x < 512; x++) {
         final old = before.at(x, z)?.path;
         final next = after.at(x, z)?.path;
-        if (old == next) continue;
+        final i = z * 512 + x;
+        final material = after.waterMaterials?[i];
+        if (old == next) {
+          if (before.waterMaterials?[i] != material) {
+            throw StateError('Pool displaced $old material at $x, $z');
+          }
+          continue;
+        }
         if (old != null || next != 'water/cave_pool') {
           throw StateError('Unexpected change at $x, $z from $old to $next');
         }
-        for (int y = volume.floor; y < volume.floor + volume.height; y++) {
-          if (caves.block(x, z, y) == 'water' &&
-              volume.block(x, z, y).split('[').first.endsWith('water')) {
-            submerged++;
-            break;
+        for (int y = volume.floor + volume.height - 1; y >= volume.floor; y--) {
+          final fluid = caves.block(x, z, y);
+          if (fluid != 'water' && fluid != 'lava') continue;
+          if (isolated.block(x, z, y) != fluid ||
+              material != 'minecraft:$fluid' ||
+              volume.block(x, z, y).split('[').first != material ||
+              !after.describe(x, z).endsWith('· $fluid')) {
+            throw StateError(
+              'Pool $material disagrees with $fluid at $x $z Y $y',
+            );
           }
+          fluids.update(fluid, (n) => n + 1, ifAbsent: () => 1);
+          submerged++;
+          break;
         }
         pools++;
         final pixel = pixels.getPixel(x, z);
@@ -113,10 +141,40 @@ Future<void> main() async {
       }
     }
     stdout.writeln(
-      'Rivers added $pools cave pool columns, $submerged with enclosed water in both 3D views.',
+      'Rivers added $pools cave pool columns, $submerged with matching fluids in both 3D views. $fluids',
     );
     if (pools == 0 || submerged != pools) {
       throw StateError('Cave pool mismatch');
+    }
+    if (showSurfaceMaterials(after, null) != mixed ||
+        !fluids.containsKey('water') ||
+        mixed != fluids.containsKey('lava')) {
+      throw StateError('Unexpected pool colors or materials');
+    }
+    if (args.contains('--images')) {
+      final atlas = await repositoryAtlas('..');
+      final colors = waterMaterialImage(after, atlas);
+      final image = im.decodePng(colors)!;
+      for (int i = 0; i < 512 * 512; i++) {
+        final x = i % 512, z = i ~/ 512;
+        if (after.at(x, z)?.path != 'water/cave_pool') continue;
+        final pixel = image.getPixel(x, z);
+        final lava = after.waterMaterials![i] == 'minecraft:lava';
+        if (lava ? pixel.r <= pixel.b : pixel.b <= pixel.r) {
+          throw StateError('Unexpected pool color at $x $z');
+        }
+      }
+      final prefix = '../build/pools-${mixed ? "mixed" : "water"}';
+      final scene = RegionOrbit(isolated.renderer(atlas));
+      await File('$prefix.zip').writeAsBytes(pack.zip());
+      await File('$prefix-rivers.png').writeAsBytes(colors);
+      await File('$prefix-caves.png').writeAsBytes(scene.render().png());
+    }
+    final highlighted = await rivers(pack, 1, highlight: 'water/cave_pool');
+    for (int i = 0; i < 512 * 512; i++) {
+      if (highlighted.waterMaterials?[i] != after.waterMaterials?[i]) {
+        throw StateError('Highlight changed a pool material at $i');
+      }
     }
     final zoomed = await rivers(pack, .625, highlight: 'water/cave_pool');
     var checked = 0;
@@ -128,10 +186,59 @@ Future<void> main() async {
           ?.path;
       if (label == 'water/cave_pool' || original == 'water/cave_pool') {
         if (label != original) throw StateError('Pool moved on zoom at $x $z');
+        final sourceIndex =
+            (96 + (z * .625).floor()) * 512 + 96 + (x * .625).floor();
+        if (zoomed.waterMaterials?[i] != after.waterMaterials?[sourceIndex]) {
+          throw StateError('Zoom changed pool material at $x $z');
+        }
         checked++;
       }
     }
     if (checked == 0) throw StateError('Missing zoomed pools');
+    Future<WorldMap> biomes(bool water) => worker.map(
+      pack,
+      seed,
+      MapRequest(
+        'BIOME',
+        x: 256,
+        z: 256,
+        size: 512,
+        scale: 1,
+        water: water,
+        shading: false,
+        borders: false,
+      ),
+    );
+    final plain = await biomes(false), overlay = await biomes(true);
+    final base = im.decodePng(plain.image)!,
+        composite = im.decodePng(overlay.image)!;
+    var marked = 0;
+    for (final pixel in base) {
+      final x = pixel.x, z = pixel.y;
+      final feature = after.at(x, z);
+      final actual = composite.getPixel(x, z);
+      int blend(num original, int shift) => feature == null
+          ? original.toInt()
+          : (original * .28 + ((feature.color >> shift) & 255) * .72).round();
+      if (plain.at(x, z)?.path != overlay.at(x, z)?.path ||
+          actual.r != blend(pixel.r, 16) ||
+          actual.g != blend(pixel.g, 8) ||
+          actual.b != blend(pixel.b, 0)) {
+        throw StateError(
+          'Biome overlay mismatch at $x $z for ${feature?.path}',
+        );
+      }
+      if (feature?.path == 'water/cave_pool') marked++;
+    }
+    if (marked != pools || !overlay.complete)
+      throw StateError('Incomplete biome overlay');
+    stdout.writeln(
+      'Checked all biome pixels and labels, including $marked pools.',
+    );
+    if (args.contains('--images')) {
+      await File('../build/pools-${mixed ? "mixed" : "water"}-biomes.png')
+          .writeAsBytes(overlay.image);
+    }
     final disabled = await rivers(
       pack.write(pack.dimension, {
         ...pack.read(pack.dimension),
@@ -139,7 +246,9 @@ Future<void> main() async {
       }),
       .625,
     );
-    if (!disabled.complete || disabled.shares.isNotEmpty) {
+    if (!disabled.complete ||
+        disabled.shares.isNotEmpty ||
+        disabled.waterMaterials != null) {
       throw StateError('Stale pool overlay');
     }
     stdout.writeln(

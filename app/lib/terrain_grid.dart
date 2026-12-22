@@ -287,10 +287,7 @@ Future<TerrainGrid> sampleTerrainGrid(
   final falls = <int, ({int top, int base})>{};
   if (inland && courses.any((c) => c != null)) {
     if (request.scale <= 2 && (request.layer == 'RIVER' || includeMaterials)) {
-      final disabled = dimension['disabledComponents'];
-      final drops =
-          dimension['useMantle'] == false ||
-              disabled is List && disabled.contains('RIVER_HYDROLOGY')
+      final drops = !mantleWaterEnabled(dimension)
           ? const <int, WaterFall>{}
           : sketchFalls(courses, water, hydrology, scale: request.scale);
       sealWaterEdges(
@@ -442,19 +439,22 @@ Future<WorldMap> estimateTerrainMap(
   final pixels = im.Image(width: n, height: n);
   final labels = ByteData(n * n * 2);
   final rivers = request.layer == 'RIVER';
-  final underground = rivers && pools != null && request.scale <= 16;
-  final subjects = underground
-      ? {
-          ...waterFeatures,
-          10: const MapSubject(10, 0x6656c4, 'water/cave_pool', 'Cave pool'),
-        }
-      : rivers
-      ? waterFeatures
-      : grid.subjects;
+  final overlay =
+      request.layer == 'BIOME' && request.water && request.display == 'PICKS';
+  final underground =
+      (rivers || overlay) && pools != null && request.scale <= 16;
+  const features = {
+    ...waterFeatures,
+    10: MapSubject(10, 0x6656c4, 'water/cave_pool', 'Cave pool'),
+  };
+  final subjects = rivers ? features : grid.subjects;
   var materials = grid.waterMaterials;
   final poolIds = <String, int>{};
   final startX = request.x - n * request.scale / 2;
   final startZ = request.z - n * request.scale / 2;
+  final overview = underground && request.scale > 1
+      ? pools.overview(startX, startZ, n, request.scale)
+      : null;
   final levels = request.layer == 'HEIGHT' ? Int16List(n * n) : null;
   late final colors = [
     for (int i = 0; i < bounds.span; i++)
@@ -486,13 +486,15 @@ Future<WorldMap> estimateTerrainMap(
       final biome = grid.surface[i], region = grid.regions[i];
       var feature = grid.courses[i]?.feature;
       if (underground && feature == null) {
-        final block = pools.at(
-          (startX + x * request.scale).floor(),
-          (startZ + z * request.scale).floor(),
-        );
+        final block = overview != null
+            ? overview[i]
+            : pools.at(
+                (startX + x * request.scale).floor(),
+                (startZ + z * request.scale).floor(),
+              );
         if (block != null) {
           feature = 10;
-          if (request.scale <= 2) {
+          if (rivers && request.scale <= 2) {
             final samples = materials ??= WaterMaterials(
               ByteData(n * n * 2),
               [],
@@ -515,10 +517,11 @@ Future<WorldMap> estimateTerrainMap(
         'RIVER' when feature != null => subjects[feature]!.color,
         'RIVER' when grid.water[i] > h[i] => lava ? 0x4a3025 : 0x1e344b,
         'RIVER' => 0x1c1f26,
-        _ when request.water && feature != null =>
-          waterFeatures[feature]!.color,
-        _ when request.water && grid.water[i] > h[i] =>
-          lava ? 0xb95326 : 0x346899,
+        _ when overlay && feature != null => _overlayWater(
+          subjects[biome]!.color,
+          features[feature]!.color,
+        ),
+        _ when overlay && grid.water[i] > h[i] => lava ? 0xb95326 : 0x346899,
         _ => subjects[biome]!.color,
       };
       var light = 1.0;
@@ -558,4 +561,11 @@ Future<WorldMap> estimateTerrainMap(
     waterMaterials: materials,
     exact: false,
   );
+}
+
+// Iris keeps 28% of the biome color beneath the hydrology overlay.
+int _overlayWater(int base, int feature) {
+  int channel(int shift) =>
+      ((base >> shift & 255) * .28 + (feature >> shift & 255) * .72).round();
+  return channel(16) << 16 | channel(8) << 8 | channel(0);
 }

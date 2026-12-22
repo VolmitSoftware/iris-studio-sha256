@@ -56,6 +56,14 @@ Json objectOrEmpty(dynamic value) =>
 num numberOr(dynamic value, num fallback) =>
     value is num && value.isFinite ? value : fallback;
 
+/// Iris adds falls and cave pools during the mantle pass. Channels
+/// and ponds still have a surface plan when this component is off.
+bool mantleWaterEnabled(Json dimension) {
+  final disabled = dimension['disabledComponents'];
+  return dimension['useMantle'] != false &&
+      !(disabled is List && disabled.contains('RIVER_HYDROLOGY'));
+}
+
 List<Json> waterRows(Json hydro, String key) {
   final entries = hydro[key];
   if (entries is List) return entries.whereType<Json>().toList();

@@ -4,6 +4,7 @@ import 'dart:typed_data';
 import 'package:image/image.dart' as im;
 
 import 'atlas.dart';
+import 'cave_water.dart';
 import 'expression.dart';
 import 'host.dart';
 import 'materials.dart';
@@ -85,7 +86,7 @@ WaterMaterials _waterMaterials(
       ids.setUint16(i * 2, material(drop.source, drop.fluid));
     }
   }
-  return WaterMaterials(ids, palette.keys.toList(growable: false));
+  return WaterMaterials(ids, palette.keys.toList());
 }
 
 Future<TerrainGrid> sampleTerrainGrid(
@@ -423,6 +424,7 @@ Future<WorldMap> estimateTerrainMap(
   MapRequest request,
   bool Function() active, {
   NoiseAtlas? noise,
+  CaveWater? pools,
 }) async {
   final dimension = pack.read(pack.dimension);
   final bounds = WorldHeight.read(dimension, pack);
@@ -440,7 +442,19 @@ Future<WorldMap> estimateTerrainMap(
   final pixels = im.Image(width: n, height: n);
   final labels = ByteData(n * n * 2);
   final rivers = request.layer == 'RIVER';
-  final subjects = rivers ? waterFeatures : grid.subjects;
+  final underground = rivers && pools != null && request.scale <= 16;
+  final subjects = underground
+      ? {
+          ...waterFeatures,
+          10: const MapSubject(10, 0x6656c4, 'water/cave_pool', 'Cave pool'),
+        }
+      : rivers
+      ? waterFeatures
+      : grid.subjects;
+  var materials = grid.waterMaterials;
+  final poolIds = <String, int>{};
+  final startX = request.x - n * request.scale / 2;
+  final startZ = request.z - n * request.scale / 2;
   final levels = request.layer == 'HEIGHT' ? Int16List(n * n) : null;
   late final colors = [
     for (int i = 0; i < bounds.span; i++)
@@ -470,13 +484,35 @@ Future<WorldMap> estimateTerrainMap(
     for (int x = 0; x < n; x++) {
       final i = z * n + x;
       final biome = grid.surface[i], region = grid.regions[i];
-      final feature = grid.courses[i]?.feature;
+      var feature = grid.courses[i]?.feature;
+      if (underground && feature == null) {
+        final block = pools.at(
+          (startX + x * request.scale).floor(),
+          (startZ + z * request.scale).floor(),
+        );
+        if (block != null) {
+          feature = 10;
+          if (request.scale <= 2) {
+            final samples = materials ??= WaterMaterials(
+              ByteData(n * n * 2),
+              [],
+            );
+            final id = poolIds.putIfAbsent(block, () {
+              final found = samples.palette.indexOf(block);
+              if (found >= 0) return found + 1;
+              samples.palette.add(block);
+              return samples.palette.length;
+            });
+            samples.indices.setUint16(i * 2, id);
+          }
+        }
+      }
       final label = rivers ? feature ?? -1 : biome;
       labels.setInt16(i * 2, label);
       levels?[i] = bounds.floor + h[i];
       final color = switch (request.layer) {
         'HEIGHT' => colors[h[i]],
-        'RIVER' when feature != null => waterFeatures[feature]!.color,
+        'RIVER' when feature != null => subjects[feature]!.color,
         'RIVER' when grid.water[i] > h[i] => lava ? 0x4a3025 : 0x1e344b,
         'RIVER' => 0x1c1f26,
         _ when request.water && feature != null =>
@@ -519,7 +555,7 @@ Future<WorldMap> estimateTerrainMap(
     labels,
     subjects,
     heights: levels,
-    waterMaterials: grid.waterMaterials,
+    waterMaterials: materials,
     exact: false,
   );
 }

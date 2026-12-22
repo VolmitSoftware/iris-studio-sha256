@@ -1,10 +1,12 @@
 import 'dart:typed_data';
 
 import 'package:iris_studio/creation.dart';
+import 'package:iris_studio/geography.dart';
 import 'package:iris_studio/host.dart';
 import 'package:iris_studio/pack.dart';
 import 'package:iris_studio/sketch.dart';
 import 'package:iris_studio/terrain_source.dart';
+import 'package:iris_studio/water.dart';
 import 'package:test/test.dart';
 
 void main() {
@@ -55,6 +57,91 @@ void main() {
       }
     }
   });
+
+  test('a second dimension owns its biome settings and focused water', () {
+    final input = pack
+        .write(other, {
+          ...pack.read(other),
+          'regions': [
+            {'region': 'check/isolated', 'weight': 3},
+          ],
+          'hydrology': {
+            'enabled': false,
+            'fluids': [
+              waterFluid('water', 'water'),
+              waterFluid('lava', 'lava'),
+            ],
+          },
+        })
+        .write(region, {
+          'landBiomes': [
+            {'biome': 'check/gold', 'weight': 3},
+          ],
+          'hydrologyPolicy': {'fluid': 'lava'},
+        });
+    final plan = BiomePlan(region)
+      ..id = 'vent'
+      ..name = 'Vent'
+      ..water = 'Headwaters'
+      ..enableHydrology = true
+      ..cave = 'Crystal vaults';
+    final result = plan.build(input);
+    expect(result.files[input.dimension], same(input.files[input.dimension]));
+    expect(result.read(other)['hydrology']['enabled'], isTrue);
+    expect(result.read(other)['carvingEnabled'], isTrue);
+    for (final path in [region, biome, plan.biomePath]) {
+      expect(terrainSource(result, path).dimension, other);
+    }
+    expect(geographyDimension(result, 'biomes/starter.json'), input.dimension);
+    expect(geographyDimension(pack, region), pack.dimension);
+  });
+
+  test(
+    'focused water follows a direct weighted assignment before children',
+    () {
+      final input = pack
+          .write('biomes/starter.json', {
+            ...pack.read('biomes/starter.json'),
+            'children': ['starter', 'check/gold'],
+          })
+          .write(region, {
+            'landBiomes': [
+              {'biome': 'check/gold', 'weight': 3},
+            ],
+            'hydrologyPolicy': {'fluid': 'lava'},
+          })
+          .write(pack.dimension, {
+            ...pack.read(pack.dimension),
+            'regions': [
+              'starter',
+              {'region': 'check/isolated', 'weight': 4},
+            ],
+            'hydrology': {
+              'enabled': true,
+              'fluids': [
+                waterFluid('water', 'water'),
+                waterFluid('lava', 'lava'),
+              ],
+            },
+          });
+      Set<String> fluids(Pack input) {
+        final result = <String>{};
+        sketch(
+          terrainSource(input, biome),
+          const MapRequest('RIVER', size: 128, scale: 12),
+          1337,
+          groundOffset: (_) => 10,
+          sample: (i, biome, height, water) {
+            if (water != null) result.add(water.fluid);
+          },
+        );
+        return result;
+      }
+
+      expect(fluids(input), {'lava'});
+      expect(fluids(input.write(region, {'landBiomes': []})), {'water'});
+    },
+  );
 
   test('unassigned region overrides a conflicting biome in offline maps', () {
     const grid = MapRequest('BIOME', size: 32, x: -128, z: -3, scale: 16);

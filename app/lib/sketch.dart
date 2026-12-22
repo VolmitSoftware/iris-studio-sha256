@@ -8,6 +8,7 @@ import 'host.dart';
 import 'pack.dart';
 import 'placement.dart';
 import 'resources.dart';
+import 'terrain_source.dart';
 import 'water.dart';
 import 'water_sketch.dart';
 
@@ -109,17 +110,26 @@ WorldMap sketch(
 
   final focus = r.region == null ? dimension['focus'] : null;
   final named = dimension['focusRegion'];
-  final regionKey =
-      r.region ??
-      (named is String &&
-              named.isNotEmpty &&
-              (focus is! String || focus.isEmpty) &&
-              pack.files.containsKey('regions/$named.json')
-          ? named
-          : null);
+  final hasFocus =
+      focus is String &&
+      focus.isNotEmpty &&
+      pack.files.containsKey('biomes/$focus.json');
+  final regionKey = hasFocus
+      ? focusedRegion(dimension, focus, read)
+      : r.region ??
+            (named is String &&
+                    named.isNotEmpty &&
+                    pack.files.containsKey('regions/$named.json')
+                ? named
+                : null);
+  // A detached biome inherits only the dimension policy.
   final regions = links(
     'regions',
-    regionKey == null ? dimension['regions'] : [regionKey],
+    regionKey != null
+        ? [regionKey]
+        : hasFocus
+        ? []
+        : dimension['regions'],
   );
   if (regions.isEmpty) regions.add(record(pack.dimension), 1);
   final land = <int, _AssignmentPool>{},
@@ -157,12 +167,7 @@ WorldMap sketch(
   final style = objectOrEmpty(climate['style']);
   final scale = numberOr(style['zoom'], 24).clamp(.1, 200);
   final scopes = <(int, int), Json>{};
-  final focused =
-      focus is String &&
-          focus.isNotEmpty &&
-          pack.files.containsKey('biomes/$focus.json')
-      ? record('biomes/$focus.json')
-      : null;
+  final focused = hasFocus ? record('biomes/$focus.json') : null;
   // Inland banks can reference a biome outside the land, sea and shore
   // pools. Register it after normal assignments so their IDs remain stable.
   if (sample != null && groundOffset == null && rainfall) {

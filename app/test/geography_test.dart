@@ -3,7 +3,9 @@ import 'dart:io';
 import 'package:iris_studio/creation.dart';
 import 'package:iris_studio/geography.dart';
 import 'package:iris_studio/host.dart';
+import 'package:iris_studio/pack.dart';
 import 'package:iris_studio/resources.dart';
+import 'package:iris_studio/water.dart';
 import 'package:iris_studio/schema.dart';
 import 'package:iris_studio/sketch.dart';
 import 'package:test/test.dart';
@@ -74,6 +76,71 @@ void main() {
       }
     },
   );
+  test(
+    'water and cave settings round trip as a single reversible biome edit',
+    () {
+      final blank =
+          (Creation(Foundation.blank)
+                ..key = 'fen'
+                ..name = 'Fen')
+              .build();
+      final plan = BiomePlan('regions/starter.json')
+        ..id = 'reed-bed'
+        ..name = 'Reed bed'
+        ..preset('Swamp');
+      final dry = plan.build(blank);
+      expect(dry.files[dry.dimension], same(blank.files[blank.dimension]));
+      expect(
+        dry.read(plan.biomePath)['hydrologyPolicy'],
+        climatePolicy('Tropical'),
+      );
+      final hydro = {
+        'enabled': false,
+        'density': .61,
+        'tiers': riverTiers,
+        'fluids': [
+          waterFluid('water', 'water'),
+          waterFluid('lava', 'lava', 'crust'),
+          waterFluid('crust', 'obsidian'),
+        ],
+      };
+      final original = blank.write(blank.dimension, {
+        ...blank.read(blank.dimension),
+        'hydrology': hydro,
+        'hydrologyPolicy': {'streams': 'BLOCK'},
+      });
+      plan
+        ..water = 'Wetlands'
+        ..cave = 'Crystal vaults'
+        ..waterPlant = 'Lily pads'
+        ..enableHydrology = true
+        ..fluid = 'crust';
+      expect(() => plan.build(original), throwsFormatException);
+      plan.fluid = 'water';
+      final history = History(original)..edit(plan.build(original));
+      final opened = Pack.unzip(history.current.zip());
+      expect(inspector.index(opened).errors, isEmpty);
+      expect(opened.read(opened.dimension), {
+        ...original.read(original.dimension),
+        'hydrology': {...hydro, 'enabled': true},
+        'carvingEnabled': true,
+      });
+      expect(opened.read(plan.biomePath)['hydrologyPolicy'], {
+        ...waterPolicies['Wetlands']!,
+        'fluid': 'water',
+        'decorators': [waterPlants['Lily pads']],
+      });
+      history.undo();
+      expect(history.current, same(original));
+      history.redo();
+      expect(history.current.files.keys, containsAll(plan.files));
+      plan.waterPlant = 'None';
+      expect(plan.policy['decorators'], isEmpty);
+      plan.waterPlant = 'Inherit';
+      expect(plan.policy.containsKey('decorators'), isFalse);
+    },
+  );
+
   test('sketch respects rarity, mixed weighted lists and weights over 100', () {
     var source = pack.addRegion(
       pack.dimension,

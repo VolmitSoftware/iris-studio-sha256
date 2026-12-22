@@ -10,6 +10,7 @@ import 'noise.dart';
 import 'pack.dart';
 import 'preview.dart';
 import 'recipes.dart';
+import 'terrain_source.dart';
 
 import 'water.dart';
 export 'water_config.dart' show climates, climatePolicy;
@@ -50,7 +51,18 @@ class BiomePlan {
       derivative = 'minecraft:forest',
       vegetation = 'Branching oak',
       cover = 'Forest ferns',
-      cave = 'None';
+      cave = 'None',
+      water = 'From climate',
+      waterPlant = 'Inherit';
+  String? fluid;
+  bool enableHydrology = false;
+  Json get policy => {
+    ...climatePolicy(climate),
+    ...?waterPolicies[water],
+    'fluid': ?fluid,
+    if (waterPlant != 'Inherit')
+      'decorators': [if (waterPlant != 'None') waterPlants[waterPlant]!],
+  };
   String region;
   BiomePlan(this.region);
 
@@ -142,10 +154,23 @@ class BiomePlan {
     if (!source.files.containsKey(region) || !region.startsWith('regions/')) {
       return 'Choose a region for this biome.';
     }
+    final land = source.read(region)['landBiomes'];
+    if (land != null && land is! List) {
+      return 'Fix the land biome list in $region before adding a biome.';
+    }
     for (final key in files) {
       if (source.files.containsKey(key)) return '$key already exists.';
     }
-    final root = source.read(source.dimension);
+    final root = source.read(geographyDimension(source, region));
+    if (enableHydrology &&
+        root.containsKey('hydrology') &&
+        root['hydrology'] is! Json) {
+      return 'Check the dimension hydrology settings before enabling water.';
+    }
+    if (fluid != null &&
+        !activeFluids(objectOrEmpty(root['hydrology'])).contains(fluid)) {
+      return 'Choose a filling fluid from the dimension.';
+    }
     final world = WorldHeight.read(root, source);
     final (low, high, _) = terrainShapes[terrain]!;
     if (world.boundsIssue case final error?) return error;
@@ -167,7 +192,7 @@ class BiomePlan {
       'layers': materialLayers(surface),
       'derivative': derivative,
       'vanillaDerivative': derivative,
-      'hydrologyPolicy': climatePolicy(climate),
+      'hydrologyPolicy': policy,
       if (cover != 'None') 'decorators': [coverRecipe(cover)],
     });
     biome['generators'].first.addAll({'min': low, 'max': high});
@@ -181,8 +206,18 @@ class BiomePlan {
       next = next
           .write(cavePath, caveTemplates[cave]!)
           .placeCave(cavePath, biomePath);
-      final dimension = next.read(next.dimension)..['carvingEnabled'] = true;
-      next = next.write(next.dimension, dimension);
+    }
+    if (cave != 'None' || enableHydrology) {
+      final owner = geographyDimension(source, region);
+      final dimension = next.read(owner);
+      if (cave != 'None') dimension['carvingEnabled'] = true;
+      if (enableHydrology) {
+        dimension['hydrology'] = {
+          ...objectOrEmpty(dimension['hydrology']),
+          'enabled': true,
+        };
+      }
+      next = next.write(owner, dimension);
     }
     return next;
   }

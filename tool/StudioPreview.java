@@ -303,9 +303,12 @@ public final class StudioPreview {
         Map<Short, Subject> labels = new LinkedHashMap<>();
         Map<Integer, Short> waterIds = new LinkedHashMap<>();
         if (type == TileType.HEIGHT) {
+            // MapTile samples are offsets from the dimension floor. Studio's
+            // inspector, region rulers and linked clients use world Y.
+            int floor = engine.getMinHeight();
             try (var out = new DataOutputStream(new java.io.BufferedOutputStream(Files.newOutputStream(Path.of("heights.bin"))))) {
                 for (int j = 0; j < size; j++) {
-                    for (int i = 0; i < size; i++) out.writeShort((int) Math.round(tile.heightAt(i, j)));
+                    for (int i = 0; i < size; i++) out.writeShort(floor + (int) Math.round(tile.heightAt(i, j)));
                 }
             }
         }

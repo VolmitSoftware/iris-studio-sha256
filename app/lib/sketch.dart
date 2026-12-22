@@ -18,7 +18,8 @@ WorldMap sketch(
   MapRequest r,
   int seed, {
   Map<String, Json> overrides = const {},
-  void Function(int index, int biome, double altitude, bool ocean, WaterColumn? water)? sample,
+  void Function(int index, int biome, double altitude, WaterColumn? water)?
+  sample,
 }) {
   final n = r.size;
   final ids = ByteData(n * n * 2);
@@ -128,8 +129,12 @@ WorldMap sketch(
     5: MapSubject(5, 0x235098, 'water/major_river', 'Major river'),
   };
   final focus = dimension['focus'];
-  final focused = focus is String && focus.isNotEmpty &&
-      pack.files.containsKey('biomes/$focus.json') ? record('biomes/$focus.json') : null;
+  final focused =
+      focus is String &&
+          focus.isNotEmpty &&
+          pack.files.containsKey('biomes/$focus.json')
+      ? record('biomes/$focus.json')
+      : null;
   final threshold = number(dimension['landChance'], .625);
   int length(dynamic v) => v is List ? v.length : 0;
   final heights = <int, (double, double)>{};
@@ -165,7 +170,11 @@ WorldMap sketch(
 
   final regionScale = number(dimension['regionZoom'], 1).clamp(.01, 1000);
   final biomeScale = number(dimension['biomeZoom'], 1).clamp(.01, 1000);
-  (double,double,int,bool,int,double) assignment(double x,double z,String layer) {
+  (double, double, int, int, double, bool) assignment(
+    double x,
+    double z,
+    String layer,
+  ) {
     final detail = noise(x * 6, z * 6, 5);
     final u = x + .38 * noise(x * 2, z * 2, 4) + .06 * detail;
     final v = z + .31 * noise(x * 2, z * 2, 7) + .08 * detail;
@@ -173,12 +182,12 @@ WorldMap sketch(
       noise(u * .69 / regionScale, v * .69 / regionScale, 1),
     );
     final t = noise(u, v, 0);
-    final ocean = focused == null && t > threshold;
+    final seaPool = focused == null && t > threshold;
     final candidates = switch (layer) {
       'BIOME_LAND' => land[region]!,
       'BIOME_SEA' => sea[region]!,
       'CAVE_LAND' => cave[region]!,
-      _ => ocean ? sea[region]! : land[region]!,
+      _ => seaPool ? sea[region]! : land[region]!,
     };
     final pool = candidates.isEmpty ? land[region]! : candidates;
     final scaleKey = identical(pool, sea[region])
@@ -189,23 +198,32 @@ WorldMap sketch(
     final localScale = biomeScale * scales[region]![scaleKey]!;
     final biome = layer == 'REGION' && r.region == null
         ? region
-        : focused ?? (pool.isEmpty
-            ? region
-            : pool.pick(noise(u * 1.5 / localScale, v * 1.5 / localScale, 3)));
-    return (u,v,region,ocean,biome,detail);
+        : focused ??
+              (pool.isEmpty
+                  ? region
+                  : pool.pick(
+                      noise(u * 1.5 / localScale, v * 1.5 / localScale, 3),
+                    ));
+    return (u, v, region, biome, detail, seaPool);
   }
+
   final prior = List.filled(n, -1);
-  final heightsForLight = sample == null && (r.shading || r.layer=='HEIGHT') ? Float32List(n*n) : null;
-  final seaLevel = WorldHeight.read(dimension,pack).sea;
+  final heightsForLight = sample == null && (r.shading || r.layer == 'HEIGHT')
+      ? Float32List(n * n)
+      : null;
+  final seaLevel = WorldHeight.read(dimension, pack).sea;
   for (int j = 0; j < n; j++) {
     int left = -1;
     for (int i = 0; i < n; i++) {
       final x = (r.x + (i - n / 2) * r.scale) / (340 * zoom);
       final z = (r.z + (j - n / 2) * r.scale) / (340 * zoom);
-      final (u,v,region,ocean,biome,detail) = assignment(x,z,r.layer);
+      final (u, v, region, biome, detail, seaPool) = assignment(x, z, r.layer);
       ids.setInt16(2 * (j * n + i), biome);
       final (min, max) = heights[biome]!;
       final altitude = min + (max - min) * noise(u * 2, v * 2, 9);
+      // A sea assignment picks a biome. Its generator can still put the
+      // ground above the fluid line, especially in single-biome packs.
+      final ocean = altitude.round() < 0;
       WaterColumn? course;
       if (rainfall &&
           (r.layer == 'RIVER' || r.layer == 'BIOME' && r.water) &&
@@ -235,13 +253,17 @@ WorldMap sketch(
         }
       }
       if (sample != null) {
-        sample(j * n + i, biome, altitude, ocean, course);
+        sample(j * n + i, biome, altitude, course);
         continue;
       }
       final feature = course?.feature ?? -1;
       final river = course != null;
       int color = labels[biome]!.color;
-      if (r.layer == 'HEIGHT') {
+      if (r.layer == 'CONTINENT') {
+        // The land chance comparison visualizes the choice of biome pool,
+        // even when the same biome is assigned to both pools.
+        color = seaPool ? 0x346899 : 0x7c9b4a;
+      } else if (r.layer == 'HEIGHT') {
         color = ocean
             ? 0x376c96
             : altitude > 72
@@ -269,7 +291,7 @@ WorldMap sketch(
           ((left != -1 && left != region) ||
               (prior[i] != -1 && prior[i] != region));
       left = prior[i] = region;
-      heightsForLight?[j*n+i] = seaLevel + (ocean ? -altitude.abs()-3 : altitude);
+      heightsForLight?[j * n + i] = seaLevel + altitude;
       final light = border ? 0.38 : 1.0;
       final emphasis =
           r.highlight == null ||
@@ -288,14 +310,19 @@ WorldMap sketch(
   if (heightsForLight != null && r.shading) {
     final gain = .6 / r.scale;
     for (final pixel in result) {
-      final i = pixel.y*n+pixel.x;
-      final dx = (heightsForLight[pixel.x==n-1 ? i : i+1] -
-          heightsForLight[pixel.x==0 ? i : i-1])*gain;
-      final dz = (heightsForLight[pixel.y==n-1 ? i : i+n] -
-          heightsForLight[pixel.y==0 ? i : i-n])*gain;
-      final light = ((dx+dz+1.5)/(1.5*math.sqrt(1+dx*dx+dz*dz))).clamp(.55,1.25);
-      int shade(num v) => (v*light).round().clamp(0,255);
-      pixel.setRgb(shade(pixel.r),shade(pixel.g),shade(pixel.b));
+      final i = pixel.y * n + pixel.x;
+      final dx =
+          (heightsForLight[pixel.x == n - 1 ? i : i + 1] -
+              heightsForLight[pixel.x == 0 ? i : i - 1]) *
+          gain;
+      final dz =
+          (heightsForLight[pixel.y == n - 1 ? i : i + n] -
+              heightsForLight[pixel.y == 0 ? i : i - n]) *
+          gain;
+      final light = ((dx + dz + 1.5) / (1.5 * math.sqrt(1 + dx * dx + dz * dz)))
+          .clamp(.55, 1.25);
+      int shade(num v) => (v * light).round().clamp(0, 255);
+      pixel.setRgb(shade(pixel.r), shade(pixel.g), shade(pixel.b));
     }
   }
   return WorldMap(
@@ -303,14 +330,32 @@ WorldMap sketch(
     sample == null ? im.encodePng(result, level: 1) : Uint8List(0),
     ids,
     r.layer == 'RIVER' ? features : labels,
-    heights: heightsForLight!=null && r.layer=='HEIGHT'
-        ? Int16List.fromList([for(final y in heightsForLight) y.round().clamp(-32768,32767)]) : null,
-    starts: r.structure == null ? const [] : estimateStarts(r, seed, pack.dimension, [pack.dimension,...records.keys.where((f)=>f!=pack.dimension)], read, (bx,bz) {
-      final x=bx/(340*zoom), z=bz/(340*zoom);
-      final (_,_,region,_,biome,_) = assignment(x,z,'BIOME');
-      final caveId = cave[region]!.isEmpty ? null : assignment(x,z,'CAVE_LAND').$5;
-      return (region:labels[region]!.path,biome:labels[biome]!.path,cave:labels[caveId]?.path);
-    }),
+    heights: heightsForLight != null && r.layer == 'HEIGHT'
+        ? Int16List.fromList([
+            for (final y in heightsForLight) y.round().clamp(-32768, 32767),
+          ])
+        : null,
+    starts: r.structure == null
+        ? const []
+        : estimateStarts(
+            r,
+            seed,
+            pack.dimension,
+            [pack.dimension, ...records.keys.where((f) => f != pack.dimension)],
+            read,
+            (bx, bz) {
+              final x = bx / (340 * zoom), z = bz / (340 * zoom);
+              final (_, _, region, biome, _, _) = assignment(x, z, 'BIOME');
+              final caveId = cave[region]!.isEmpty
+                  ? null
+                  : assignment(x, z, 'CAVE_LAND').$4;
+              return (
+                region: labels[region]!.path,
+                biome: labels[biome]!.path,
+                cave: labels[caveId]?.path,
+              );
+            },
+          ),
     exact: false,
   );
 }

@@ -103,7 +103,7 @@ void main() {
   test(
     'map comparison uses the same seed and leaves the active pack unchanged',
     () {
-      const request = MapRequest('BIOME', size: 72, scale: 16);
+      const request = MapRequest('CONTINENT', size: 72, scale: 16);
       final image = sketch(source, request, 1337).image;
       final doc = withSetting(dimension, ['landChance'], 0);
       final staged = sketch(

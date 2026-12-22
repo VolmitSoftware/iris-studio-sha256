@@ -42,7 +42,7 @@ class _SettingPreviewState extends State<_SettingPreview> {
     if (c.trail.isEmpty) {
       if (c.type == 'dimensions') {
         return switch (key) {
-          'continentZoom' || 'landChance' => 'BIOME',
+          'continentZoom' || 'landChance' => 'CONTINENT',
           'biomeZoom' => 'BIOME_LAND',
           'regionZoom' => 'REGION',
           _ => null,
@@ -87,7 +87,7 @@ class _SettingPreviewState extends State<_SettingPreview> {
         size: size,
         scale: (layer == 'RIVER' ? 1080 : 1920) / size,
         borders: layer == 'REGION',
-        water: layer == 'BIOME',
+        water: layer == 'RIVER',
       ),
       widget.seed,
       overrides: {regional ? c.path : widget.source.dimension: doc},

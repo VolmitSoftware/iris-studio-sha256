@@ -2,7 +2,12 @@
 set -euo pipefail
 cd "$(dirname "$0")/.."
 export DEVELOPER_DIR=${DEVELOPER_DIR:-/Applications/Xcode.app/Contents/Developer}
-if [[ ! -f build/engine-path ]]; then tool/engine.sh; fi
+# The Java loop below rebuilds the bridge. Dart texture edits don't
+# change the embedded JVM or require a fresh copy of its libraries.
+if [[ ! -f build/engine-path || tool/engine.sh -nt build/engine-path ||
+      ! -x "$(cat build/engine-path)/runtime/bin/java" ]]; then
+  tool/engine.sh
+fi
 engine=$(cat build/engine-path)
 for source in tool/Studio*.java; do
   if [[ "$source" -nt "$engine/lib/studio-objects.jar" ]]; then

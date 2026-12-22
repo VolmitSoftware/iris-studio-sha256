@@ -56,6 +56,7 @@ final entitySheets = <String>{
   'shulker/shulker',
   for (final dye in dyeColors.keys) 'shulker/shulker_$dye',
   'conduit/base',
+  'end_portal/end_portal',
   'banner/banner_base',
   'decorated_pot/decorated_pot_side',
   'decorated_pot/decorated_pot_base',

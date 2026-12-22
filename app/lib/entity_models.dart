@@ -58,10 +58,51 @@ _Element _sheetBox(
   );
 }
 
+const _portalTexture = 'entity/end_portal/end_portal';
+
+/// The client sheet is a single red-channel mask. Layer a few stationary
+/// samples over a dark field so the portal remains visible from either side.
+im.Image _portalSurface(im.Image mask) {
+  final result = im.Image(width: 128, height: 128, numChannels: 4);
+  for (final pixel in result) {
+    final x = pixel.x, y = pixel.y;
+    int sample(int u, int v) => mask
+        .getPixel((u & 127) * mask.width ~/ 128, (v & 127) * mask.height ~/ 128)
+        .r
+        .toInt();
+    final near = sample(x, y);
+    final mid = sample(y + 27, 81 - x);
+    final far = sample(x + 2 * y, 2 * x - y);
+    pixel.setRgba(
+      (4 + near ~/ 3 + mid ~/ 9).clamp(0, 255),
+      (10 + near * 3 ~/ 4 + mid ~/ 3 + far ~/ 7).clamp(0, 255),
+      (17 + near * 2 ~/ 3 + mid ~/ 2 + far ~/ 4).clamp(0, 255),
+      255,
+    );
+  }
+  return result;
+}
+
 Iterable<_Element> _entityElements(
   String block,
   Map<String, String> state,
 ) sync* {
+  if (block == 'end_portal' || block == 'end_gateway') {
+    final gateway = block == 'end_gateway';
+    yield (
+      <String, dynamic>{},
+      {
+        'from': [0, gateway ? 0 : 6, 0],
+        'to': [16, gateway ? 16 : 12, 16],
+        'shade': false,
+        'faces': <String, dynamic>{
+          for (final side in gateway ? _sides : const ['up', 'down'])
+            side: <String, dynamic>{'texture': _portalTexture},
+        },
+      },
+    );
+    return;
+  }
   final facing = state['facing'] ?? 'north';
   final yaw = _facingSouth[facing] ?? 0;
   final rotation = (int.tryParse(state['rotation'] ?? '') ?? 0) % 16 * 22.5;

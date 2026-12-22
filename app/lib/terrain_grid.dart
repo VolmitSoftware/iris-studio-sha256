@@ -14,6 +14,8 @@ import 'sketch.dart';
 import 'water.dart';
 import 'water_sketch.dart';
 
+part 'terrain_tiles.dart';
+
 typedef _FallingColumn = ({int top, int base, int feature});
 
 /// The terrain map and the 3D preview use identical generator coordinates,
@@ -389,7 +391,7 @@ Future<TerrainGrid> sampleTerrainGrid(
       docs[id] ??= cache[map.subjects[id]!.path] ?? {};
     }
   }
-  return (
+  final TerrainGrid grid = (
     surface: surface,
     regions: regions,
     docs: docs,
@@ -400,6 +402,18 @@ Future<TerrainGrid> sampleTerrainGrid(
     falls: falls,
     waterMaterials: waterMaterials,
   );
+  if (includeMaterials &&
+      inland &&
+      width == 512 &&
+      request.scale == 1 &&
+      request.x % 512 == 256 &&
+      request.z % 512 == 256) {
+    _remember(
+      _tileKey(pack, seed, noise, request.x >> 9, request.z >> 9),
+      _TerrainTile(grid),
+    );
+  }
+  return grid;
 }
 
 /// Match MapTileRenderer's default water, lowland, upland, rock and snow bands.
@@ -444,14 +458,14 @@ Future<WorldMap> estimateTerrainMap(
   final dimension = pack.read(pack.dimension);
   final bounds = WorldHeight.read(dimension, pack);
   if (bounds.boundsIssue case final issue?) throw FormatException(issue);
-  final grid = await sampleTerrainGrid(
+  final grid = await _mapTile(
     pack,
     seed,
     request,
     bounds,
     dimension,
     active,
-    noise: noise,
+    noise,
   );
   final n = request.size;
   final pixels = im.Image(width: n, height: n);
@@ -466,7 +480,17 @@ Future<WorldMap> estimateTerrainMap(
     10: MapSubject(10, 0x6656c4, 'water/cave_pool', 'Cave pool'),
   };
   final subjects = rivers ? features : grid.subjects;
-  var materials = grid.waterMaterials;
+  var materials = rivers ? grid.waterMaterials : null;
+  // A completed 3D volume contributes its own pool history. Keep those
+  // additions out of cached surface tiles and other preview windows.
+  if (underground && materials != null && pools.columns.isNotEmpty) {
+    materials = WaterMaterials(
+      ByteData.sublistView(
+        Uint8List.fromList(materials.indices.buffer.asUint8List()),
+      ),
+      [...materials.palette],
+    );
+  }
   final poolIds = <String, int>{};
   final startX = request.x - n * request.scale / 2;
   final startZ = request.z - n * request.scale / 2;
@@ -482,9 +506,8 @@ Future<WorldMap> estimateTerrainMap(
   // Shade the exposed surface. Relief under a level pond belongs in Height.
   final radius = (2 / request.scale).round().clamp(1, n - 1);
   final gain = .6 / (radius * request.scale);
-  int lightY(int index) => levels != null
-      ? h[index]
-      : grid.falls[index]?.top ?? math.max(h[index], grid.water[index]);
+  int lightY(int index) =>
+      levels != null ? h[index] : math.max(h[index], grid.water[index]);
   final palette = resolveMaterial(pack, dimension['fluidPalette'])?['palette'];
   final lava =
       palette is List &&
@@ -502,13 +525,13 @@ Future<WorldMap> estimateTerrainMap(
     for (int x = 0; x < n; x++) {
       final i = z * n + x;
       final biome = grid.surface[i], region = grid.regions[i];
-      var feature = grid.falls[i]?.feature ?? grid.courses[i]?.feature;
+      int? feature = grid.features[i] == 0 ? null : grid.features[i];
       if (underground && feature == null) {
         final block = overview != null
             ? overview[i]
             : pools.at(
-                (startX + x * request.scale).floor(),
-                (startZ + z * request.scale).floor(),
+                (request.x + (x - n / 2) * request.scale).floor(),
+                (request.z + (z - n / 2) * request.scale).floor(),
               );
         if (block != null) {
           feature = 10;

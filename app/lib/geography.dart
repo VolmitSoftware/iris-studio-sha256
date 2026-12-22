@@ -56,6 +56,39 @@ class BiomePlan {
       waterPlant = 'Inherit';
   String? fluid;
   bool enableHydrology = false;
+  int heightShift = 0;
+  int get low => terrainShapes[terrain]!.$1 + heightShift;
+  int get high => terrainShapes[terrain]!.$2 + heightShift;
+
+  // Use an explicit, comparable generator range. Composite biome stacks
+  // and linked entries need the actual region preview to judge their height.
+  ({String biome, int low, int high, int shift})? neighbor(Pack source) {
+    final entries = source.read(region)['landBiomes'];
+    if (entries is! List) return null;
+    for (final entry in entries) {
+      final key = entry is Json ? entry['biome'] : entry;
+      if (key is! String || !source.files.containsKey('biomes/$key.json')) {
+        continue;
+      }
+      try {
+        final rows = source.read('biomes/$key.json')['generators'];
+        if (rows is! List || rows.length != 1 || rows.first is! Json) continue;
+        final a = rows.first['min'], b = rows.first['max'];
+        if (a is! int || b is! int || b < a) continue;
+        final (min, max, _) = terrainShapes[terrain]!;
+        return (
+          biome: key,
+          low: a,
+          high: b,
+          shift: ((a + b - min - max) / 2).round(),
+        );
+      } on FormatException {
+        continue;
+      }
+    }
+    return null;
+  }
+
   Json get policy => {
     ...climatePolicy(climate),
     ...?waterPolicies[water],
@@ -69,6 +102,7 @@ class BiomePlan {
   void preset(String title) {
     final (shape, material, weather, biome, tree, plants) = presets[title]!;
     terrain = shape;
+    heightShift = 0;
     surface = material;
     climate = weather;
     derivative = 'minecraft:$biome';
@@ -172,10 +206,9 @@ class BiomePlan {
       return 'Choose a filling fluid from the dimension.';
     }
     final world = WorldHeight.read(root, source);
-    final (low, high, _) = terrainShapes[terrain]!;
     if (world.boundsIssue case final error?) return error;
     if (world.sea + low < world.floor || world.sea + high >= world.ceiling) {
-      return 'This terrain goes outside the dimension height. Choose a different shape.';
+      return 'Terrain exceeds the build limits. Change the shape or elevation shift.';
     }
     return null;
   }
@@ -185,7 +218,7 @@ class BiomePlan {
     if (issue != null) throw FormatException(issue);
     var next = source.insertBiome(region, id, Foundation.overworld);
     final biome = next.read(biomePath), gen = next.read(generatorPath);
-    final (low, high, noise) = terrainShapes[terrain]!;
+    final noise = terrainShapes[terrain]!.$3;
     if (noise != null) gen['composite'] = noiseTemplates[noise];
     biome.addAll({
       'name': name.trim(),

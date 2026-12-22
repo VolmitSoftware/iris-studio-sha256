@@ -141,6 +141,41 @@ void main() {
     },
   );
 
+  test(
+    'height alignment keeps relief and leaves the weighted neighbor untouched',
+    () {
+      const region = 'regions/starter.json';
+      final blank =
+          (Creation(Foundation.blank)
+                ..name = 'Test'
+                ..key = 'test')
+              .build()
+              .write(region, {
+                'landBiomes': [
+                  {'biome': 'starter', 'weight': 4},
+                ],
+              });
+      final plan = BiomePlan(region)
+        ..id = 'fen'
+        ..name = 'Fen';
+      final target = plan.neighbor(blank)!;
+      expect((target.low, target.high), (96, 96));
+      plan.heightShift = target.shift;
+      expect((plan.low, plan.high), (82, 111));
+      final result = plan.build(blank);
+      final range = result.read(plan.biomePath)['generators'].first;
+      expect((range['min'], range['max']), (82, 111));
+      expect(
+        result.files['biomes/starter.json'],
+        same(blank.files['biomes/starter.json']),
+      );
+      plan.heightShift = -450;
+      expect(plan.error(blank), contains('build limits'));
+      plan.preset('Swamp');
+      expect((plan.low, plan.high), (-5, 22));
+    },
+  );
+
   test('sketch respects rarity, mixed weighted lists and weights over 100', () {
     var source = pack.addRegion(
       pack.dimension,

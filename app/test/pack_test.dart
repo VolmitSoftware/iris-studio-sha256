@@ -28,6 +28,7 @@ void main() {
     expect(pack.read(pack.dimension), {
       'name': 'Example',
       'version': 1,
+      'mode': {'type': 'OVERWORLD'},
       'regions': ['starter'],
       'logicalHeight': 384,
       'dimensionHeight': {'min': -64, 'max': 320},
@@ -51,6 +52,7 @@ void main() {
         ..model = Uint8List(4)
         ..jigsaw = true;
       final pack = Pack.unzip(draft.build().zip());
+      expect(pack.read(pack.dimension)['mode'], {'type': 'OVERWORLD'});
       expect(pack.health.errors, isEmpty, reason: type.title);
       for (final path in [
         'biomes/snow.json',

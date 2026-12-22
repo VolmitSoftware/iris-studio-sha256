@@ -255,6 +255,7 @@ class Creation {
       },
       'name': name.trim(),
       'version': 1,
+      'mode': {'type': 'OVERWORLD'},
       'regions': [
         ...regionKeys,
         for (final region in selectedHabitats) region.key,

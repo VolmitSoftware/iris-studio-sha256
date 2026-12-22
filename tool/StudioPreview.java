@@ -10,6 +10,7 @@ import art.arcane.iris.structure.placement.StructureAssembler;
 import art.arcane.iris.structure.placement.StructurePlacementGrid;
 import art.arcane.iris.structure.placement.StructurePlacementScope;
 import art.arcane.iris.generation.mantle.CavePreview;
+import art.arcane.iris.generation.mantle.StudioFalls;
 import art.arcane.iris.generation.noise.IrisGeneratorStyle;
 import art.arcane.volmlib.util.math.RNG;
 import java.util.function.DoubleBinaryOperator;
@@ -240,33 +241,71 @@ public final class StudioPreview {
     // Resolve an entire chunk at a time so Iris can reuse its effective
     // water columns, including the configured seam at a fluid boundary.
     // Preview scope prevents a pointer inspection from starting generation.
-    private java.util.List<String> surfaceMaterials(int size, double left, double top, double step) throws Exception {
+    private java.util.List<String> surfaceMaterials(BufferedImage plain, int size, double left, double top, double step) throws Exception {
         var complex = engine.getComplex();
         var runtime = complex.getHydrologyRuntime();
         if (!runtime.enabled()) return java.util.List.of();
         var indices = java.nio.ByteBuffer.allocate(size * size * 2);
         var palette = new LinkedHashMap<String, Integer>();
+        int right = (int) Math.ceil(left + size * step) - 1;
+        int bottom = (int) Math.ceil(top + size * step) - 1;
+        // Iris ranks all features touched by a pixel. Only a block from
+        // the winning feature can supply its color or measured material.
+        var lakes = new java.util.HashSet<Long>();
+        var plan = runtime.planPreview((int) Math.floor(left), (int) Math.floor(top), right, bottom);
+        for (var lake : plan.lakes()) lakes.add(lake.id());
+        var distance = new double[size * size];
         try (var ignored = runtime.preview()) {
-            for (int cz = (int) Math.floor(top) >> 4; cz <= ((int) Math.floor(top + (size - 1) * step) >> 4); cz++) {
-                for (int cx = (int) Math.floor(left) >> 4; cx <= ((int) Math.floor(left + (size - 1) * step) >> 4); cx++) {
+            for (int cz = (int) Math.floor(top) >> 4; cz <= (bottom >> 4); cz++) {
+                for (int cx = (int) Math.floor(left) >> 4; cx <= (right >> 4); cx++) {
                     var raster = runtime.rasterSnapshot(cx, cz);
                     if (raster.provisional() || raster.empty()) continue;
+                    var falls = StudioFalls.surface(engine, cx, cz, raster);
                     for (int dz = 0; dz < 16; dz++) {
                         int z = (cz << 4) + dz;
-                        int j0 = Math.max(0, (int) Math.ceil((z - top) / step));
+                        int j0 = Math.max(0, (int) Math.floor((z - top) / step));
                         int j1 = Math.min(size, (int) Math.ceil((z + 1 - top) / step));
                         if (j0 >= j1) continue;
                         for (int dx = 0; dx < 16; dx++) {
-                            if (!raster.role(dx, dz).wet() || raster.fluid(dx, dz) == null) continue;
+                            if (raster.fluid(dx, dz) == null) continue;
                             int x = (cx << 4) + dx;
-                            int i0 = Math.max(0, (int) Math.ceil((x - left) / step));
+                            int i0 = Math.max(0, (int) Math.floor((x - left) / step));
                             int i1 = Math.min(size, (int) Math.ceil((x + 1 - left) / step));
                             if (i0 >= i1) continue;
-                            String key = complex.resolveWaterFluid(x, z).key();
-                            int id = palette.computeIfAbsent(key, k -> palette.size() + 1);
-                            if (id > 65535) throw new IllegalStateException("Water material palette overflow");
+                            var feature = switch (raster.role(dx, dz)) {
+                                case CHANNEL -> runtime.channelType(raster.tier(dx, dz));
+                                case POND -> lakes.contains(raster.featureId(dx, dz))
+                                        ? HydrologyFeatureType.LAKE : HydrologyFeatureType.POND;
+                                case INLET -> HydrologyFeatureType.SEA_INLET;
+                                case MOUTH -> HydrologyFeatureType.MOUTH;
+                                case WATERFALL -> HydrologyFeatureType.WATERFALL;
+                                case CASCADE -> HydrologyFeatureType.CASCADE;
+                                default -> null;
+                            };
+                            if (feature == null) continue;
+                            int color = IrisRenderer.hydrologyFeatureColor(feature) & 0xffffff;
+                            int id = 0;
                             for (int j = j0; j < j1; j++) {
-                                for (int i = i0; i < i1; i++) indices.putShort((j * size + i) * 2, (short) id);
+                                for (int i = i0; i < i1; i++) {
+                                    if ((plain.getRGB(i, j) & 0xffffff) != color) continue;
+                                    // Match WaterMap's half-open sample bounds even at
+                                    // fractional zoom where inverse division can round up.
+                                    double u = left + i * step, v = top + j * step;
+                                    if (x + 1 <= u || x >= left + (i + 1) * step ||
+                                            z + 1 <= v || z >= top + (j + 1) * step) continue;
+                                    int index = j * size + i;
+                                    double a = x + .5 - (u + step / 2), b = z + .5 - (v + step / 2);
+                                    double d = a * a + b * b;
+                                    if (indices.getShort(index * 2) != 0 && distance[index] <= d) continue;
+                                    if (id == 0) {
+                                        String key = falls == null ? null : falls[dz * 16 + dx];
+                                        if (key == null) key = complex.resolveWaterFluid(x, z).key();
+                                        id = palette.computeIfAbsent(key, k -> palette.size() + 1);
+                                        if (id > 65535) throw new IllegalStateException("Water material palette overflow");
+                                    }
+                                    distance[index] = d;
+                                    indices.putShort(index * 2, (short) id);
+                                }
                             }
                         }
                     }
@@ -340,8 +379,8 @@ public final class StudioPreview {
         // Keep feature IDs independent of the material under the pointer.
         // A cached highlight reuses both the plain tile and its material file.
         if (surfaceMaterials == null) {
-            surfaceMaterials = plain != null && complete && step > 0 && step <= 1
-                    ? surfaceMaterials(size, x - size * step / 2, z - size * step / 2, step) : java.util.List.of();
+            surfaceMaterials = plain != null && complete && step > 0 && step <= 2
+                    ? surfaceMaterials(plain, size, x - size * step / 2, z - size * step / 2, step) : java.util.List.of();
         }
         Files.writeString(Path.of("coverage.json"), JSON.toJson(Map.of(
                 "complete", complete, "materials", surfaceMaterials)));

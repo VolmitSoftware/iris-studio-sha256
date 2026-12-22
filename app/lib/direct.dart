@@ -25,7 +25,7 @@ class StudioCode {
   final Uri address;
   final String pack, fingerprint, _id, _secret;
   final DateTime expires;
-  final bool writable;
+  final bool writable, pregen;
   StudioCode._(
     this.address,
     this.pack,
@@ -34,7 +34,10 @@ class StudioCode {
     this._secret,
     this.expires,
     this.writable,
+    this.pregen,
   );
+
+  String get access => _access(writable, pregen);
 
   static StudioCode parse(String value) {
     const invalid = FormatException('Choose a valid, direct Iris Studio code.');
@@ -54,12 +57,13 @@ class StudioCode {
       final pack = (payload['folders'] as List).single as String;
       final fingerprint = payload['fingerprint'] as String;
       final scopes = payload['scopes'] as List;
-      final writable = scopes.length == 2 && scopes.last == 'apply';
+      final writable = scopes.contains('apply');
+      final pregen = scopes.contains('pregen');
       final raw = RegExp(r'^[A-Za-z0-9_-]{43}$');
       if (payload['v'] != 1 ||
           payload.containsKey('relayUrl') ||
           scopes.first != 'read' ||
-          (!writable && scopes.length != 1) ||
+          scopes.length != 1 + (writable ? 1 : 0) + (pregen ? 1 : 0) ||
           !identifier.hasMatch(pack) ||
           !RegExp(r'^tok_[a-zA-Z0-9_-]{8,60}$').hasMatch(id) ||
           !raw.hasMatch(secret) ||
@@ -88,6 +92,7 @@ class StudioCode {
         secret,
         expires,
         writable,
+        pregen,
       );
     } catch (_) {
       throw invalid;
@@ -110,6 +115,7 @@ class StudioCode {
     if (answer['fingerprint'] != fingerprint ||
         answer['pack'] != pack ||
         (answer['apply'] ?? false) != writable ||
+        (answer['pregen'] ?? false) != pregen ||
         token is! String ||
         !token.startsWith('irs_$_id.') ||
         !RegExp(r'^[a-zA-Z0-9_-]{43}$').hasMatch(token.split('.').last) ||
@@ -121,9 +127,24 @@ class StudioCode {
         'The server did not confirm this Studio link.',
       );
     }
-    return DirectSession._(address, pack, token, until, writable, request);
+    return DirectSession._(
+      address,
+      pack,
+      token,
+      until,
+      writable,
+      pregen,
+      request,
+    );
   }
 }
+
+String _access(bool writable, bool pregen) => switch ((writable, pregen)) {
+  (true, true) => 'Apply and pregeneration control',
+  (true, false) => 'Apply enabled',
+  (false, true) => 'Pregeneration control',
+  _ => 'Read only',
+};
 
 Future<Json> _send(
   DirectRequest request,
@@ -147,6 +168,8 @@ Future<Json> _send(
     throw FormatException(switch (response.$1) {
       401 ||
       410 => 'This link expired or was used. Request a fresh code in Iris.',
+      403 when url.path.endsWith('/pregen') =>
+        'This link cannot control pregeneration. Connect with a new code.',
       403 => 'No Apply grant. Connect with a new code from the console.',
       413 => 'Too many changes for one transfer. Export a ZIP.',
       422 =>
@@ -154,6 +177,8 @@ Future<Json> _send(
       423 => 'Close in-game Studio and any active engine using this pack before applying.',
       409 when url.path.endsWith('/apply') =>
         'Apply could not be confirmed. Check for updates before retrying.',
+      409 when url.path.endsWith('/pregen') =>
+        'That pregeneration job is no longer running.',
       409 => 'The pack is busy, changed during transfer or could not be read. Retry or open a ZIP.',
       429 => 'Too many pairing attempts. Wait a minute before trying again.',
       _ => 'Iris declined the connection (${response.$1}).',
@@ -166,11 +191,13 @@ Future<Json> _send(
   }
 }
 
+enum PregenAction { pause, resume, cancel }
+
 class DirectSession {
   final Uri address;
   final String key, _token;
   final DateTime expires;
-  final bool writable;
+  final bool writable, pregen;
   final DirectRequest _request;
   DirectSession._(
     this.address,
@@ -178,8 +205,11 @@ class DirectSession {
     this._token,
     this.expires,
     this.writable,
+    this.pregen,
     this._request,
   );
+
+  String get access => _access(writable, pregen);
 
   Future<(ServerCopy, String)> apply(
     ServerCopy base,
@@ -237,12 +267,26 @@ class DirectSession {
     return (verified, backup);
   }
 
-  Future<ServerStatus> status() async {
-    final doc = await _send(
-      _request,
-      address.resolve('/iris/v1/status'),
-      bearer: _token,
+  Future<ServerStatus> status() async => _status(
+    await _send(_request, address.resolve('/iris/v1/status'), bearer: _token),
+  );
+
+  /// The job id keeps an old panel from stopping a newer job.
+  Future<ServerStatus> control(String job, PregenAction action) async {
+    if (!pregen) {
+      throw const FormatException('Request a code with pregen=true.');
+    }
+    return _status(
+      await _send(
+        _request,
+        address.resolve('/iris/v1/pregen'),
+        body: jsonEncode({'job': job, 'action': action.name}),
+        bearer: _token,
+      ),
     );
+  }
+
+  ServerStatus _status(Json doc) {
     try {
       if (doc['pack'] != key) throw const FormatException();
       return ServerStatus.from(doc);
@@ -306,7 +350,8 @@ class ServerStatus {
 
 class PregenStatus {
   final int generated, total, pending, failed, eta;
-  final bool paused;
+  final bool paused, stopping;
+  final String? job, world;
   final double rate;
   PregenStatus.from(Json doc)
     : generated = doc['generated'],
@@ -315,6 +360,9 @@ class PregenStatus {
       failed = doc['failed'],
       eta = doc['eta'],
       paused = doc['paused'],
+      stopping = doc['stopping'],
+      job = doc['job'],
+      world = doc['world'],
       rate = (doc['rate'] as num).toDouble();
   double get fraction => total <= 0 ? 0 : (generated / total).clamp(0, 1);
 }

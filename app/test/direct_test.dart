@@ -88,11 +88,104 @@ void main() {
       {
         'scopes': ['admin'],
       },
+      {
+        'scopes': ['apply'],
+      },
+      {
+        'scopes': ['read', 'read'],
+      },
+      {
+        'scopes': ['read', 'pregen', 'admin'],
+      },
       {'fingerprint': 'sha256:fake'},
       {'v': 2},
     ]) {
       expect(() => code(bad), throwsFormatException);
     }
+  });
+  test('accepts a remote server only over HTTPS', () {
+    expect(
+      code({'directUrl': 'https://iris.example.org:8443'}).address.host,
+      'iris.example.org',
+    );
+    expect(
+      () => code({'directUrl': 'http://192.0.2.7:8443'}),
+      throwsFormatException,
+    );
+  });
+  test('reads each grant from the code', () {
+    for (final (scopes, writable, pregen) in [
+      (['read'], false, false),
+      (['read', 'apply'], true, false),
+      (['read', 'pregen'], false, true),
+      (['read', 'apply', 'pregen'], true, true),
+    ]) {
+      final link = code({'scopes': scopes});
+      expect((link.writable, link.pregen), (writable, pregen));
+    }
+  });
+  test('pregeneration control needs its own grant and names one job', () async {
+    final grant = code({
+      'scopes': ['read', 'pregen'],
+    });
+    await expectLater(grant.exchange(request()), throwsFormatException);
+    final readOnly = await code().exchange(request());
+    await expectLater(
+      readOnly.control('job-1', PregenAction.pause),
+      throwsFormatException,
+    );
+    var status = 200;
+    final sent = <Object?>[];
+    final session = await grant.exchange((uri, {body, bearer}) async {
+      if (uri.path.endsWith('/pair')) {
+        final result = await request()(uri, body: body, bearer: bearer);
+        return (
+          200,
+          jsonEncode({...jsonDecode(result.$2) as Map, 'pregen': true}),
+        );
+      }
+      expect(uri.toString(), '$address/iris/v1/pregen');
+      expect(bearer, token);
+      sent.add(jsonDecode(body!));
+      return (
+        status,
+        jsonEncode({
+          'pack': 'demo',
+          'version': '4',
+          'active': false,
+          'studio': false,
+          'busy': false,
+          'pregen': {
+            'generated': 1,
+            'total': 4,
+            'pending': 0,
+            'failed': 0,
+            'paused': true,
+            'stopping': false,
+            'eta': 0,
+            'rate': 0,
+            'job': 'job-1',
+            'world': 'demo_world',
+          },
+        }),
+      );
+    });
+    final after = await session.control('job-1', PregenAction.pause);
+    expect(after.pregen!.paused, isTrue);
+    expect(after.pregen!.job, 'job-1');
+    expect(after.pregen!.world, 'demo_world');
+    expect(sent.single, {'job': 'job-1', 'action': 'pause'});
+    status = 409;
+    await expectLater(
+      session.control('job-1', PregenAction.cancel),
+      throwsA(
+        isA<FormatException>().having(
+          (e) => e.message,
+          'message',
+          contains('no longer running'),
+        ),
+      ),
+    );
   });
   test('expiry is checked before sending the code', () async {
     var called = false;
@@ -195,12 +288,14 @@ void main() {
         'pending': 2,
         'failed': 1,
         'paused': true,
+        'stopping': false,
         'eta': 10,
         'rate': 8.7,
       },
     });
     expect(status.pregen!.fraction, .75);
     expect(status.pregen!.paused, isTrue);
+    expect(status.pregen!.job, isNull);
     expect(status.errors, 1);
     expect(status.validated!.millisecondsSinceEpoch, 12345);
   });

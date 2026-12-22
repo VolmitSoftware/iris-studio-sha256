@@ -1,4 +1,4 @@
-// Uses a disposable Studio code from an already running local Iris instance.
+// Uses a disposable Studio code from an already running Iris instance.
 const {chromium} = require('playwright');
 const {readFileSync,existsSync} = require('node:fs');
 const {pathToFileURL} = require('node:url');
@@ -12,16 +12,23 @@ async function main() {
   assert(file,'Set IRIS_PAIR_FILE to the single-use .pair file.');
   const code = readFileSync(file,'utf8').trim();
   const {directUrl,tokenId,secret,folders:[key]} = JSON.parse(Buffer.from(code.slice(5),'base64url'));
-  assert(/^http:\/\/127\.0\.0\.1:\d+$/.test(directUrl));
+  assert(/^(http:\/\/127\.0\.0\.1|https:\/\/[^/]+):\d+$/.test(directUrl));
+  const site = process.env.IRIS_STUDIO_URL || pathToFileURL(resolve('build/hosting/index.html')).href;
   const browser = await chromium.launch({executablePath:process.env.BROWSER});
-  const page = await browser.newPage({viewport:{width:1360,height:906}});
+  // Only a disposable server with a private certificate needs the exception.
+  const context = await browser.newContext({viewport:{width:1360,height:906},
+    ignoreHTTPSErrors:!!process.env.IRIS_PRIVATE_CERTIFICATE});
+  if (site.startsWith('https:')) {
+    await context.grantPermissions(['local-network-access'],{origin:new URL(site).origin});
+  }
+  const page = await context.newPage();
   const errors = [];
   page.on('pageerror', e => errors.push(e.name));
   page.on('response', r => {if (r.url().startsWith(directUrl)) console.log(r.status(),new URL(r.url()).pathname);});
   page.on('requestfailed', r=>console.log('Failed request',r.failure().errorText));
   await page.route('**/*', route=>{
     const url=route.request().url();
-    return url.startsWith('file:') || url.startsWith(directUrl+'/iris/v1/') ? route.continue() : route.abort();
+    return url.startsWith(site.startsWith('file:') ? 'file:' : new URL(site).origin+'/') || url.startsWith(directUrl+'/iris/v1/') ? route.continue() : route.abort();
   });
   const button = name => page.getByRole('button',{name,exact:true}).last();
   const click = name => button(name).click();
@@ -32,7 +39,7 @@ async function main() {
   });
   const original=new Map();
   try {
-    await page.goto(pathToFileURL(resolve('build/hosting/index.html')).href);
+    await page.goto(site);
     await click('Connect to server');
     const chooser=page.waitForEvent('filechooser');
     await click('Open .pair file');
@@ -43,11 +50,26 @@ async function main() {
     await click('Server diagnostics');
     if(process.env.IRIS_PREGEN_CHECK) {
       await page.getByText(/(Running|Paused).*%/).first().waitFor();
-      const refresh=page.waitForResponse(r=>r.url()===directUrl+'/iris/v1/status' && r.status()===200);
-      await refresh;
+      const status=()=>page.waitForResponse(r=>r.url()===directUrl+'/iris/v1/status' && r.status()===200);
+      await status();
       await page.screenshot({path:'build/pair-pregen.png'});
+      // Each state has to survive a refresh that starts after the click.
+      await click('Pause');
+      await page.getByText(/^Paused.*%/).first().waitFor();
+      await status(); await status();
+      await page.getByText(/^Paused.*%/).first().waitFor();
+      await page.setViewportSize({width:390,height:844});
+      await button('Resume').waitFor();
+      assert(await page.evaluate(()=>document.body.scrollWidth<=innerWidth));
+      await page.screenshot({path:'build/pair-pregen-phone.png'});
+      await page.setViewportSize({width:1360,height:906});
+      await click('Resume');
+      await page.getByText(/^Running.*%/).first().waitFor();
+      await click('Cancel pregeneration');
+      await page.getByText('No active pregeneration job.',{exact:true}).waitFor({timeout:60000});
+      await page.screenshot({path:'build/pair-pregen-cancelled.png'});
       assert.deepEqual(errors,[]);
-      console.log('Verified live pregeneration panel and automatic refresh.');
+      console.log('Paused, resumed and cancelled the running pregeneration job.');
       return;
     }
     await page.getByText('No active pregeneration job.',{exact:true}).waitFor();
@@ -60,7 +82,7 @@ async function main() {
     const unauth=await fetch(directUrl+'/iris/v1/project');
     assert.equal(unauth.status,401);
     await click('Mark reviewed');
-    await click('World settings');
+    await page.keyboard.press('ControlOrMeta+E');
     const input = page.locator('input[name="name"]').first();
     const localName=await input.inputValue()==='Local Highlands'?'Birch Highlands':'Local Highlands';
     await input.fill(localName);
@@ -145,7 +167,7 @@ async function main() {
     assert([secret,bearer,tokenId].every(value=>!storage.includes(value)));
     await page.reload();
     await page.getByText(new RegExp(key)).first().click();
-    await click('World settings');
+    await page.keyboard.press('ControlOrMeta+E');
     assert.equal(await input.inputValue(),localName);
     assert.equal(await button('Server snapshot').count(),0);
     console.log('Single-use pairing, snapshot refresh, local save and clean ZIP passed.');

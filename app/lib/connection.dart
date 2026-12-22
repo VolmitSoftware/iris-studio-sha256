@@ -38,7 +38,7 @@ extension _Connection on _Studio {
         stack([
           group('Direct connection'),
           hint(
-            'On a local Bukkit server, run this command with the folder name of your pack.',
+            'Run this command on a Bukkit server with the folder name of your pack.',
           ),
           label(
             '/iris studio editor pack=overworld',
@@ -47,7 +47,13 @@ extension _Connection on _Studio {
             wrap: true,
           ),
           hint(
-            'Click the message in game to copy the code, or open the .pair file named by the console. The code works once for ten minutes. For reviewed writes, add apply=true in the local console.',
+            'Click the message in game to copy the code, or open the .pair file named by the console. The code works once for ten minutes.',
+          ),
+          hint(
+            'Add pregen=true to pause or cancel pregeneration, or apply=true in the server console to send reviewed changes.',
+          ),
+          hint(
+            'A server on another computer needs an HTTPS address in studio.editor.advertisedUrl.',
           ),
           if (active == null) ...[
             TextInput(
@@ -101,10 +107,11 @@ extension _Connection on _Studio {
                 size: 11,
                 wrap: true,
               ),
+            label(active?.access ?? code!.access),
             hint(
               (active?.writable ?? code!.writable)
-                  ? 'Apply enabled. Only connect to a trusted server. Your edits stay local until you review and apply them.'
-                  : 'Read only. Only connect to a trusted server. Closing the project forgets the connection.',
+                  ? 'Only connect to a trusted server. Your edits stay local until you review and apply them.'
+                  : 'Only connect to a trusted server. Closing the project forgets the connection.',
             ),
           ],
           bar([
@@ -144,8 +151,30 @@ extension _Connection on _Studio {
   void serverDiagnostics() {
     final client = session!;
     ServerStatus? current;
-    var error = '';
+    var error = '', refused = '';
     String updated = '';
+    var sending = false;
+    var changes = 0;
+    void control(String job, PregenAction action) {
+      final view = dialog;
+      setState(() {
+        sending = true;
+        refused = '';
+      });
+      unawaited(() async {
+        try {
+          final next = await client.control(job, action);
+          current = next;
+        } on FormatException catch (e) {
+          refused = e.message;
+        }
+        // A refresh sent before this answer still carries the old state.
+        changes++;
+        sending = false;
+        if (mounted && dialog == view) setState(() {});
+      }());
+    }
+
     panel(
       'Server diagnostics',
       (w, h) => scroll(
@@ -185,10 +214,14 @@ extension _Connection on _Studio {
             rule(),
             group('Server pregeneration'),
             if (status.pregen case final task?) ...[
+              if (task.world case final world?) label(world, wrap: true),
               label(
-                '${task.paused ? "Paused" : "Running"}   ·   ${(task.fraction * 100).toStringAsFixed(1)}%',
+                '${task.stopping
+                    ? "Cancelling"
+                    : task.paused
+                    ? "Paused"
+                    : "Running"}   ·   ${(task.fraction * 100).toStringAsFixed(1)}%',
               ),
-              ProgressBar(value: task.fraction, height: 5),
               label(
                 '${task.generated} of ${task.total} chunks   ·   ${task.pending} in flight   ·   ${task.failed} failed',
                 wrap: true,
@@ -201,11 +234,31 @@ extension _Connection on _Studio {
                 hint(
                   'Time remaining   ${Duration(milliseconds: task.eta).toString().split(".").first}',
                 ),
+              if (task.job case final job?)
+                bar([
+                  action(
+                    task.paused ? 'Resume' : 'Pause',
+                    sending || task.stopping
+                        ? null
+                        : () => control(
+                            job,
+                            task.paused
+                                ? PregenAction.resume
+                                : PregenAction.pause,
+                          ),
+                  ),
+                  action(
+                    'Cancel pregeneration',
+                    sending || task.stopping
+                        ? null
+                        : () => control(job, PregenAction.cancel),
+                  ),
+                ])
+              else
+                hint('Connect with pregen=true to pause or cancel this job.'),
             ] else
               hint('No active pregeneration job.'),
-            hint(
-              'This is the server-wide job. Manage it in the Iris window or server console.',
-            ),
+            if (refused.isNotEmpty) hint(refused),
           ] else
             hint('Reading server status…'),
           action('Back', serverPanel),
@@ -217,11 +270,12 @@ extension _Connection on _Studio {
     bool active() => mounted && dialog == view && client == session;
     Future<void> refresh() async {
       if (!active()) return;
+      final sent = changes;
       try {
         final snapshot = await client.status();
         if (!active()) return;
         setState(() {
-          current = snapshot;
+          if (sent == changes) current = snapshot;
           updated = DateTime.now().toString().substring(11, 19);
         });
         Timer(const Duration(seconds: 3), refresh);
@@ -359,7 +413,7 @@ extension _Connection on _Studio {
           heading(client.key),
           label('${client.address}', mono: true, wrap: true),
           hint(
-            '${client.writable ? 'Apply enabled' : 'Read only'}   /   Session ends ${client.expires.toLocal().toString().substring(0, 16)}',
+            '${client.access}   /   Session ends ${client.expires.toLocal().toString().substring(0, 16)}',
           ),
           label('Revision   ${original.revision.substring(0, 12)}', mono: true),
           hint(

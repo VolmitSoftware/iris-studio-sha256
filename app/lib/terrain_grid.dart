@@ -45,53 +45,37 @@ Future<TerrainGrid> sampleTerrainGrid(
   final x0 = request.x - request.scale * width / 2;
   final z0 = request.z - request.scale * width / 2;
   final elevation = Float32List(n * n);
-  final surface = Uint16List(n * n);
-  final regions = Uint16List(n * n);
+  final anchors = Uint16List(n * n);
+  final regionAnchors = Uint16List(n * n);
   final courses = List<WaterColumn?>.filled(width * width, null);
   final sea = bounds.sea - bounds.floor, top = bounds.span - 1;
-  // Keep expensive generator fields at four-block spacing. Sample surface
-  // water at every block so one-block streams survive terrain smoothing.
   final hydrology = objectOrEmpty(dimension['hydrology']);
-  final stride =
+  final inland =
       request.scale <= 16 &&
-          hydrology['enabled'] == true &&
-          numberOr(hydrology['density'], 1) > 0
-      ? 1
-      : 4;
-  late WorldMap map;
-  // All subtiles belong to this immutable revision. Reuse the same palette
-  // and decorator objects for a channel that crosses a tile boundary.
+      hydrology['enabled'] == true &&
+      numberOr(hydrology['density'], 1) > 0;
+  // Only sample generators every four blocks. Resolve water and shore
+  // assignments at block resolution once the blended land heights are known.
   final cache = <String, Json>{pack.dimension: dimension};
-  for (int v = 0; v < width; v += n * stride) {
-    for (int u = 0; u < width; u += n * stride) {
-      await Future<void>.delayed(Duration.zero);
-      if (!active()) throw const FormatException('Estimate cancelled');
-      map = sketch(
-        pack,
-        MapRequest('BIOME', size: n, scale: request.scale * stride),
-        seed,
-        sampleCache: cache,
-        sampleOrigin: (x: x0 + u * request.scale, z: z0 + v * request.scale),
-        sampleRegion: (index, region) {
-          final x = u + index % n * stride, z = v + index ~/ n * stride;
-          if ((x | z) & 3 == 0) regions[(z >> 2) * n + (x >> 2)] = region;
-        },
-        sample: (index, biome, altitude, course) {
-          final x = u + index % n * stride, z = v + index ~/ n * stride;
-          if (course != null) courses[z * width + x] = course;
-          if ((x | z) & 3 != 0) return;
-          final i = (z >> 2) * n + (x >> 2);
-          surface[i] = biome;
-          elevation[i] = sea + altitude;
-        },
-      );
-    }
-  }
+  await Future<void>.delayed(Duration.zero);
+  if (!active()) throw const FormatException('Estimate cancelled');
+  final map = sketch(
+    pack,
+    MapRequest('BIOME', size: n, scale: request.scale * 4, water: false),
+    seed,
+    sampleCache: cache,
+    sampleOrigin: (x: x0, z: z0),
+    sampleRegion: (i, region) => regionAnchors[i] = region,
+    sample: (i, biome, altitude, _) {
+      anchors[i] = biome;
+      elevation[i] = sea + altitude;
+    },
+  );
   final docs = <int, Json>{};
   final samplers = <String, Sample>{};
   final shapes = <int, List<(Sample, num, num)>>{};
   final noiseSketch = noise == null ? null : NoiseSketch(pack, noise, seed);
-  for (final id in surface.toSet()) {
+  for (final id in anchors.toSet()) {
     final path = map.subjects[id]!.path;
     final doc = docs[id] = cache[path] ?? {};
     final fields = shapes[id] = [];
@@ -113,12 +97,12 @@ Future<TerrainGrid> sampleTerrainGrid(
       }
     }
   }
-  for (int i = 0; i < surface.length; i++) {
+  for (int i = 0; i < anchors.length; i++) {
     if (i % 2048 == 0) {
       await Future<void>.delayed(Duration.zero);
       if (!active()) throw const FormatException('Estimate cancelled');
     }
-    final fields = shapes[surface[i]]!;
+    final fields = shapes[anchors[i]]!;
     if (fields.isEmpty) continue;
     final x = x0 + (i % n) * 4 * request.scale,
         z = z0 + (i ~/ n) * 4 * request.scale;
@@ -163,27 +147,122 @@ Future<TerrainGrid> sampleTerrainGrid(
         .clamp(0, top);
   }
 
-  bool hasBasins = false;
-  final water = Int32List(width * width)
-    ..fillRange(0, width * width, sea.clamp(0, top));
   final heights = Int32List(width * width);
+  final surface = Uint16List(heights.length),
+      regions = Uint16List(heights.length);
+  // A single surface biome needs no second assignment pass on dry maps.
+  final resolveSurface =
+      inland ||
+      map.subjects.values
+              .where((subject) => subject.path.startsWith('biomes/'))
+              .take(2)
+              .length >
+          1;
   for (int i = 0; i < heights.length; i++) {
     if (i % 32768 == 0) {
       await Future<void>.delayed(Duration.zero);
       if (!active()) throw const FormatException('Estimate cancelled');
     }
-    final base = baseHeight(i % width, i ~/ width);
-    final course = courses[i];
-    if (course == null) {
-      heights[i] = base;
-      continue;
+    final x = i % width, z = i ~/ width;
+    heights[i] = baseHeight(x, z);
+    if (!resolveSurface) {
+      final loc = (z >> 2) * n + (x >> 2);
+      surface[i] = anchors[loc];
+      regions[i] = regionAnchors[loc];
     }
+  }
+  if (resolveSurface) {
+    // Iris widens beaches using the local rise over a three-block run.
+    final run = (3 / request.scale).round().clamp(1, width - 1);
+    double slope(int i) {
+      final x = i % width, z = i ~/ width;
+      final left = math.min(x, run), right = math.min(width - 1 - x, run);
+      final up = math.min(z, run), down = math.min(width - 1 - z, run);
+      final dx = (heights[i + right] - heights[i - left]) / (left + right);
+      final dz =
+          (heights[i + width * down] - heights[i - width * up]) / (up + down);
+      return math.sqrt(dx * dx + dz * dz) / request.scale;
+    }
+
+    for (int v = 0; v < width; v += n) {
+      for (int u = 0; u < width; u += n) {
+        await Future<void>.delayed(Duration.zero);
+        if (!active()) throw const FormatException('Estimate cancelled');
+        int pixel(int i) => (v + i ~/ n) * width + u + i % n;
+        sketch(
+          pack,
+          MapRequest('BIOME', size: n, scale: request.scale, water: inland),
+          seed,
+          sampleCache: cache,
+          sampleOrigin: (x: x0 + u * request.scale, z: z0 + v * request.scale),
+          groundOffset: (i) => heights[pixel(i)] - sea,
+          groundSlope: (i) => slope(pixel(i)),
+          sampleRegion: (i, region) => regions[pixel(i)] = region,
+          sample: (i, biome, altitude, course) {
+            final k = pixel(i);
+            surface[k] = biome;
+            courses[k] = course;
+          },
+        );
+      }
+    }
+  }
+  bool hasBasins = false;
+  final water = Int32List(width * width)
+    ..fillRange(0, width * width, sea.clamp(0, top));
+  for (int i = 0; i < heights.length; i++) {
+    final base = heights[i];
+    final course = courses[i];
+    if (course == null) continue;
     if (course.feature == 3 || course.feature == 4) hasBasins = true;
     final level = water[i] = math.max(sea, base - course.inset).clamp(1, top);
     heights[i] = math.min(base, level - course.depth).clamp(0, top);
   }
   if (hasBasins) await levelBasins(courses, water, heights, active);
-  if (stride == 1 && courses.any((c) => c != null)) {
+  if (inland && courses.any((c) => c != null)) {
+    final policies = {
+      for (final entry in cache.entries)
+        if (entry.value['hydrologyPolicy'] case final Json policy)
+          entry.key: policy,
+    };
+    final hasShore = policies.values.any(
+      (policy) => numberOr(policy['shoreBiomeWidth'], 0) > 0,
+    );
+    // Width and biome list inherit independently at the dry bank, not at
+    // the nearest river cell. An explicit empty list clears the band.
+    final bands = <(int, int), (num, List<int>)>{};
+    final ids = {for (final s in map.subjects.values) s.path: s.id};
+    (num, List<int>) band(int region, int biome) {
+      final scope = <String, dynamic>{
+        ...?policies[pack.dimension],
+        ...?policies[map.subjects[region]!.path],
+        ...?policies[map.subjects[biome]!.path],
+      };
+      final keys = scope['shoreBiomes'];
+      return (
+        numberOr(scope['shoreBiomeWidth'], 0),
+        [
+          if (keys is List)
+            for (final key in keys.whereType<String>())
+              ?ids['biomes/$key.json'],
+        ],
+      );
+    }
+
+    void assign(int i, double distance) {
+      final key = (regions[i], surface[i]);
+      final (limit, choices) = bands.putIfAbsent(
+        key,
+        () => band(key.$1, key.$2),
+      );
+      if (distance > limit || choices.isEmpty) return;
+      // Match the engine's 64-block patches, anchored to world coordinates.
+      final x = ((x0 + (i % width) * request.scale) / 64).floor();
+      final z = ((z0 + (i ~/ width) * request.scale) / 64).floor();
+      final patch = seed ^ (x * 73856093) ^ (z * 19349663);
+      surface[i] = choices[patch % choices.length];
+    }
+
     await sketchBanks(
       courses,
       water,
@@ -193,7 +272,13 @@ Future<TerrainGrid> sampleTerrainGrid(
       scale: request.scale,
       paint: paintBank,
       shorePlants: shorePlants,
+      shoreBiome: hasShore ? assign : null,
     );
+  }
+  if (resolveSurface) {
+    for (final id in surface.toSet()) {
+      docs[id] ??= cache[map.subjects[id]!.path] ?? {};
+    }
   }
   return (
     surface: surface,
@@ -228,9 +313,16 @@ int _heightColor(int y, WorldHeight bounds) {
   return blend(0x7e7770, 0xe2e6e8, (t - .78) / .22);
 }
 
+bool usesTerrainGrid(Pack pack, MapRequest request) => switch (request.layer) {
+  'HEIGHT' || 'BIOME' => request.structure == null,
+  'RIVER' =>
+    objectOrEmpty(pack.read(pack.dimension)['hydrology'])['enabled'] == true,
+  _ => false,
+};
+
 /// The field has one sample per pixel and shares its floor and origin with
 /// the block renderer. Avoid constructing the caves or decorating the world.
-Future<WorldMap> estimateHeightMap(
+Future<WorldMap> estimateTerrainMap(
   Pack pack,
   int seed,
   MapRequest request,
@@ -252,13 +344,28 @@ Future<WorldMap> estimateHeightMap(
   final n = request.size;
   final pixels = im.Image(width: n, height: n);
   final labels = ByteData(n * n * 2);
-  final levels = Int16List(n * n);
-  final colors = [
+  final rivers = request.layer == 'RIVER';
+  final subjects = rivers ? waterFeatures : grid.subjects;
+  final levels = request.layer == 'HEIGHT' ? Int16List(n * n) : null;
+  late final colors = [
     for (int i = 0; i < bounds.span; i++)
       _heightColor(bounds.floor + i, bounds),
   ];
   final h = grid.heights;
-  final gain = .6 / request.scale;
+  // Shade the exposed surface. Relief under a level pond belongs in Height.
+  final radius = (2 / request.scale).round().clamp(1, n - 1);
+  final gain = .6 / (radius * request.scale);
+  int lightY(int index) =>
+      levels != null ? h[index] : math.max(h[index], grid.water[index]);
+  final palette = resolveMaterial(pack, dimension['fluidPalette'])?['palette'];
+  final lava =
+      palette is List &&
+      palette.isNotEmpty &&
+      resolveMaterial(
+            pack,
+            palette.first,
+          )?['block']?.toString().split(':').last ==
+          'lava';
   for (int z = 0; z < n; z++) {
     if (z % 32 == 0) {
       await Future<void>.delayed(Duration.zero);
@@ -266,26 +373,43 @@ Future<WorldMap> estimateHeightMap(
     }
     for (int x = 0; x < n; x++) {
       final i = z * n + x;
-      final loc = (z >> 2) * (n ~/ 4) + (x >> 2);
-      final biome = grid.surface[loc], region = grid.regions[loc];
-      labels.setInt16(i * 2, biome);
-      levels[i] = bounds.floor + h[i];
-      final color = colors[h[i]];
+      final biome = grid.surface[i], region = grid.regions[i];
+      final feature = grid.courses[i]?.feature;
+      final label = rivers ? feature ?? -1 : biome;
+      labels.setInt16(i * 2, label);
+      levels?[i] = bounds.floor + h[i];
+      final color = switch (request.layer) {
+        'HEIGHT' => colors[h[i]],
+        'RIVER' when feature != null => waterFeatures[feature]!.color,
+        'RIVER' when grid.water[i] > h[i] => lava ? 0x4a3025 : 0x1e344b,
+        'RIVER' => 0x1c1f26,
+        _ when request.water && feature != null =>
+          waterFeatures[feature]!.color,
+        _ when request.water && grid.water[i] > h[i] =>
+          lava ? 0xb95326 : 0x346899,
+        _ => subjects[biome]!.color,
+      };
       var light = 1.0;
       if (request.shading) {
-        final dx = (h[x == n - 1 ? i : i + 1] - h[x == 0 ? i : i - 1]) * gain;
-        final dz = (h[z == n - 1 ? i : i + n] - h[z == 0 ? i : i - n]) * gain;
+        final dx =
+            (lightY(i + math.min(radius, n - 1 - x)) -
+                lightY(i - math.min(radius, x))) *
+            gain;
+        final dz =
+            (lightY(i + n * math.min(radius, n - 1 - z)) -
+                lightY(i - n * math.min(radius, z))) *
+            gain;
         light = ((dx + dz + 1.5) / (1.5 * math.sqrt(1 + dx * dx + dz * dz)))
             .clamp(.55, 1.25);
       }
       if (request.borders &&
-          (x > 0 && x % 4 == 0 && grid.regions[loc - 1] != region ||
-              z > 0 && z % 4 == 0 && grid.regions[loc - n ~/ 4] != region)) {
+          (x > 0 && grid.regions[i - 1] != region ||
+              z > 0 && grid.regions[i - n] != region)) {
         light *= .38;
       }
       if (request.highlight != null &&
-          grid.subjects[biome]?.path != request.highlight &&
-          grid.subjects[region]?.path != request.highlight) {
+          subjects[label]?.path != request.highlight &&
+          (rivers || subjects[region]?.path != request.highlight)) {
         light *= .29;
       }
       int shade(int shift) =>
@@ -297,7 +421,7 @@ Future<WorldMap> estimateHeightMap(
     request,
     im.encodePng(pixels, level: 1),
     labels,
-    grid.subjects,
+    subjects,
     heights: levels,
     exact: false,
   );

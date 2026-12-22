@@ -11,6 +11,14 @@ import 'resources.dart';
 import 'water.dart';
 import 'water_sketch.dart';
 
+const waterFeatures = <int, MapSubject>{
+  1: MapSubject(1, 0x60a6d6, 'water/stream', 'Stream'),
+  2: MapSubject(2, 0x3070be, 'water/river', 'River'),
+  3: MapSubject(3, 0x408caa, 'water/pond', 'Pond'),
+  4: MapSubject(4, 0x28608c, 'water/lake', 'Lake'),
+  5: MapSubject(5, 0x1c48a0, 'water/major_river', 'Major river'),
+};
+
 /// Offline assignment sketch. Uses the draft's linked regions, weights,
 /// biome colours, generator ranges and layer counts. It does not execute Iris.
 WorldMap sketch(
@@ -21,6 +29,8 @@ WorldMap sketch(
   void Function(int index, int biome, double altitude, WaterColumn? water)?
   sample,
   void Function(int index, int region)? sampleRegion,
+  int Function(int index)? groundOffset,
+  double Function(int index)? groundSlope,
   ({double x, double z})? sampleOrigin,
   Map<String, Json>? sampleCache,
 }) {
@@ -32,14 +42,16 @@ WorldMap sketch(
   late final result = im.Image(width: n, height: n);
   final labels = <int, MapSubject>{};
   final docs = sampleCache ?? <String, Json>{};
-  Json read(String path) => overrides[path] ?? docs.putIfAbsent(path, () {
-    if (!pack.files.containsKey(path)) return {};
-    try {
-      return pack.read(path);
-    } on FormatException {
-      return {};
-    }
-  });
+  Json read(String path) =>
+      overrides[path] ??
+      docs.putIfAbsent(path, () {
+        if (!pack.files.containsKey(path)) return {};
+        try {
+          return pack.read(path);
+        } on FormatException {
+          return {};
+        }
+      });
   final dimension = read(pack.dimension);
   final records = <String, int>{};
   int record(String path) => records.putIfAbsent(path, () {
@@ -112,16 +124,23 @@ WorldMap sketch(
   if (regions.isEmpty) regions.add(record(pack.dimension), 1);
   final land = <int, _AssignmentPool>{},
       sea = <int, _AssignmentPool>{},
+      shore = <int, _AssignmentPool>{},
       cave = <int, _AssignmentPool>{};
   final scales = <int, Map<String, double>>{};
   for (final id in regions.ids.toSet()) {
     final doc = read(labels[id]!.path);
     scales[id] = {
-      for (final key in ['landBiomeZoom', 'seaBiomeZoom', 'caveBiomeZoom'])
+      for (final key in [
+        'landBiomeZoom',
+        'seaBiomeZoom',
+        'shoreBiomeZoom',
+        'caveBiomeZoom',
+      ])
         key: numberOr(doc[key], 1).clamp(.01, 1000).toDouble(),
     };
     land[id] = links('biomes', doc['landBiomes']);
     sea[id] = links('biomes', doc['seaBiomes']);
+    shore[id] = links('biomes', doc['shoreBiomes']);
     cave[id] = links('biomes', doc['caveBiomes']);
   }
   double number(dynamic value, double fallback) =>
@@ -138,19 +157,24 @@ WorldMap sketch(
   final style = objectOrEmpty(climate['style']);
   final scale = numberOr(style['zoom'], 24).clamp(.1, 200);
   final scopes = <(int, int), Json>{};
-  const features = <int, MapSubject>{
-    1: MapSubject(1, 0x60a6d6, 'water/stream', 'Stream'),
-    2: MapSubject(2, 0x3070be, 'water/river', 'River'),
-    3: MapSubject(3, 0x408caa, 'water/pond', 'Pond'),
-    4: MapSubject(4, 0x28608c, 'water/lake', 'Lake'),
-    5: MapSubject(5, 0x1c48a0, 'water/major_river', 'Major river'),
-  };
   final focused =
       focus is String &&
           focus.isNotEmpty &&
           pack.files.containsKey('biomes/$focus.json')
       ? record('biomes/$focus.json')
       : null;
+  // Inland banks can reference a biome outside the land, sea and shore
+  // pools. Register it after normal assignments so their IDs remain stable.
+  if (sample != null && groundOffset == null && rainfall) {
+    for (final doc in [dimension, ...labels.values.map((v) => read(v.path))]) {
+      final keys = objectOrEmpty(doc['hydrologyPolicy'])['shoreBiomes'];
+      if (keys is! List) continue;
+      for (final key in keys.whereType<String>()) {
+        final path = 'biomes/$key.json';
+        if (pack.files.containsKey(path)) record(path);
+      }
+    }
+  }
   final threshold = number(dimension['landChance'], .625);
   int length(dynamic v) => v is List ? v.length : 0;
   final heights = <int, (double, double)>{};
@@ -223,6 +247,67 @@ WorldMap sketch(
     return (u, v, region, biome, detail, seaPool);
   }
 
+  // Apply the shore band to the generated surface, before cutting inland
+  // channels. Keep submerged wetlands and explicit biome focus intact.
+  late final bands = {
+    for (final region in regions.ids)
+      region: (
+        min: numberOr(read(labels[region]!.path)['shoreHeightMin'], 1.2),
+        max: numberOr(read(labels[region]!.path)['shoreHeightMax'], 3.2),
+        zoom: numberOr(
+          read(labels[region]!.path)['shoreHeightZoom'],
+          3.14,
+        ).clamp(.0001, 1000),
+        width: numberOr(
+          read(labels[region]!.path)['shoreMinimumWidth'],
+          0,
+        ).clamp(0, 64),
+      ),
+  };
+  int resolveCoast(
+    int index,
+    int region,
+    int biome,
+    bool oceanPool,
+    double u,
+    double v,
+    int height,
+  ) {
+    final floor = heights[biome]!.$1;
+    if (focused != null || !oceanPool && floor < 0 && height >= floor) {
+      return biome;
+    }
+    int pick(_AssignmentPool pool, String key) {
+      if (pool.isEmpty) return biome;
+      if (pool.ids.length == 1) return pool.ids.first;
+      final zoom = biomeScale * scales[region]![key]!;
+      return pool.pick(noise(u * 1.5 / zoom, v * 1.5 / zoom, 3));
+    }
+
+    if (height < -1) {
+      return oceanPool ? biome : pick(sea[region]!, 'seaBiomeZoom');
+    }
+    final band = bands[region]!;
+    if (height <= band.max + 3 * band.width && !shore[region]!.isEmpty) {
+      final top =
+          band.min +
+          (band.max - band.min) *
+              noise(u * 6 / band.zoom, v * 6 / band.zoom, 87);
+      if (height <= top ||
+          band.width > 0 &&
+              height <=
+                  top +
+                      band.width *
+                          (groundSlope?.call(index) ?? 0).clamp(0, 3)) {
+        return pick(shore[region]!, 'shoreBiomeZoom');
+      }
+    }
+    if (height < 0) {
+      return oceanPool ? biome : pick(sea[region]!, 'seaBiomeZoom');
+    }
+    return oceanPool ? pick(land[region]!, 'landBiomeZoom') : biome;
+  }
+
   final prior = List.filled(n, -1);
   final heightsForLight = sample == null && (r.shading || r.layer == 'HEIGHT')
       ? Float32List(n * n)
@@ -233,10 +318,20 @@ WorldMap sketch(
     for (int i = 0; i < n; i++) {
       final x = (x0 + i * r.scale) / (340 * zoom);
       final z = (z0 + j * r.scale) / (340 * zoom);
-      final (u, v, region, biome, detail, seaPool) = assignment(x, z, r.layer);
-      ids.setInt16(2 * (j * n + i), biome);
-      final (min, max) = heights[biome]!;
-      final altitude = min + (max - min) * noise(u * 2, v * 2, 9);
+      final (u, v, region, initial, detail, seaPool) = assignment(
+        x,
+        z,
+        r.layer,
+      );
+      final index = j * n + i;
+      final offset = groundOffset?.call(index);
+      final biome = offset == null
+          ? initial
+          : resolveCoast(index, region, initial, seaPool, u, v, offset);
+      ids.setInt16(2 * index, biome);
+      final (min, max) = heights[initial]!;
+      final altitude =
+          offset?.toDouble() ?? min + (max - min) * noise(u * 2, v * 2, 9);
       // A sea assignment picks a biome. Its generator can still put the
       // ground above the fluid line, especially in single-biome packs.
       final ocean = altitude.round() < 0;
@@ -264,12 +359,14 @@ WorldMap sketch(
                 transition,
                 dryRain,
               ).clamp(min, max);
-        final band = (noise(u * 1.22, v * 1.22, 13) - .5).abs();
-        if (noise(x * 1.8, z * 1.8, 39) < waterDensity) {
-          course = plan.channel(scope, band * 340 * zoom, detail, wet);
-        }
-        if (course == null && noise(x * 2, z * 2, 33) < waterDensity) {
+        // A lake keeps one surface even when a channel crosses its footprint.
+        // Otherwise the higher channel splits the basin into two pools.
+        if (noise(x * 2, z * 2, 33) < waterDensity) {
           course = plan.basin(scope, noise(u * 4, v * 4, 57), wet);
+        }
+        if (course == null && noise(x * 1.8, z * 1.8, 39) < waterDensity) {
+          final band = (noise(u * 1.22, v * 1.22, 13) - .5).abs();
+          course = plan.channel(scope, band * 340 * zoom, detail, wet);
         }
       }
       if (sample != null) {
@@ -303,7 +400,7 @@ WorldMap sketch(
             : 0xc64b50;
       } else if (r.layer == 'RIVER') {
         ids.setInt16(2 * (j * n + i), feature);
-        color = features[feature]?.color ?? 0x1c1f26;
+        color = waterFeatures[feature]?.color ?? 0x1c1f26;
       } else if (r.water && r.layer == 'BIOME' && (ocean || river)) {
         color = river ? 0x4a91ba : 0x346899;
       }
@@ -316,7 +413,8 @@ WorldMap sketch(
       final light = border ? 0.38 : 1.0;
       final emphasis =
           r.highlight == null ||
-              r.layer == 'RIVER' && features[feature]?.path == r.highlight ||
+              r.layer == 'RIVER' &&
+                  waterFeatures[feature]?.path == r.highlight ||
               labels[biome]!.path == r.highlight ||
               labels[region]!.path == r.highlight
           ? 1
@@ -350,7 +448,7 @@ WorldMap sketch(
     r,
     sample == null ? im.encodePng(result, level: 1) : Uint8List(0),
     ids,
-    r.layer == 'RIVER' ? features : labels,
+    r.layer == 'RIVER' ? waterFeatures : labels,
     heights: heightsForLight != null && r.layer == 'HEIGHT'
         ? Int16List.fromList([
             for (final y in heightsForLight) y.round().clamp(-32768, 32767),

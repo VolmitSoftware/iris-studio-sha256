@@ -127,14 +127,14 @@ void main() {
       z: 509,
       scale: 1.45,
     );
-    final a = await estimateHeightMap(
+    final a = await estimateTerrainMap(
       first,
       1337,
       request,
       () => true,
       noise: noise,
     );
-    final b = await estimateHeightMap(
+    final b = await estimateTerrainMap(
       second,
       1337,
       request,
@@ -142,7 +142,7 @@ void main() {
       noise: noise,
     );
     expect(a.heights, isNot(orderedEquals(b.heights!)));
-    final again = await estimateHeightMap(
+    final again = await estimateTerrainMap(
       first,
       1337,
       request,
@@ -156,7 +156,7 @@ void main() {
   test('changing the camera interrupts the terrain calculation', () async {
     var calls = 0;
     await expectLater(
-      estimateHeightMap(
+      estimateTerrainMap(
         draft().build(),
         1337,
         const MapRequest('HEIGHT', size: 512),

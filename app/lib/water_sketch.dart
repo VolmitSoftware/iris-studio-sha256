@@ -223,6 +223,7 @@ Future<void> sketchBanks(
   required double scale,
   void Function(int index, Json palette, int depth)? paint,
   void Function(int index, List decorators)? shorePlants,
+  void Function(int index, double distance)? shoreBiome,
 }) async {
   final width = math.sqrt(courses.length).round();
   final near = Int32List(courses.length)..fillRange(0, courses.length, -1);
@@ -275,6 +276,7 @@ Future<void> sketchBanks(
     final profile = source.bank;
     final band = profile.width;
     final blocks = math.sqrt(distance[i]) * scale;
+    if (blocks <= 31) shoreBiome?.call(i, blocks);
     final inside = blocks <= band;
     if ((inside || blocks <= 2) && source.decorators != null) {
       shorePlants?.call(i, source.decorators!);

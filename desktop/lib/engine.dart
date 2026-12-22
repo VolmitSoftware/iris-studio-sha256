@@ -389,31 +389,33 @@ class Engine implements StandaloneNoiseWorker, MapWorker {
 String _javaPath(String home) =>
     '$home/runtime/bin/${Platform.isWindows ? 'javaw.exe' : 'java'}';
 
-// A Flutter hot reload cannot replace the jar in the signed application.
-// In a local macOS debug build, load the workspace bridge ahead of the
-// bundled one. Installed and release builds use only their own libraries.
 String _classPath(String home) {
   final libraries = '$home/lib/*';
   String? bridge;
   assert(() {
-    const suffix = '/desktop/build/macos/Build/Products/Debug/';
-    final exe = Platform.resolvedExecutable;
-    final offset = exe.lastIndexOf(suffix);
-    if (!Platform.isMacOS || offset < 0 || !home.startsWith(exe.substring(0, offset + suffix.length))) {
-      return true;
-    }
-    final root = exe.substring(0, offset);
-    final path = File('$root/build/engine-path');
-    if (path.existsSync()) {
-      final engine = path.readAsStringSync().trim();
-      final jar = File('$engine/lib/studio-objects.jar');
-      if (engine.startsWith('$root/build/engine.') && jar.existsSync()) {
-        bridge = jar.path;
-      }
-    }
+    if (Platform.isMacOS) bridge = workspaceBridge(Platform.resolvedExecutable, home);
     return true;
   }());
   return bridge == null ? libraries : '$bridge:$libraries';
+}
+
+/// The checkout's bridge jar for a local macOS debug build. A Flutter hot
+/// reload cannot replace the jar in the signed application.
+String? workspaceBridge(String executable, String home) {
+  const suffix = '/desktop/build/macos/Build/Products/Debug/';
+  final offset = executable.lastIndexOf(suffix);
+  if (offset < 0 || !home.startsWith(executable.substring(0, offset + suffix.length))) return null;
+  final root = executable.substring(0, offset);
+  final path = File('$root/build/engine-path');
+  try {
+    final engine = path.readAsStringSync().trim();
+    final jar = File('$engine/lib/studio-objects.jar');
+    return engine.startsWith('$root/build/engine.') && jar.existsSync() ? jar.path : null;
+  } on FileSystemException {
+    // The app sandbox can see the checkout but not read it. Every debug build
+    // embeds the current bridge, so a restart picks up a rebuilt one.
+    return null;
+  }
 }
 
 class _Session {

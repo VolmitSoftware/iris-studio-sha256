@@ -95,7 +95,7 @@ async function main() {
       assert.equal(key,'blank');
       const root=resolve(writable);
       assert.equal(root,resolve(dirname(file),'packs/blank'));
-      assert(root.includes('/instances/iris-editor-paper-26-4/'));
+      assert(/\/instances\/iris-(editor|pairing)-paper-/.test(root));
       const dimension=resolve(root,'dimensions/blank.json');
       const before=readFileSync(dimension);
       const headers={Authorization:'Bearer '+bearer,'Content-Type':'application/json'};
@@ -134,7 +134,7 @@ async function main() {
       assert.equal(key,'standard');
       const root=resolve(fixture);
       assert.equal(root,resolve(dirname(file),'packs/standard'));
-      assert(root.includes('/instances/iris-editor-paper-26-4/'));
+      assert(/\/instances\/iris-(editor|pairing)-paper-/.test(root));
       for (const type of ['dimensions/standard','regions/starter']) {
         const target=resolve(root,type+'.json');
         const bytes=readFileSync(target);

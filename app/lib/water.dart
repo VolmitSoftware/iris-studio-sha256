@@ -36,6 +36,14 @@ const riverTiers = <Json>[
 
 const riverStyles = ['SMOOTH', 'LINEAR', 'CONCAVE', 'TERRACED', 'CLIFF'];
 
+double bankCurve(Object? style, double u) => switch (style) {
+  'LINEAR' => u,
+  'CONCAVE' => math.sqrt(u),
+  'CLIFF' => u > .5 ? 1.0 : 0.0,
+  'TERRACED' => (u * 2).floor() / 2,
+  _ => u * u * (3 - 2 * u),
+};
+
 Json waterFluid(String name, String block, [String? seam]) => {
   'name': name,
   'palette': {
@@ -486,45 +494,42 @@ Model waterSection(
     return fallback;
   }
 
-  final width = tier['halfWidth'];
-  final maxWidth = width is List && width.length == 2
-      ? numberOr(width[1], 8)
-      : 8;
-  final radius = pond ? 7 : maxWidth.round().clamp(1, 18);
-  final deep = pond
-      ? numberOr(
-          objectOrEmpty(section['shore'])['maxDepth'],
-          8,
-        ).round().clamp(1, 10)
-      : (radius * numberOr(tier['depthRatio'], .4)).round().clamp(1, 10);
-  final banks = pond ? 7 : numberOr(tier['bankBand'], 0).round().clamp(0, 10);
+  final seeded = objectOrEmpty(section['seeded']);
+  final shore = objectOrEmpty(section['shore']);
+  num midpoint(dynamic range, num fallback) => range is List && range.length == 2
+      ? (numberOr(range.first, fallback) + numberOr(range.last, fallback)) / 2
+      : fallback;
+  final radius = (pond
+      ? midpoint(seeded['radius'], 15)
+      : midpoint(tier['halfWidth'], 2)).round().clamp(1, 24);
+  final deep = (pond
+      ? math.min(midpoint(seeded['depth'], 5.5), numberOr(shore['maxDepth'], 8))
+      : radius * numberOr(tier['depthRatio'], .4)).round().clamp(1, 16);
+  final banks = numberOr(pond ? shore['shelf'] : tier['bankBand'], pond ? 6 : 0)
+      .round().clamp(0, 10);
+  final halfLength = pond ? radius + 3 : 6;
+  final taper = pond ? numberOr(shore['taper'],14).clamp(1,64)/7 : 2;
+  final roundness = pond ? numberOr(shore['roundness'],.5).clamp(0,1) : 0;
   final span = (radius + math.max(4, banks + 1)).toInt();
   final slope = numberOr(objectOrEmpty(hydro['deformation'])['bankSlope'], .2);
   final plants = policy['decorators'] ?? section['decorators'];
   final soilDepth = numberOr(mats['shoreDepth'], 2).round().clamp(1, 8);
   void put(int x, int y, int z, String id) =>
       model.voxels.add((x: x, y: y, z: z, block: id));
-  for (int z = -6; z <= 6; z++) {
+  for (int z = -halfLength; z <= halfLength; z++) {
     for (int x = -span; x <= span; x++) {
       final distance = pond
-          ? math.sqrt(x * x + z * z * 1.15)
+          ? math.sqrt(x * x + z * z * (1.3 - .3 * roundness))
           : (x - math.sin(z * .35) * .8).abs();
       final submerged = distance < radius;
       final bank = distance - radius;
       final u = (bank / math.max(1, banks)).clamp(0.0, 1.0);
-      final curve = switch (tier['bankStyle']) {
-        'LINEAR' => u,
-        'CONCAVE' => math.sqrt(u),
-        'CLIFF' => u > .5 ? 1.0 : 0.0,
-        'TERRACED' => (u * 2).floor() / 2,
-        _ => u * u * (3 - 2 * u),
-      };
+      final curve = bankCurve(section['bankStyle'], u);
       final ground = submerged
-          ? -math.max(1, (deep * (1 - math.pow(distance / radius, 2))).round())
+          ? -math.max(1, (deep * (1 - math.pow(distance / radius, taper))).round())
           : ((curve * banks * slope).clamp(0, 7)).round() +
                 (pond ? 0 : numberOr(tier['inset'], 1).round().clamp(0, 5));
-      final cut = z == 6 || x.abs() == span || z == -6;
-      for (int y = cut ? -deep - 3 : ground - 1; y <= ground; y++) {
+      for (int y = -deep - 3; y <= ground; y++) {
         final layer = ground - y;
         final material = layer == 0 && submerged
             ? pick(mats['bed'], 'minecraft:gravel')

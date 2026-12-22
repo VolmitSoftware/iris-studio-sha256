@@ -114,6 +114,7 @@ class Engine {
       encode(request.highlight),
       request.visibleWidth,
       request.visibleHeight,
+      if (request.structure != null) encode(request.structure),
     ].join(' ');
     if (line.contains(RegExp(r'[\r\n]'))) {
       throw const FormatException('Invalid map layer');
@@ -128,6 +129,15 @@ class Engine {
       final List picks = jsonDecode(
         await File('$dir/picks.json').readAsString(),
       );
+      Int16List? heights;
+      if (request.layer == 'HEIGHT') {
+        final raw = ByteData.sublistView(await File('$dir/heights.bin').readAsBytes());
+        if (raw.lengthInBytes != data.length) throw const FormatException('Incomplete elevations');
+        heights = Int16List(data.length ~/ 2);
+        for (int i = 0; i < heights.length; i++) {
+          heights[i] = raw.getInt16(i*2);
+        }
+      }
       return WorldMap(
         request,
         bytes,
@@ -149,6 +159,9 @@ class Engine {
             )['complete'] ==
             true,
         picks: [for (final section in picks) PickSection.from(section)],
+        starts: request.structure == null ? const [] :
+            readStarts(request, jsonDecode(await File('$dir/starts.json').readAsString())),
+        heights: heights,
       );
     });
   }

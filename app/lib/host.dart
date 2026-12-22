@@ -1,5 +1,4 @@
 import 'dart:typed_data';
-import 'dart:math' as math;
 
 import 'atlas.dart';
 
@@ -30,7 +29,7 @@ class PreviewCancelled implements Exception {
 /// Coordinates are in blocks for a map and chunks for an individual volume.
 class MapRequest {
   final String layer, display;
-  final String? region, highlight;
+  final String? region, highlight, structure;
   final double visibleWidth, visibleHeight;
   final int x, z, size;
   final double scale;
@@ -39,6 +38,7 @@ class MapRequest {
     this.layer, {
     this.region,
     this.highlight,
+    this.structure,
     this.visibleWidth = 1,
     this.visibleHeight = 1,
     this.x = 0,
@@ -56,6 +56,7 @@ class MapRequest {
       display == other.display &&
       region == other.region &&
       highlight == other.highlight &&
+      structure == other.structure &&
       visibleWidth == other.visibleWidth &&
       visibleHeight == other.visibleHeight &&
       x == other.x &&
@@ -138,6 +139,36 @@ class MapBounds {
   int get samples => (x1-x0)*(z1-z0);
 }
 
+class MapStats {
+  final MapBounds box;
+  final List<Share> shares;
+  final Map<int,int> levels;
+  final double mean;
+  const MapStats(this.box,this.shares,this.levels,this.mean);
+}
+
+typedef StartChunk = ({int x, int z});
+
+List<StartChunk> readStarts(MapRequest request, Object? data) {
+  const invalid = FormatException('Invalid structure candidates');
+  final half = request.scale * request.size / 2;
+  if (data is! List || half > 2048 || data.length > (half / 8).ceil() * (half / 8).ceil()) {
+    throw invalid;
+  }
+  final starts = <StartChunk>{};
+  for (final pair in data) {
+    if (pair case [int x, int z]) {
+      final dx = x * 16 + 8 - request.x, dz = z * 16 + 8 - request.z;
+      if (dx >= -half && dx < half && dz >= -half && dz < half &&
+          starts.add((x:x,z:z))) {
+        continue;
+      }
+    }
+    throw invalid;
+  }
+  return starts.toList();
+}
+
 class WorldMap {
   final MapRequest request;
   final Uint8List image;
@@ -145,33 +176,58 @@ class WorldMap {
   final Map<int, MapSubject> subjects;
   final bool exact, complete;
   final List<PickSection> picks;
-  late final shares = _measure();
+  final List<StartChunk> starts;
+  final Int16List? heights;
+  late final visible = measure();
+  List<Share> get shares => visible.shares;
 
-  /// Count only the visible portion of the centered, cropped tile.
-  /// Several Iris instances can share a load key (e.g. shore and land).
-  List<Share> _measure() {
-    final n = request.size;
-    final left = ((1 - request.visibleWidth) * n / 2).floor().clamp(0, n ~/ 2);
-    final top = ((1 - request.visibleHeight) * n / 2).floor().clamp(0, n ~/ 2);
-    final count = <String, int>{};
-    final byPath = <String, MapSubject>{};
-    final stride = math.max(1, n ~/ 512);
-    int total = 0;
-    for (var y = top; y < n - top; y += stride) {
-      for (var x = left; x < n - left; x += stride) {
-        final entry = at(x, y);
-        total++;
-        if (entry == null) continue;
-        byPath[entry.path] = entry;
-        count[entry.path] = (count[entry.path] ?? 0) + 1;
-      }
-    }
-    return <Share>[
-      for (final row in count.entries)
-        (subject: byPath[row.key]!, fraction: row.value / total),
-    ]..sort((a, b) => b.fraction.compareTo(a.fraction));
+  /// Selection bounds are half-open. Use the middle sample, with floor
+  /// division so that block -1 belongs to region -1.
+  (int, int) regionAt(MapBounds? bounds) {
+    int axis(int origin, int sum) =>
+        ((origin + (sum ~/ 2 - request.size ~/ 2) * request.scale) / 512).floor();
+    return (
+      axis(request.x, bounds == null ? request.size : bounds.x0 + bounds.x1),
+      axis(request.z, bounds == null ? request.size : bounds.z0 + bounds.z1),
+    );
   }
 
+  MapStats measure([MapBounds? bounds]) {
+    final n=request.size;
+    final left=((1-request.visibleWidth)*n/2).floor().clamp(0,(n-1)~/2);
+    final top=((1-request.visibleHeight)*n/2).floor().clamp(0,(n-1)~/2);
+    final box=bounds ?? MapBounds(left,top,n-left,n-top);
+    if(box.x0<0 || box.z0<0 || box.x1>n || box.z1>n || box.samples<=0 ||
+        box.x1<=box.x0 || box.z1<=box.z0) {
+      throw RangeError('Invalid map selection');
+    }
+    final counts=<int,int>{}, levels=<int,int>{};
+    final ys=heights;
+    int sum=0;
+    for(int z=box.z0;z<box.z1;z++) {
+      for(int i=z*n+box.x0;i<z*n+box.x1;i++) {
+        final id=labels.getInt16(i*2);
+        counts[id]=(counts[id]??0)+1;
+        if(ys!=null) {
+          final y=ys[i];
+          sum+=y;
+          levels[y]=(levels[y]??0)+1;
+        }
+      }
+    }
+    final byPath=<String,MapSubject>{}, hits=<String,int>{};
+    for(final entry in counts.entries) {
+      final subject=subjects[entry.key];
+      if(subject==null) continue;
+      byPath[subject.path]=subject;
+      hits[subject.path]=(hits[subject.path]??0)+entry.value;
+    }
+    final rows=<Share>[
+      for(final e in hits.entries)
+        (subject:byPath[e.key]!,fraction:e.value/box.samples)
+    ]..sort((a,b)=>b.fraction.compareTo(a.fraction));
+    return MapStats(box, rows, levels, sum/box.samples);
+  }
   WorldMap(
     this.request,
     this.image,
@@ -180,6 +236,8 @@ class WorldMap {
     this.exact = true,
     this.complete = true,
     this.picks = const [],
+    this.starts = const [],
+    this.heights,
   });
 
   MapSubject? at(int x, int z) {

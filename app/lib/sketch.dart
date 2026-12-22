@@ -6,8 +6,10 @@ import 'package:image/image.dart' as im;
 import 'atlas.dart';
 import 'host.dart';
 import 'pack.dart';
+import 'placement.dart';
 import 'resources.dart';
 import 'water.dart';
+import 'water_sketch.dart';
 
 /// Offline assignment sketch. Uses the draft's linked regions, weights,
 /// biome colours, generator ranges and layer counts. It does not execute Iris.
@@ -16,10 +18,11 @@ WorldMap sketch(
   MapRequest r,
   int seed, {
   Map<String, Json> overrides = const {},
+  void Function(int index, int biome, double altitude, bool ocean, WaterColumn? water)? sample,
 }) {
   final n = r.size;
   final ids = ByteData(n * n * 2);
-  final result = im.Image(width: n, height: n);
+  late final result = im.Image(width: n, height: n);
   final labels = <int, MapSubject>{};
   final docs = <String, Json>{...overrides};
   Json read(String path) => docs.putIfAbsent(path, () {
@@ -110,6 +113,7 @@ WorldMap sketch(
   final hydro = objectOrEmpty(dimension['hydrology']);
   final waterDensity = numberOr(hydro['density'], 1).clamp(0, 1);
   final rainfall = hydro['enabled'] == true && waterDensity > 0;
+  late final plan = WaterSketch(hydro);
   final climate = objectOrEmpty(hydro['climate']);
   final dry = numberOr(climate['dryness'], .5);
   final dryRain = numberOr(climate['dryRainfall'], 0);
@@ -121,7 +125,11 @@ WorldMap sketch(
     2: MapSubject(2, 0x3070be, 'water/river', 'River'),
     3: MapSubject(3, 0x408caa, 'water/pond', 'Pond'),
     4: MapSubject(4, 0x28608c, 'water/lake', 'Lake'),
+    5: MapSubject(5, 0x235098, 'water/major_river', 'Major river'),
   };
+  final focus = dimension['focus'];
+  final focused = focus is String && focus.isNotEmpty &&
+      pack.files.containsKey('biomes/$focus.json') ? record('biomes/$focus.json') : null;
   final threshold = number(dimension['landChance'], .625);
   int length(dynamic v) => v is List ? v.length : 0;
   final heights = <int, (double, double)>{};
@@ -157,40 +165,48 @@ WorldMap sketch(
 
   final regionScale = number(dimension['regionZoom'], 1).clamp(.01, 1000);
   final biomeScale = number(dimension['biomeZoom'], 1).clamp(.01, 1000);
+  (double,double,int,bool,int,double) assignment(double x,double z,String layer) {
+    final detail = noise(x * 6, z * 6, 5);
+    final u = x + .38 * noise(x * 2, z * 2, 4) + .06 * detail;
+    final v = z + .31 * noise(x * 2, z * 2, 7) + .08 * detail;
+    final region = regions.pick(
+      noise(u * .69 / regionScale, v * .69 / regionScale, 1),
+    );
+    final t = noise(u, v, 0);
+    final ocean = focused == null && t > threshold;
+    final candidates = switch (layer) {
+      'BIOME_LAND' => land[region]!,
+      'BIOME_SEA' => sea[region]!,
+      'CAVE_LAND' => cave[region]!,
+      _ => ocean ? sea[region]! : land[region]!,
+    };
+    final pool = candidates.isEmpty ? land[region]! : candidates;
+    final scaleKey = identical(pool, sea[region])
+        ? 'seaBiomeZoom'
+        : identical(pool, cave[region])
+        ? 'caveBiomeZoom'
+        : 'landBiomeZoom';
+    final localScale = biomeScale * scales[region]![scaleKey]!;
+    final biome = layer == 'REGION' && r.region == null
+        ? region
+        : focused ?? (pool.isEmpty
+            ? region
+            : pool.pick(noise(u * 1.5 / localScale, v * 1.5 / localScale, 3)));
+    return (u,v,region,ocean,biome,detail);
+  }
   final prior = List.filled(n, -1);
+  final heightsForLight = sample == null && (r.shading || r.layer=='HEIGHT') ? Float32List(n*n) : null;
+  final seaLevel = WorldHeight.read(dimension,pack).sea;
   for (int j = 0; j < n; j++) {
     int left = -1;
     for (int i = 0; i < n; i++) {
       final x = (r.x + (i - n / 2) * r.scale) / (340 * zoom);
       final z = (r.z + (j - n / 2) * r.scale) / (340 * zoom);
-      final detail = noise(x * 6, z * 6, 5);
-      final u = x + .38 * noise(x * 2, z * 2, 4) + .06 * detail;
-      final v = z + .31 * noise(x * 2, z * 2, 7) + .08 * detail;
-      final region = regions.pick(
-        noise(u * .69 / regionScale, v * .69 / regionScale, 1),
-      );
-      final t = noise(u, v, 0);
-      final ocean = t > threshold;
-      final candidates = switch (r.layer) {
-        'BIOME_LAND' => land[region]!,
-        'BIOME_SEA' => sea[region]!,
-        'CAVE_LAND' => cave[region]!,
-        _ => ocean ? sea[region]! : land[region]!,
-      };
-      final pool = candidates.isEmpty ? land[region]! : candidates;
-      final scaleKey = identical(pool, sea[region])
-          ? 'seaBiomeZoom'
-          : identical(pool, cave[region])
-          ? 'caveBiomeZoom'
-          : 'landBiomeZoom';
-      final localScale = biomeScale * scales[region]![scaleKey]!;
-      final biome = r.layer == 'REGION' && r.region == null || pool.isEmpty
-          ? region
-          : pool.pick(noise(u * 1.5 / localScale, v * 1.5 / localScale, 3));
+      final (u,v,region,ocean,biome,detail) = assignment(x,z,r.layer);
       ids.setInt16(2 * (j * n + i), biome);
       final (min, max) = heights[biome]!;
       final altitude = min + (max - min) * noise(u * 2, v * 2, 9);
-      var feature = -1;
+      WaterColumn? course;
       if (rainfall &&
           (r.layer == 'RIVER' || r.layer == 'BIOME' && r.water) &&
           r.scale <= 16 &&
@@ -211,33 +227,19 @@ WorldMap sketch(
             : (noise(x * 18 / scale, z * 18 / scale, 29) < dry ? dryRain : 1.0)
                   .clamp(min, max);
         final band = (noise(u * 1.22, v * 1.22, 13) - .5).abs();
-        final rain = numberOr(scope['rainfall'], 1) * wet;
-        if (scope['streams'] != 'BLOCK' &&
-            band < (.021 * rain).clamp(0, .10) &&
-            noise(x * 1.8, z * 1.8, 39) < waterDensity) {
-          feature = detail > .55 ? 2 : 1;
+        if (noise(x * 1.8, z * 1.8, 39) < waterDensity) {
+          course = plan.channel(scope, band * 340 * zoom, detail, wet);
         }
-        final basin = noise(u * 4, v * 4, 57);
-        if (feature < 0 &&
-            scope['ponds'] != 'BLOCK' &&
-            noise(x * 2, z * 2, 33) < waterDensity) {
-          if (basin > .92 &&
-              objectOrEmpty(hydro['lakes'])['enabled'] != false) {
-            feature = 4;
-          } else if (basin <
-                  (.11 * numberOr(scope['pondDensity'], 1) * wet).clamp(
-                    0,
-                    .4,
-                  ) &&
-              objectOrEmpty(
-                    objectOrEmpty(hydro['ponds'])['seeded'],
-                  )['enabled'] !=
-                  false) {
-            feature = 3;
-          }
+        if (course == null && noise(x * 2, z * 2, 33) < waterDensity) {
+          course = plan.basin(scope, noise(u * 4, v * 4, 57), wet);
         }
       }
-      final river = feature > 0;
+      if (sample != null) {
+        sample(j * n + i, biome, altitude, ocean, course);
+        continue;
+      }
+      final feature = course?.feature ?? -1;
+      final river = course != null;
       int color = labels[biome]!.color;
       if (r.layer == 'HEIGHT') {
         color = ocean
@@ -267,11 +269,8 @@ WorldMap sketch(
           ((left != -1 && left != region) ||
               (prior[i] != -1 && prior[i] != region));
       left = prior[i] = region;
-      final light = border
-          ? 0.38
-          : r.shading
-          ? 0.70 + detail * .36 + altitude.clamp(-40, 100) / 470
-          : 1.0;
+      heightsForLight?[j*n+i] = seaLevel + (ocean ? -altitude.abs()-3 : altitude);
+      final light = border ? 0.38 : 1.0;
       final emphasis =
           r.highlight == null ||
               r.layer == 'RIVER' && features[feature]?.path == r.highlight ||
@@ -284,11 +283,34 @@ WorldMap sketch(
       result.setPixelRgb(i, j, channel(16), channel(8), channel(0));
     }
   }
+  // Use Iris MapTile's northwest light. A level surface retains its
+  // original color, independent of its absolute elevation.
+  if (heightsForLight != null && r.shading) {
+    final gain = .6 / r.scale;
+    for (final pixel in result) {
+      final i = pixel.y*n+pixel.x;
+      final dx = (heightsForLight[pixel.x==n-1 ? i : i+1] -
+          heightsForLight[pixel.x==0 ? i : i-1])*gain;
+      final dz = (heightsForLight[pixel.y==n-1 ? i : i+n] -
+          heightsForLight[pixel.y==0 ? i : i-n])*gain;
+      final light = ((dx+dz+1.5)/(1.5*math.sqrt(1+dx*dx+dz*dz))).clamp(.55,1.25);
+      int shade(num v) => (v*light).round().clamp(0,255);
+      pixel.setRgb(shade(pixel.r),shade(pixel.g),shade(pixel.b));
+    }
+  }
   return WorldMap(
     r,
-    im.encodePng(result, level: 1),
+    sample == null ? im.encodePng(result, level: 1) : Uint8List(0),
     ids,
     r.layer == 'RIVER' ? features : labels,
+    heights: heightsForLight!=null && r.layer=='HEIGHT'
+        ? Int16List.fromList([for(final y in heightsForLight) y.round().clamp(-32768,32767)]) : null,
+    starts: r.structure == null ? const [] : estimateStarts(r, seed, pack.dimension, [pack.dimension,...records.keys.where((f)=>f!=pack.dimension)], read, (bx,bz) {
+      final x=bx/(340*zoom), z=bz/(340*zoom);
+      final (_,_,region,_,biome,_) = assignment(x,z,'BIOME');
+      final caveId = cave[region]!.isEmpty ? null : assignment(x,z,'CAVE_LAND').$5;
+      return (region:labels[region]!.path,biome:labels[biome]!.path,cave:labels[caveId]?.path);
+    }),
     exact: false,
   );
 }

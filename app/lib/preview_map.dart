@@ -34,6 +34,7 @@ class PreviewMap {
     'borders': r.borders,
     'water': r.water,
     if (r.region != null) 'region': r.region,
+    if (r.structure != null) 'structure': r.structure,
     if (r.highlight != null) 'highlight': r.highlight,
   };
 
@@ -69,7 +70,11 @@ class PreviewMap {
     }
 
     final size = fields['size'];
+    final structure = fields['structure'];
     if (size is! int ||
+        (structure != null && (layer != 'BIOME' || structure is! String ||
+            (structure != '*' && !pack.files.containsKey('structures/$structure.json')) ||
+            size * fraction('scale', .25, 64) > 4096)) ||
         size < 1 ||
         size > 640 ||
         fields['shading'] is! bool ||
@@ -85,6 +90,7 @@ class PreviewMap {
       size: size,
       scale: fraction('scale', .25, 64),
       region: region,
+      structure: structure,
       highlight: highlight,
       visibleWidth: fraction('width', 0, 1),
       visibleHeight: fraction('height', 0, 1),
@@ -100,6 +106,10 @@ class PreviewMap {
     'complete': map.complete,
     'png': base64Encode(map.image),
     'labels': base64Encode(Uint8List.sublistView(map.labels)),
+    if (map.request.structure != null)
+      'starts': [for (final chunk in map.starts) [chunk.x, chunk.z]],
+    if (map.heights case final heights?)
+      'heightsLE': base64Encode(Uint8List.sublistView(heights)),
     'subjects': [
       for (final s in map.subjects.values)
         {'id': s.id, 'color': s.color, 'path': s.path, 'name': s.name},
@@ -142,6 +152,7 @@ class PreviewMap {
       if (response['seed'] != seed ||
           options(expected).entries.any((e) => fields[e.key] != e.value) ||
           fields['region'] != expected.region ||
+          fields['structure'] != expected.structure ||
           fields['highlight'] != expected.highlight) {
         throw invalid;
       }
@@ -149,6 +160,8 @@ class PreviewMap {
       final png = base64Decode(response['png']);
       final header = ByteData.sublistView(png);
       final labels = base64Decode(response['labels']);
+      final heights = response['heightsLE'] == null ? null : base64Decode(response['heightsLE']);
+      if (heights!=null && (expected.layer!='HEIGHT' || heights.length!=n*n*2)) throw invalid;
       if (header.getUint32(0) != 0x89504e47 ||
           header.getUint32(4) != 0x0d0a1a0a ||
           header.getUint32(16) != n ||
@@ -196,6 +209,8 @@ class PreviewMap {
         subjects,
         complete: response['complete'],
         picks: picks,
+        starts: expected.structure == null ? const [] : readStarts(expected, response['starts']),
+        heights: heights==null ? null : Int16List.sublistView(heights),
       );
     } catch (_) {
       throw invalid;

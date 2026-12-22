@@ -5,6 +5,8 @@ import art.arcane.iris.pack.value.IrisDirection;
 import art.arcane.iris.pack.value.IrisPosition;
 import art.arcane.iris.structure.graph.StructureGraphCatalog;
 import art.arcane.iris.structure.placement.StructureAssembler;
+import art.arcane.iris.structure.placement.StructurePlacementGrid;
+import art.arcane.iris.structure.placement.StructurePlacementScope;
 import art.arcane.iris.generation.mantle.CavePreview;
 import art.arcane.iris.generation.noise.IrisGeneratorStyle;
 import art.arcane.volmlib.util.math.RNG;
@@ -206,6 +208,30 @@ public final class StudioPreview {
 
     private record Subject(short id, String kind, String key, String name, int color) {}
 
+    // A grid start is a candidate. Terrain, water and assembly checks happen
+    // later, during generation. Count each chunk once even for overlapping rules.
+    private void placementStarts(int x, int z, double span, String target) throws Exception {
+        if (!(span > 0 && span <= 4096)) throw new IllegalArgumentException("Invalid placement extent");
+        progress("Checking structure placements");
+        long mantle = engine.getSeedManager().getMantle();
+        int left = (int) Math.ceil((x - span / 2 - 8) / 16);
+        int top = (int) Math.ceil((z - span / 2 - 8) / 16);
+        var starts = new java.util.ArrayList<int[]>();
+        for (int cz = top; cz * 16L + 8 < z + span / 2; cz++) {
+            for (int cx = left; cx * 16L + 8 < x + span / 2; cx++) {
+                for (var placement : StructurePlacementScope.placementsAt(engine, cx, cz)) {
+                    if (placement.getDistribution() == null || !placement.hasIrisStructures()) continue;
+                    if (!target.equals("*") && !placement.getStructures().contains(target)) continue;
+                    if (StructurePlacementGrid.startsInChunk(placement, cx, cz, mantle)) {
+                        starts.add(new int[]{cx, cz});
+                        break;
+                    }
+                }
+            }
+        }
+        Files.writeString(Path.of("starts.json"), JSON.toJson(starts));
+    }
+
     private void map(int x, int z, String[] args) throws Exception {
         TileType type = TileType.valueOf(args[3]);
         double step = Double.parseDouble(args[4]);
@@ -214,6 +240,8 @@ public final class StudioPreview {
         boolean shade = Boolean.parseBoolean(args[6]);
         String region = args.length > 10 ? value(args[10]) : null;
         String highlight = args.length > 11 ? value(args[11]) : null;
+        String target = args.length > 14 ? value(args[14]) : null;
+        if (target != null) placementStarts(x, z, step * size, target);
         var layer = region == null
                 ? new MapLayer(type, null, PickDisplay.valueOf(args[9]), Boolean.parseBoolean(args[8]))
                 : MapLayer.regionPreview(region, PickDisplay.valueOf(args[9]));
@@ -261,6 +289,13 @@ public final class StudioPreview {
         BufferedImage image = tile.image(style);
         Map<Short, Subject> labels = new LinkedHashMap<>();
         Map<Integer, Short> waterIds = new LinkedHashMap<>();
+        if (type == TileType.HEIGHT) {
+            try (var out = new DataOutputStream(new java.io.BufferedOutputStream(Files.newOutputStream(Path.of("heights.bin"))))) {
+                for (int j = 0; j < size; j++) {
+                    for (int i = 0; i < size; i++) out.writeShort((int) Math.round(tile.heightAt(i, j)));
+                }
+            }
+        }
         if (plain != null) {
             for (var feature : IrisRenderer.mapWaterTypes()) {
                 int color = IrisRenderer.hydrologyFeatureColor(feature) & 0xffffff;

@@ -12,10 +12,9 @@ packages:
   arcane_ui_jaspr:
     dependency: "direct main"
     description:
-      name: arcane_ui_jaspr
-      sha256: dc3081ef27580dd4c44366c039edfc80abd3a24946ba3ebaa445a051383622dc
-      url: "https://pub.dev"
-    source: hosted
+      path: "../build/arcane/arcane_ui_jaspr"
+      relative: true
+    source: path
     version: "0.1.0-beta.1"
   arcane_ui_platform:
     dependency: transitive

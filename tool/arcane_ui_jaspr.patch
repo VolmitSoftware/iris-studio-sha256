@@ -1,0 +1,262 @@
+diff --git lib/arcane_ui_jaspr.dart lib/arcane_ui_jaspr.dart
+index 0f698c4..011f0f7 100644
+--- lib/arcane_ui_jaspr.dart
++++ lib/arcane_ui_jaspr.dart
+@@ -627,10 +627,11 @@ const _css = """
+ .arcane-ui input[type=checkbox],.arcane-ui input[type=radio]{width:20px;margin:0}
+ .arcane-ui .check input{flex:none;min-height:0;cursor:inherit;padding:0}
+ .arcane-ui .check:has(input:disabled){cursor:default}
+-.arcane-ui .check input[role=switch]:not([data-choice]){appearance:none;display:flex;align-items:center;border-radius:999px;padding:2px;border:2px solid var(--muted)}
+-.arcane-ui .check input[role=switch]:not([data-choice])::before{content:"";height:100%;aspect-ratio:1;background:var(--muted);border-radius:50%}
+-.arcane-ui .check input[role=switch]:not([data-choice]):checked{background:var(--active);border-color:var(--active);justify-content:flex-end}
+-.arcane-ui .check input[role=switch]:not([data-choice]):checked::before{background:var(--mark)}
++/* Keep the fallback thumb overridable by a custom theme, including when checked. */
++.arcane-ui .check input:where([role=switch]:not([data-choice])){appearance:none;display:flex;align-items:center;border-radius:999px;padding:2px;border:2px solid var(--muted)}
++.arcane-ui .check input:where([role=switch]:not([data-choice]))::before{content:"";height:100%;aspect-ratio:1;background:var(--muted);border-radius:50%}
++.arcane-ui .check input:where([role=switch]:not([data-choice]):checked){background:var(--active);border-color:var(--active);justify-content:flex-end}
++.arcane-ui .check input:where([role=switch]:not([data-choice]):checked)::before{background:var(--mark)}
+ @media (forced-colors:none){
+ .arcane-ui .arcane-progress{appearance:none;border:none;background:var(--progress-track);color:var(--progress-ink)}
+ .arcane-ui .arcane-progress::-webkit-progress-bar{background:var(--progress-track)}
+@@ -726,8 +727,8 @@ h.Component _primitive(
+   final render = host.render;
+   final t = c.theme, p = t.colors;
+   const text = h.Component.text;
+-  h.Component box(a.Widget? child, Map<String, String> css) =>
+-      _el('div', css: css, children: [if (child != null) render(child)]);
++  h.Component box(a.Widget? child, Map<String, String> css, {String? classes}) =>
++      _el('div', classes: classes, css: css, children: [if (child != null) render(child)]);
+   if (w is a.ProseTable) return _proseTable(w, host, t);
+   if (w is a.LayoutBuilder) return _Layout(host, w);
+   if (w is CalendarWeekdays) {
+@@ -787,7 +788,9 @@ h.Component _primitive(
+         'grid-template-columns': 'minmax(0,1fr)',
+         'justify-items': 'start',
+       },
+-    });
++    }, classes: w.fit == a.FlexFit.tight && w.flex > 0 && child is a.LayoutBuilder
++        ? 'arcane-expanded-layout'
++        : null);
+   }
+   if (w is a.Wrap) {
+     return _el(
+@@ -888,6 +891,10 @@ h.Component _primitive(
+       a.Container() => child.margin is a.AutoMargin,
+       _ => false,
+     };
++    final boundedFlex = w.alignment == null &&
++        w.height?.isFinite == true &&
++        child is a.Flex &&
++        child.mainAxisSize == a.MainAxisSize.max;
+     return box(w.child, {
+       // A bare ArcaneApp can render without a Theme stylesheet.
+       if (border != null || w.padding != null) 'box-sizing': 'border-box',
+@@ -919,6 +926,13 @@ h.Component _primitive(
+           ((child is a.Collection && !child.fillWidth) ||
+               (w.height != null && (child is a.Align || autoMargin))))
+         'display': 'grid',
++      // Give the flex a definite height so rows can align their children
++      // and columns can divide the remaining space among expanded items.
++      if (boundedFlex) ...{
++        'display': 'grid',
++        'grid-template-columns': 'minmax(0,1fr)',
++        'grid-template-rows': 'minmax(0,1fr)',
++      },
+       if (w.alignment != null) ..._alignment(w.alignment!),
+       if (b != null) ...{
+         'min-width': _px(b.minWidth),
+@@ -926,7 +940,9 @@ h.Component _primitive(
+         if (b.maxWidth.isFinite) 'max-width': _px(b.maxWidth),
+         if (b.maxHeight.isFinite) 'max-height': _px(b.maxHeight),
+       },
+-    });
++    }, classes: boundedFlex && child.effectiveDirection.axis == a.Axis.vertical
++        ? 'arcane-bounded-column'
++        : null);
+   }
+   if (w is a.SafeArea) {
+     return box(w.child, {
+@@ -2249,6 +2265,10 @@ h.Component _primitive(
+           },
+           if (w.autofocus && !w.disabled) 'autofocus': '',
+           if (w.name != null) 'name': w.name!,
++          if (w.label == null && w.name != null &&
++              !control.attributes.containsKey('aria-labelledby') &&
++              !control.attributes.containsKey('aria-label'))
++            'aria-label': w.name!,
+           if (w.placeholder != null) 'placeholder': w.placeholder!,
+           if (w.disabled || control.disabled) 'disabled': '',
+           if (w.required) 'required': '',
+diff --git lib/src/browser.dart lib/src/browser.dart
+index cb8a1e0..9220e92 100644
+--- lib/src/browser.dart
++++ lib/src/browser.dart
+@@ -357,9 +357,29 @@ VoidCallback watchViewport(void Function(double top, double bottom) onChange) {
+ VoidCallback observe(h.BuildContext c, ValueChanged<BoxConstraints> resize) {
+   final node = _element(c);
+   if (node == null) return () {};
++  // A live subtree can move into a same-origin tool window after mount.
++  var owner = web.window;
++  late final JSFunction callback;
++  void listen(web.Window next) {
++    owner.removeEventListener('resize', callback);
++    owner.visualViewport?.removeEventListener('resize', callback);
++    owner = next;
++    owner.addEventListener('resize', callback);
++    owner.visualViewport?.addEventListener('resize', callback);
++  }
++  // A tight vertical flex item gets its height from the column and its
++  // siblings. Observe that allocation, independent of the builder's content.
++  final slot = node.parentElement;
++  final bounded = slot != null && slot.matches(
++    '.arcane-bounded-column > * > .arcane-expanded-layout',
++  );
+   void update() {
++    final next = node.ownerDocument?.defaultView ?? web.window;
++    if (next != owner) listen(next);
+     final area = _occlusion();
+-    final height = web.window.innerHeight.toDouble();
++    final height = bounded
++        ? slot.getBoundingClientRect().height.toDouble()
++        : owner.innerHeight.toDouble();
+     final size =
+         double.tryParse(
+           web.window
+@@ -370,7 +390,7 @@ VoidCallback observe(h.BuildContext c, ValueChanged<BoxConstraints> resize) {
+         16;
+     resize(
+       BoxConstraints(
+-        viewportWidth: web.window.innerWidth.toDouble(),
++        viewportWidth: owner.innerWidth.toDouble(),
+         maxWidth: node.getBoundingClientRect().width.toDouble(),
+         maxHeight: height,
+         keyboardInset: area.top + area.bottom,
+@@ -392,14 +412,14 @@ VoidCallback observe(h.BuildContext c, ValueChanged<BoxConstraints> resize) {
+       );
+     }).toJS,
+   )..observe(node);
+-  final callback = update.toJS;
+-  web.window.addEventListener('resize', callback);
+-  web.window.visualViewport?.addEventListener('resize', callback);
++  if (bounded) observer.observe(slot);
++  callback = update.toJS;
++  listen(node.ownerDocument?.defaultView ?? web.window);
+   return () {
+     observer.disconnect();
+     if (frame != null) web.window.cancelAnimationFrame(frame!);
+-    web.window.removeEventListener('resize', callback);
+-    web.window.visualViewport?.removeEventListener('resize', callback);
++    owner.removeEventListener('resize', callback);
++    owner.visualViewport?.removeEventListener('resize', callback);
+   };
+ }
+ 
+diff --git lib/src/menu.dart lib/src/menu.dart
+index ee9554f..5b06c1a 100644
+--- lib/src/menu.dart
++++ lib/src/menu.dart
+@@ -635,7 +635,7 @@ class _MenuState extends h.State<_Menu> {
+               'role': field != null ? 'listbox' : 'menu',
+               if (field != null) 'data-select-popup': '',
+               if (printField) 'data-print-picker': style!.name,
+-              if (skin != null) 'data-menu-style': style!.name,
++              if (skin != null) 'data-menu-style': style?.name ?? 'plain',
+               if (skin?.hover != null) 'data-menu-hover': '',
+               if (anchored) 'data-menu-anchor-width': '',
+               if (fitTrigger) 'data-menu-fit-trigger': '',
+@@ -667,9 +667,8 @@ class _MenuState extends h.State<_Menu> {
+                   'background': 'var(--menu-card)',
+                 '--menu-hover': ?skin.hover,
+                 '--menu-hover-ink': ?skin.hoverInk,
+-                '--menu-danger': _color(
+-                  component.theme.colors.roles!.destructive,
+-                ),
++                if (component.theme.colors.roles case final roles?)
++                  '--menu-danger': _color(roles.destructive),
+               } else ...{
+                 'width': '260px',
+                 'max-width': 'calc(100vw - 16px)',
+diff --git lib/src/menu_skin.dart lib/src/menu_skin.dart
+index ce71e4e..604220d 100644
+--- lib/src/menu_skin.dart
++++ lib/src/menu_skin.dart
+@@ -25,6 +25,9 @@ class _MenuSkin {
+   static _MenuSkin? forTheme(a.ArcaneTheme theme, a.ArcaneDropdownMenu menu) {
+     final bar = menu.inMenubar;
+     final contextual = menu is a.ArcaneContextMenu;
++    if (theme.controls != null && theme.controls!.buttonStyle == null) {
++      return _plainMenuSkin(theme);
++    }
+     if (theme.colors.roles == null) return null;
+     return switch (theme.controls?.buttonStyle) {
+       a.ButtonStyleId.ascii || a.ButtonStyleId.win95 => _classicMenuSkin(
+@@ -46,6 +49,57 @@ class _MenuSkin {
+   }
+ }
+ 
++_MenuSkin _plainMenuSkin(a.ArcaneTheme theme) {
++  final controls = theme.controls!;
++  final colors = theme.colors;
++  final edge = _color(theme.borderColor);
++  final radius = _px(theme.radius);
++  return _MenuSkin(
++    panel: {
++      'width': 'max-content',
++      'min-width': 'min(208px, 100vw - 24px)',
++      'max-width': 'min(480px, 100vw - 24px)',
++      'padding': '5px',
++      'border': '1px solid $edge',
++      'border-radius': radius,
++      'background': _color(colors.surface),
++      'color': _color(colors.ink),
++    },
++    separator: {'height': '1px', 'margin': '4px 6px', 'background': edge},
++    row: (item, checked, destructive) => {
++      'min-height': _px(
++        controls.heightSm > theme.targetSize
++            ? controls.heightSm
++            : theme.targetSize,
++      ),
++      'padding': '4px ${_px(controls.paddingX)}',
++      'font-size': _px(controls.fontSize),
++      'font-weight': '400',
++      'line-height': '1.3',
++      'border': 'none',
++      'border-radius': radius,
++      'background': 'transparent',
++      'color': _color(
++        !item.enabled
++            ? colors.muted
++            : destructive
++            ? colors.textInk(colors.fill(a.ButtonVariant.destructive))
++            : colors.ink,
++      ),
++    },
++    indicators: (checked, radio) => [
++      _el(
++        'span',
++        attrs: {'aria-hidden': 'true'},
++        css: {'width': '16px'},
++        children: [h.Component.text(checked ? (radio ? '●' : '✓') : '')],
++      ),
++    ],
++    hover: _color(colors.accent),
++    hoverInk: _color(colors.onAccent),
++  );
++}
++
+ _MenuSkin _modernMenuSkin(
+   a.ArcaneTheme theme, {
+   required bool bar,
+@@ -179,6 +233,11 @@ _MenuSkin _modernMenuSkin(
+ }
+ 
+ const _menuSkinCss = '''
++@media (forced-colors:none) {
++  .arcane-ui [data-menu-style=plain] > [data-menu-index]:focus-visible {
++    outline:none;
++  }
++}
+ @supports (width:calc-size(max-content,round(up,size,1px))) {
+   .arcane-ui [data-menu-intrinsic]{width:calc-size(max-content,round(up,size,1px))!important}
+ }

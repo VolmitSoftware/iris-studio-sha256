@@ -19,6 +19,7 @@ done
 tool/mac-libraries.sh "$engine"
 # Xcode embeds the engine before signing the debug bundle.
 unset IRIS_STUDIO_ENGINE
+tool/arcane.sh
 cd desktop
 flutter pub get --offline --enforce-lockfile
 ../tool/mcp.sh

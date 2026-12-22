@@ -16,6 +16,7 @@ for source in tool/Studio*.java; do
   fi
 done
 tool/mac-libraries.sh "$engine"
+tool/arcane.sh
 cd desktop
 flutter pub get --offline --enforce-lockfile
 ../tool/mcp.sh

@@ -1,7 +1,6 @@
 {
   "hosting": {
     "public": "build/hosting",
-    "predeploy": ["tool/web.sh", "python3 tool/hosting.py"],
     "ignore": [
       "firebase.json",
       "**/.*",

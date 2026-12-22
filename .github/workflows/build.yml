@@ -1,4 +1,4 @@
-name: Iris Studio
+name: Build
 on:
   push:
     branches: ['**']
@@ -8,74 +8,132 @@ on:
 permissions:
   contents: read
 
+concurrency:
+  group: build-${{ github.ref }}
+  cancel-in-progress: true
+
 jobs:
-  browser:
+  gate:
+    # Branches in this repository already build on push.
+    if: github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name != github.repository
+    runs-on: ubuntu-latest
+    outputs:
+      build: ${{ steps.message.outputs.build }}
+    steps:
+      - name: Look for [dont build]
+        id: message
+        env:
+          MESSAGE: |
+            ${{ github.event.head_commit.message }}
+            ${{ github.event.pull_request.title }}
+            ${{ github.event.pull_request.body }}
+        run: |
+          build=true
+          if grep -qiE '\[(don.?t|do not|no|skip) build\]' <<< "$MESSAGE"; then
+            build=false
+            echo "::notice::Skipped by the commit or pull request message."
+          fi
+          echo "build=$build" >> "$GITHUB_OUTPUT"
+
+  engine:
+    needs: gate
+    if: needs.gate.outputs.build == 'true'
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
+        with:
+          path: iris-studio
+          persist-credentials: false
+      - uses: actions/checkout@v7
+        with:
+          repository: VolmitSoftware/Iris
+          ref: ${{ vars.IRIS_REF || 'master' }}
+          path: Iris
+          persist-credentials: false
+      - uses: actions/checkout@v7
+        with:
+          repository: VolmitSoftware/VolmLib
+          ref: ${{ vars.VOLMLIB_REF || 'master' }}
+          path: VolmLib
+          persist-credentials: false
+      - uses: actions/setup-java@v6
+        with:
+          distribution: temurin
+          java-version: '25'
+          cache: gradle
+          cache-dependency-path: |
+            Iris/**/*.gradle*
+            Iris/gradle/libs.versions.toml
+      - name: Build the Iris engine
+        working-directory: iris-studio
+        run: |
+          ../Iris/gradlew -p ../Iris :probe:installDist
+          tool/engine.sh
+          mv "$(cat build/engine-path)/lib" build/engine-lib
+      - uses: actions/upload-artifact@v7
+        with:
+          name: engine
+          path: iris-studio/build/engine-lib
+          if-no-files-found: error
+
+  browser:
+    needs: gate
+    if: needs.gate.outputs.build == 'true'
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
         with:
           persist-credentials: false
       - uses: dart-lang/setup-dart@v1
         with:
           sdk: 3.13.7
-      - uses: actions/setup-node@v4
+      - uses: actions/setup-node@v7
         with:
-          node-version: 22
+          node-version: 24
       - name: Analyze and test
         run: |
+          tool/arcane.sh
           (cd app && dart pub get --enforce-lockfile && dart analyze && dart test)
           (cd web && dart pub get --enforce-lockfile && dart analyze)
-      - name: Build offline client and exercise pack export
+      - name: Build the offline client
         run: |
           tool/web.sh
           python3 tool/hosting.py
-          npm install --prefix build/playwright --no-save playwright@1.58.2
+          (cd build/hosting && zip -r ../../iris-studio-web.zip index.html main.js assets.js packages)
+      - name: Exercise the client in Chromium
+        run: |
+          npm install --prefix build/playwright --no-save playwright@1.65.2
           build/playwright/node_modules/.bin/playwright install --with-deps chromium
           export NODE_PATH="$PWD/build/playwright/node_modules"
-          IRIS_WEB_ROOT=build/hosting node tool/browser.cjs
-          node tool/landscapes.cjs
-          node tool/landmarks.cjs
-          node tool/check-launch.cjs
-          node tool/foundations.cjs
-          node tool/health.cjs
-          node tool/setting-guide.cjs
-          node tool/curves.cjs
-          node tool/world-height.cjs
-          node tool/recovery.cjs
-          node tool/geography.cjs
-          node tool/shared.cjs
-          (cd build/hosting && zip -r ../../iris-studio-web.zip index.html main.js assets.js packages)
-      - uses: actions/upload-artifact@v4
+          export IRIS_WEB_ROOT=build/hosting
+          for check in browser landscapes landmarks check-launch foundations health setting-guide curves world-height recovery geography shared; do
+            echo "::group::$check"
+            node "tool/$check.cjs"
+            echo "::endgroup::"
+          done
+      - uses: actions/upload-artifact@v7
         with:
           name: web
           path: iris-studio-web.zip
           if-no-files-found: error
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v7
         with:
           name: sample
           path: build/browser.zip
           if-no-files-found: error
 
   macos:
+    needs: engine
     runs-on: macos-latest
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
         with:
-          path: iris-studio
           persist-credentials: false
-      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v8
         with:
-          repository: VolmitSoftware/Iris
-          ref: ${{ vars.IRIS_REF || 'master' }}
-          path: Iris
-          persist-credentials: false
-      - uses: actions/checkout@v4
-        with:
-          repository: VolmitSoftware/VolmLib
-          ref: ${{ vars.VOLMLIB_REF || 'master' }}
-          path: VolmLib
-          persist-credentials: false
-      - uses: actions/setup-java@v4
+          name: engine
+          path: build/engine-lib
+      - uses: actions/setup-java@v6
         with:
           distribution: temurin
           java-version: '25'
@@ -83,68 +141,160 @@ jobs:
         with:
           flutter-version: 3.47.9
           channel: stable
-      - name: Resolve locked packages and build Iris
-        working-directory: iris-studio
+          cache: true
+      - name: Analyze and test
         run: |
-          (cd desktop && flutter pub get --enforce-lockfile && dart analyze && flutter test --no-pub)
-          ../Iris/gradlew -p ../Iris :probe:installDist
-          tool/engine.sh
-      - name: Build, check and package desktop
-        working-directory: iris-studio
+          tool/arcane.sh
+          cd desktop
+          flutter pub get --enforce-lockfile
+          dart analyze
+          flutter test --no-pub
+      - name: Build, check and package
+        env:
+          IRIS_ENGINE_LIB: build/engine-lib
         run: |
           tool/macos.sh
           app=$(cat build/app-path)
           IRIS_STUDIO_CHECK=1 "$app/Contents/MacOS/iris_studio_desktop"
-          ditto -c -k --keepParent "$app" iris-studio-macos.zip
+          ditto -c -k --keepParent "$app" build/iris-studio-macos.zip
           python3 tool/dmg.py
-          mv build/iris-studio-macos.dmg iris-studio-macos.dmg
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v7
         with:
           name: macos
           path: |
-            iris-studio/iris-studio-macos.zip
-            iris-studio/iris-studio-macos.dmg
+            build/iris-studio-macos.zip
+            build/iris-studio-macos.dmg
+          if-no-files-found: error
+
+  desktop:
+    needs: engine
+    strategy:
+      matrix:
+        include:
+          - platform: linux
+            # An older release, so the app also starts on older distributions.
+            runner: ubuntu-24.04
+          - platform: windows
+            runner: windows-latest
+    runs-on: ${{ matrix.runner }}
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - name: Keep LF line endings
+        run: git config --global core.autocrlf false
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@v8
+        with:
+          name: engine
+          path: build/engine-lib
+      - uses: actions/setup-java@v6
+        with:
+          distribution: temurin
+          java-version: '25'
+      - uses: subosito/flutter-action@v2
+        with:
+          flutter-version: 3.47.9
+          channel: stable
+          cache: true
+      - name: Install Linux libraries
+        if: matrix.platform == 'linux'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y clang cmake ninja-build pkg-config libgtk-3-dev libsecret-1-dev xvfb
+      - name: Build
+        env:
+          IRIS_ENGINE_LIB: build/engine-lib
+        run: tool/desktop.sh
+      - name: Check
+        env:
+          IRIS_STUDIO_CHECK: '1'
+        run: |
+          app=$(cat build/app-path)
+          ${{ matrix.platform == 'linux' && 'xvfb-run -a' || '' }} "$app"
+      - uses: actions/upload-artifact@v7
+        with:
+          name: ${{ matrix.platform }}
+          path: build/iris-studio-${{ matrix.platform }}.*
           if-no-files-found: error
 
   validate:
-    needs: [browser, macos]
-    runs-on: macos-latest
+    needs: [browser, desktop]
+    runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
         with:
           persist-credentials: false
-      - uses: actions/download-artifact@v4
+      - uses: actions/download-artifact@v8
         with:
-          name: macos
-      - uses: actions/download-artifact@v4
+          name: linux
+          path: build
+      - uses: actions/download-artifact@v8
         with:
           name: sample
           path: build
-      - name: Load browser export in the bundled engine
+      - name: Load the browser export in the bundled engine
         run: |
-          ditto -x -k iris-studio-macos.zip build
-          echo "$PWD/build/Iris Studio.app/Contents/Resources/engine" > build/engine-path
+          tar -xzf build/iris-studio-linux.tar.gz -C build
+          echo "$PWD/build/iris-studio/engine" > build/engine-path
           tool/verify-export.sh
 
-  draft:
+  release:
     if: github.event_name == 'push'
-    needs: validate
+    needs: [validate, macos]
     runs-on: ubuntu-latest
     permissions:
       contents: write
+    outputs:
+      tag: ${{ steps.draft.outputs.tag }}
     steps:
-      - uses: actions/download-artifact@v4
+      - uses: actions/download-artifact@v8
         with:
-          name: web
-      - uses: actions/download-artifact@v4
+          pattern: '{web,macos,linux,windows}'
+          merge-multiple: true
+      - name: Create the draft release
+        id: draft
+        env:
+          GH_TOKEN: ${{ github.token }}
+          COMMIT: ${{ github.event.head_commit.message }}
+        run: |
+          tag="studio-$GITHUB_RUN_NUMBER.$GITHUB_RUN_ATTEMPT"
+          gh release create "$tag" --repo "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" --draft \
+            --title "Iris Studio $GITHUB_RUN_NUMBER ($GITHUB_REF_NAME)" --notes "$COMMIT" \
+            iris-studio-web.zip iris-studio-macos.zip iris-studio-macos.dmg \
+            iris-studio-linux.tar.gz iris-studio-windows.zip
+          echo "tag=$tag" >> "$GITHUB_OUTPUT"
+
+  deploy:
+    needs: release
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write # Draft releases are hidden from read-only tokens.
+    steps:
+      - uses: actions/checkout@v7
         with:
-          name: macos
-      - name: Create draft for this push
+          persist-credentials: false
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 24
+      - name: Download the released website
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          gh release create "studio-$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT" \
-            --repo "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" --draft \
-            --title "Iris Studio · $GITHUB_REF_NAME · ${GITHUB_SHA:0:8}" \
-            --notes "Local authoring builds for $GITHUB_SHA. The macOS application is ad hoc signed." \
-            iris-studio-web.zip iris-studio-macos.zip iris-studio-macos.dmg
+          mkdir -p build
+          gh release download "${{ needs.release.outputs.tag }}" --repo "$GITHUB_REPOSITORY" --pattern iris-studio-web.zip --dir build
+          unzip -q build/iris-studio-web.zip -d build/hosting
+      - uses: google-github-actions/auth@v3
+        with:
+          credentials_json: ${{ secrets.FIREBASE_SERVICE_ACCOUNT }}
+      - name: Deploy to Firebase Hosting
+        run: |
+          firebase="npx --yes firebase-tools@15.25.1 --project iris-dimension-studio --non-interactive"
+          if [[ $GITHUB_REF == refs/heads/master ]]; then
+            $firebase deploy --only hosting
+          else
+            channel=$(tr -c 'a-zA-Z0-9\n' '-' <<< "$GITHUB_REF_NAME" | cut -c1-40)
+            $firebase hosting:channel:deploy "$channel" --expires 7d
+          fi

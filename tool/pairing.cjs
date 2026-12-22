@@ -12,7 +12,7 @@ async function main() {
   assert(file,'Set IRIS_PAIR_FILE to the single-use .pair file.');
   const code = readFileSync(file,'utf8').trim();
   const {directUrl,tokenId,secret,folders:[key]} = JSON.parse(Buffer.from(code.slice(5),'base64url'));
-  assert(/^(http:\/\/127\.0\.0\.1|https:\/\/[^/]+):\d+$/.test(directUrl));
+  assert(/^(http:\/\/127\.0\.0\.1:\d+|https:\/\/[^/]+)$/.test(directUrl));
   const site = process.env.IRIS_STUDIO_URL || pathToFileURL(resolve('build/hosting/index.html')).href;
   const browser = await chromium.launch({executablePath:process.env.BROWSER});
   // Only a disposable server with a private certificate needs the exception.
@@ -32,7 +32,8 @@ async function main() {
   });
   const button = name => page.getByRole('button',{name,exact:true}).last();
   const click = name => button(name).click();
-  page.setDefaultTimeout(9000);
+  // A full pack is read, compared and drawn again after each server step.
+  page.setDefaultTimeout(30000);
   let bearer;
   page.on('request',r=>{
     if (r.url()===directUrl+'/iris/v1/project') bearer = r.headers().authorization?.slice(7);
@@ -66,7 +67,7 @@ async function main() {
       await click('Resume');
       await page.getByText(/^Running.*%/).first().waitFor();
       await click('Cancel pregeneration');
-      await page.getByText('No active pregeneration job.',{exact:true}).waitFor({timeout:60000});
+      await page.getByText('No active pregeneration job.',{exact:true}).waitFor();
       await page.screenshot({path:'build/pair-pregen-cancelled.png'});
       assert.deepEqual(errors,[]);
       console.log('Paused, resumed and cancelled the running pregeneration job.');
@@ -112,7 +113,7 @@ async function main() {
       await page.screenshot({path:'build/apply-review.png'});
       await click('Apply to server');
       const message=page.getByText(/Iris verified .*Backup saved/).first();
-      await message.waitFor({timeout:45000});
+      await message.waitFor();
       const backup=(await message.innerText()).match(/blank-[a-f0-9-]{36}/)[0];
       assert.deepEqual(readFileSync(resolve(root,'../.backups',backup,'dimensions/blank.json')),before);
       assert.equal(JSON.parse(readFileSync(dimension)).name,localName);
@@ -166,13 +167,16 @@ async function main() {
     const storage=JSON.stringify(await page.context().storageState({indexedDB:true}));
     assert([secret,bearer,tokenId].every(value=>!storage.includes(value)));
     await page.reload();
-    await page.getByText(new RegExp(key)).first().click();
+    // Template captions can also contain the pack name.
+    await page.getByText(key,{exact:true}).first().click();
+    await page.getByText(/^Draft saved$/).first().waitFor();
     await page.keyboard.press('ControlOrMeta+E');
     assert.equal(await input.inputValue(),localName);
     assert.equal(await button('Server snapshot').count(),0);
     console.log('Single-use pairing, snapshot refresh, local save and clean ZIP passed.');
     assert.deepEqual(errors,[]);
   } catch(e) {
+    await page.screenshot({path:'build/pair-failed.png'});
     console.log((await page.locator('body').innerText()).replace(/IRS1\.\S+/g,'').slice(-700));
     throw e;
   } finally {

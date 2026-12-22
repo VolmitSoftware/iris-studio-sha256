@@ -1,6 +1,7 @@
 import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
+import 'dart:math';
 import 'dart:typed_data';
 
 import 'atlas.dart';
@@ -71,7 +72,8 @@ class DirectoryStore implements AssetStore {
     if (localClient && key.startsWith('files/$entityPrefix')) return;
     final File file = _file(key);
     await file.parent.create(recursive: true);
-    final File temp = File('${file.path}.$pid.part');
+    // Isolates share a pid and may fetch the same file at once.
+    final File temp = File('${file.path}.$pid-${Random().nextInt(1 << 32)}.part');
     await temp.writeAsBytes(value, flush: true);
     await temp.rename(file.path);
   }

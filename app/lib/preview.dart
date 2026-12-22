@@ -178,6 +178,7 @@ class Chunk {
 }
 
 typedef Voxel = ({int x, int y, int z, String block});
+typedef ProjectedBlock = ({int u,int v,int depth,Voxel voxel});
 
 class Model {
   final List<Voxel> voxels = [];
@@ -231,15 +232,11 @@ class Model {
     );
   }
 
-  Uint8List render(
-    Atlas atlas, {
-    int angle = 0,
-    double fraction = 1,
-    int pixels = 720,
-    String? highlight,
-  }) {
-    final points = <({int u, int v, int depth, String block})>[];
+  ({List<ProjectedBlock> points,int left,int top,int width,int height}) project(int angle,{double fraction=1}) {
+    final points = <ProjectedBlock>[];
     int left = 0, right = 0, top = 0, bottom = 0;
+    final limit=(voxels.length*fraction).ceil();
+    int index=0;
     for (final voxel in voxels) {
       final (x, z) = switch (angle % 4) {
         1 => (-voxel.z, voxel.x),
@@ -248,31 +245,44 @@ class Model {
         _ => (voxel.x, voxel.z),
       };
       final u = 2 * (x - z), v = x + z - 2 * voxel.y;
-      points.add((u: u, v: v, depth: x + z + voxel.y, block: voxel.block));
+      if(index++ < limit) points.add((u:u,v:v,depth:x+z+voxel.y,voxel:voxel));
+      if(index==1) {
+        left=right=u;
+        top=bottom=v;
+      }
       left = math.min(left, u);
       right = math.max(right, u);
       top = math.min(top, v);
       bottom = math.max(bottom, v);
     }
-    final scale = math.min(
-      7.0,
-      pixels / math.max(right - left + 6, bottom - top + 6),
-    );
+    points.sort((a,b)=>a.depth.compareTo(b.depth));
+    return (points:points,left:left-3,top:top-3,width:right-left+6,height:bottom-top+6);
+  }
+
+  Uint8List render(
+    Atlas atlas, {
+    int angle = 0,
+    double fraction = 1,
+    int pixels = 720,
+    double maxScale = 7,
+    String? highlight,
+  }) {
+    final frame=project(angle,fraction:fraction);
+    final scale=math.min(maxScale,pixels/math.max(frame.width,frame.height));
     final edge = math.max(1, (scale * 4.25).round());
     final canvas = im.Image(
-      width: ((right - left + 6) * scale).ceil(),
-      height: ((bottom - top + 6) * scale).ceil(),
+      width: (frame.width * scale).ceil(),
+      height: (frame.height * scale).ceil(),
       numChannels: 4,
     );
     final tiles = <String, im.Image>{};
-    final visible = points.take((points.length * fraction).ceil()).toList()
-      ..sort((a, b) => a.depth.compareTo(b.depth));
+    final visible = frame.points;
     // A cold offline browser can have shape definitions but no block images.
     // Only substitute a material diagram if the entire model would be empty.
     // A partially textured model keeps its original transparent faces.
     for (final p in visible) {
-      tiles.putIfAbsent(p.block, () {
-        final sprite = blockSprite(atlas, p.block, angle);
+      tiles.putIfAbsent(p.voxel.block, () {
+        final sprite = blockSprite(atlas, p.voxel.block, angle);
         return im.copyResize(sprite, width: edge, height: edge);
       });
     }
@@ -296,9 +306,9 @@ class Model {
     for (final p in visible) {
       im.compositeImage(
         canvas,
-        tiles[p.block]!,
-        dstX: ((p.u - left + 3) * scale).round() - edge ~/ 2,
-        dstY: ((p.v - top + 3) * scale).round() - edge ~/ 2,
+        tiles[p.voxel.block]!,
+        dstX: ((p.u - frame.left) * scale).round() - edge ~/ 2,
+        dstY: ((p.v - frame.top) * scale).round() - edge ~/ 2,
       );
     }
     return im.encodePng(canvas);
@@ -309,6 +319,7 @@ class Model {
     String block,
     int angle, {
     bool fallback = false,
+    int density = 1,
   }) {
     final id = block.split(':').last.split('[').first;
     final state = <String, String>{};
@@ -332,6 +343,7 @@ class Model {
     final sprite = atlas.render(
       atlas.blocks.contains(id) ? id : 'stone',
       oriented,
+      density,
     );
 
     if (fallback && !sprite.any((p) => p.a > 0)) return _diagramBlock(id);

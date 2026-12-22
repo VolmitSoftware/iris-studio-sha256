@@ -1,8 +1,9 @@
 part of 'studio.dart';
 
 class _JigsawState {
-  int layoutSeed = 1337, step = 0, angle = 0, selected = 0, member = 0;
+  int layoutSeed = 1337, step = 0, selected = 0, member = 0;
   int? roof;
+  late final placement = _PlacementState();
   String root = '',
       file = '',
       tab = 'Structure',
@@ -12,6 +13,7 @@ class _JigsawState {
   JigGraph? graph;
   Object? revision, imageKey;
   Uint8List? image;
+  Model? volume;
   JigReplay? replay;
   final previews = <Uint8List, Uint8List>{};
   final templates = <String, Uint8List>{};
@@ -116,7 +118,7 @@ extension _JigsawEditor on _Studio {
             hint(
               'Choose an unused key. Use lowercase letters, numbers, hyphens, underscores or / between folders.',
             ),
-          Checkbox(
+          _switch(
             label: name == jigsawTemplates.last
                 ? 'Place on the surface'
                 : 'Place below ground',
@@ -238,25 +240,23 @@ extension _JigsawEditor on _Studio {
     return LayoutBuilder(
       builder: (_, bounds) {
         final side = math.min(bounds.maxWidth, math.max(203.0, h));
-        return Center(
-          child: select == null
-              ? Image.memory(image, width: side, height: side, alt: name)
-              : Surface(
-                  image,
-                  side,
-                  side,
-                  name,
-                  pick: (x, y) => select(x / side, y / side),
-                ).widget(),
-        );
+        return TerrainFrame.png(image, side, name, (
+          path,
+          name,
+        ), pick: select).widget();
       },
     );
   }
 
-  Widget jigSave(String file, Uint8List bytes) => tool(
+  Widget jigSave(String file, Uint8List? bytes) => tool(
     'Save structure image',
     () => run(() async {
-      await host.save('${loadKey(path).split("/").last}-$file.png', bytes);
+      final name = '${loadKey(path).split("/").last}-$file.png';
+      if (bytes == null) {
+        await toolModel.save(this, name);
+      } else {
+        await host.save(name, bytes);
+      }
     }),
     icon: ArcaneIcon.download,
   );
@@ -272,20 +272,31 @@ extension _JigsawEditor on _Studio {
     final steps = trace?.steps ?? const <JigStep>[];
     final last = steps.length - 1;
     final active = steps.isEmpty ? null : steps[ui.step];
-    final pictureKey = (trace, ui.step, ui.textured, ui.angle, ui.roof);
+    final monitor = toolModel;
+    final pictureKey = (trace, ui.step, ui.textured);
     String modelError = '';
     if (trace != null && active != null && ui.imageKey != pictureKey) {
+      ui.image = null;
+      ui.volume = null;
       try {
-        ui.image = ui.textured
-            ? trace
-                  .model(pack, ui.step, roof: ui.roof)
-                  .render(widget.atlas, angle: ui.angle)
-            : trace.draw(ui.step);
+        if (ui.textured) {
+          ui.volume = trace.model(pack, ui.step);
+        } else {
+          ui.image = trace.draw(ui.step);
+        }
         ui.imageKey = pictureKey;
       } on FormatException catch (e) {
         modelError = e.message;
-        ui.image = null;
       }
+    }
+    if (ui.textured && ui.volume != null && trace != null && active != null) {
+      final target = path, step = ui.step, layoutSeed = ui.layoutSeed;
+      final finalStep = step == last;
+      monitor.bind(pack, seed, 'Assembled structure', ui.volume!, (source, _) {
+        final next = JigGraph(source).sketch(source.read(target), layoutSeed);
+        final end = next.steps.length - 1;
+        return next.model(source, finalStep ? end : math.min(step, end));
+      }, initial: ui.roof ?? trace.extent.max.y);
     }
     void seek(int? n) {
       if (n != null) setState(() => ui.step = n.clamp(0, last));
@@ -315,7 +326,8 @@ extension _JigsawEditor on _Studio {
             icon: ArcaneIcon.plus,
           ),
           action('Structure templates', createKit),
-          if (ui.image != null && active != null) jigSave('layout', ui.image!),
+          if (active != null && (ui.image != null || ui.volume != null))
+            jigSave('layout', ui.image),
         ]),
         if (viewError.isNotEmpty) hint(viewError),
         if (modelError.isNotEmpty) hint(modelError),
@@ -336,11 +348,6 @@ extension _JigsawEditor on _Studio {
                 (t) => ui.textured = t == 'Textured model',
               ),
               if (ui.textured) ...[
-                tool(
-                  'Rotate layout',
-                  () => setState(() => ui.angle++),
-                  icon: ArcaneIcon.rotateCw,
-                ),
                 if (max > min)
                   tool(
                     'Cutaway',
@@ -352,30 +359,15 @@ extension _JigsawEditor on _Studio {
               ] else
                 hint('North ↑   ·   Pick a piece to see its step'),
             ]),
-            if (ui.image != null)
+            if (ui.textured && ui.volume != null) ...[
+              if (!modelWindows.containsKey(modelKey))
+                monitor.preview(this, math.max(218, h - 300)),
+            ] else if (ui.image != null)
               jigPicture(
-                ui.textured ? 'Assembled structure' : 'Jigsaw footprint',
+                'Jigsaw footprint',
                 ui.image!,
                 h - 300,
-                select: ui.textured
-                    ? null
-                    : (x, z) => seek(trace.pick(x, z, ui.step)),
-              ),
-            if (ui.textured && ui.roof != null && max > min)
-              Row(
-                spacing: 7,
-                children: [
-                  label('Y ${ui.roof}', mono: true),
-                  Expanded(
-                    child: Slider(
-                      label: 'Cutaway height',
-                      min: min.toDouble(),
-                      max: max.toDouble(),
-                      value: ui.roof!.toDouble(),
-                      onChanged: (v) => setState(() => ui.roof = v.round()),
-                    ),
-                  ),
-                ],
+                select: (x, z) => seek(trace.pick(x, z, ui.step)),
               ),
             Row(
               spacing: 6,
@@ -436,7 +428,23 @@ extension _JigsawEditor on _Studio {
         ],
       ], gap: 6),
     );
-    return splitView(w, h, scene, jigStructure(doc, graph), width: 352);
+    return splitView(
+      w,
+      h,
+      ui.tab == 'Placement'
+          ? inset(
+              placementField(
+                pack,
+                ui.placement,
+                loadKey(path),
+                math.max(200, h - 211),
+              ),
+            )
+          : scene,
+      jigStructure(doc, graph),
+      width: 352,
+      keepScene: modelWindows.containsKey(modelKey),
+    );
   }
 
   Widget jigStructure(Json doc, JigGraph graph) {
@@ -835,21 +843,36 @@ extension _JigsawEditor on _Studio {
     final selected = sockets.isEmpty ? null : sockets[ui.selected];
     final size = part.size;
     final file = 'objects/${part.object}.iob';
-    final key = (pack, path, ui.model, ui.selected, ui.angle);
+    final monitor = toolModel;
+    final key = (pack, path, ui.model, ui.model ? null : ui.selected);
     String error = '';
     if (ui.imageKey != key) {
       ui.image = null;
-      if (size != origin) {
+      ui.volume = null;
+      if (size != origin && pack.files.containsKey(file)) {
         try {
-          final model = FixedObject.read(pack.files[file]!).model;
-          ui.image = ui.model
-              ? model.render(widget.atlas, angle: ui.angle)
-              : part.outline(model, selected?.index ?? -1);
+          final model = objectUI.fixed(pack.files[file]!).model;
+          if (ui.model) {
+            ui.volume = model;
+          } else {
+            ui.image = part.outline(model, selected?.index ?? -1);
+          }
           ui.imageKey = key;
         } on FormatException catch (e) {
           error = e.message;
         }
       }
+    }
+    if (ui.model && ui.volume != null) {
+      final target = path;
+      monitor.bind(pack, seed, '3D piece', ui.volume!, (source, _) {
+        final piece = JigGraph(source).piece(loadKey(target));
+        final bytes = source.files['objects/${piece?.object}.iob'];
+        if (bytes == null) {
+          throw const FormatException('Select a fixed object for this piece.');
+        }
+        return FixedObject.read(bytes).model;
+      });
     }
     void select(int n) => setState(() {
       ui.selected = n;
@@ -900,28 +923,21 @@ extension _JigsawEditor on _Studio {
               ui.move = false;
             },
           ),
-          if (ui.model)
-            tool(
-              'Rotate piece',
-              () => setState(() => ui.angle++),
-              icon: ArcaneIcon.rotateCw,
-            )
-          else if (selected != null)
+          if (!ui.model && selected != null)
             tool(
               'Move on grid',
               () => setState(() => ui.move = !ui.move),
               active: ui.move,
             ),
-          if (ui.image != null) jigSave('piece', ui.image!),
+          if (ui.image != null || ui.volume != null) jigSave('piece', ui.image),
         ]),
         if (error.isNotEmpty) hint(error),
-        if (ui.image != null) ...[
-          jigPicture(
-            'Piece connections',
-            ui.image!,
-            h * .54,
-            select: ui.model ? null : point,
-          ),
+        if (ui.image != null || ui.volume != null) ...[
+          if (ui.model) ...[
+            if (!modelWindows.containsKey(modelKey))
+              monitor.preview(this, math.max(190, h * .54)),
+          ] else
+            jigPicture('Piece connections', ui.image!, h * .54, select: point),
           hint(
             ui.move
                 ? 'Click a cell to move the selected connector. Y stays fixed.'
@@ -1054,6 +1070,7 @@ extension _JigsawEditor on _Studio {
       panel,
       width: 364,
       id: 'piece-$path-${ui.details}-${ui.selected}',
+      keepScene: modelWindows.containsKey(modelKey),
     );
   }
 

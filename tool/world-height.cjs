@@ -58,7 +58,7 @@ with zipfile.ZipFile(sys.stdout.buffer,'w') as z:
     await click('Undo');
     assert.equal(await button('Save ZIP').count(),0);
     await click('Redo');
-    await click('World settings'); await click('Design');
+    await page.keyboard.press('ControlOrMeta+E'); await click('Design');
     await click('Edit build limits');
     await toggle('Use a local height range');
     await click('Tall');

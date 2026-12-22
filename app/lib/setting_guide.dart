@@ -49,7 +49,8 @@ class SettingScale {
     final dimension = type == 'dimensions' && root;
     final region = type == 'regions' && root;
     final generator = type == 'generators';
-    if (!advanced) {
+    // Keep the same examples and units even with full schema ranges.
+    {
       if (dimension && key == 'landChance') {
         for (final base in [
           Foundation.islands,
@@ -132,6 +133,10 @@ class SettingScale {
           examples.addAll({'25%': .25, '50%': .5, '75%': .75});
         }
       }
+    }
+    if (advanced) {
+      low = min ?? low;
+      high = max ?? high;
     }
     if (low == null || high == null) return null;
     final a = math.max(low, min ?? low), b = math.min(high, max ?? high);

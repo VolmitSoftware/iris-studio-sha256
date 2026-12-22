@@ -13,7 +13,7 @@ async function main() {
   page.on('pageerror',e=>errors.push(e.message));
   const button = name=>page.getByRole('button',{name,exact:true}).last();
   const click = name=>button(name).click();
-  const projects = async()=>{await click('Project menu');await click('Projects');};
+  const projects = async()=>{await click('Projects');};
   const name = page.locator('input[name="name"]').first();
   const rename = async(value, mode)=>{
     await page.evaluate(mode=>window.writeMode=mode,mode);
@@ -38,12 +38,13 @@ async function main() {
     };
   });
   try {
-    await page.goto(pathToFileURL(resolve('build/hosting/index.html')).href);
+    await page.goto(pathToFileURL(resolve(process.env.IRIS_WEB_ROOT || 'build/hosting','index.html')).href);
     await click('Create dimension');
     await page.getByLabel('Dimension name',{exact:true}).first().fill('Snow Bay');
     await click('Review');
     await click('Create project');
-    await click('World settings');
+    await button('Search everywhere').waitFor();
+    await page.keyboard.press('Control+e');
     await saved();
     await rename('Coast','hold');
     await projects();
@@ -74,14 +75,14 @@ async function main() {
     await page.evaluate(()=>window.writeMode='ok');
     await click('Retry save');
     await page.getByText('snow-bay',{exact:true}).first().click();
-    await click('World settings');
+    await name.waitFor();
     assert.equal(await name.inputValue(),'Harbour');
     await rename('Inlet','hold');
     await projects();
     await page.getByText('Saving draft',{exact:true}).waitFor();
     await page.evaluate(()=>window.releaseSave());
     await page.getByText('snow-bay',{exact:true}).first().click();
-    await click('World settings');
+    await name.waitFor();
     assert.equal(await name.inputValue(),'Inlet');
     assert.deepEqual(errors,[]);
     console.log('Verified delayed saves, interrupted switches, storage failure, ZIP recovery, retry and reopening.');

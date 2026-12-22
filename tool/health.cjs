@@ -30,12 +30,23 @@ with zipfile.ZipFile(sys.stdout.buffer, 'w') as z:
     for (const name of ['Save ZIP','Git handoff']) assert.equal(await button(name).count(),0);
   };
   try {
-    await page.goto(pathToFileURL(resolve('build/hosting/index.html')).href);
+    await page.goto(pathToFileURL(resolve(process.env.IRIS_WEB_ROOT || 'build/hosting','index.html')).href);
     const picker = page.waitForEvent('filechooser');
     await click('Open ZIP');
     await (await picker).setFiles({name:'coast.zip',mimeType:'application/zip',buffer});
     await click('3D world');
-    await click('Export dimension ZIP');
+    await click('Project issues');
+    const filter = page.locator('input[name="Filter results"]');
+    await filter.fill('coast/lost');
+    assert.equal(await button('Ignore warning').count(),0);
+    await filter.fill('sideways');
+    await click('Ignore warning');
+    await click('Show ignored (1)');
+    await click('Restore warning');
+    await page.getByText(/has no listed state facing=sideways/).last().click();
+    await page.locator('input[name="Find a setting"]').waitFor();
+    assert.equal(await page.locator('input[name="Find a setting"]').first().inputValue(),'facing');
+    await click('Export dimension');
     await blocked();
     await click('Review issues');
     await page.locator('input[name="Filter results"]').fill('first');

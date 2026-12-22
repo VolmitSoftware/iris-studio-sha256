@@ -1,6 +1,6 @@
 import 'dart:io';
 
-import 'package:iris_studio/atlas.dart';
+import 'package:iris_studio/mojang_io.dart';
 import 'package:iris_studio/creation.dart';
 import 'package:iris_studio/pack.dart';
 import 'package:iris_studio/preview.dart';
@@ -10,7 +10,7 @@ import 'lib/engine.dart';
 Future<void> main(List<String> args) async {
   final engine = Engine(File('../build/engine-path').readAsStringSync().trim());
   final scene = Landscape(
-    Atlas(File('../app/lib/assets/VolmitAtlas.zip').readAsBytesSync()),
+    await repositoryAtlas('..'),
   );
   for (final type in Foundation.values) {
     final draft = Creation(type)

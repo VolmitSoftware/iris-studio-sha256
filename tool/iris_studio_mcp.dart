@@ -141,12 +141,12 @@ final tools = [
   ),
   tool(
     'region',
-    'Generate a complete 512×512 region with Iris. x and z are region indices. Optionally focus a biome path or invert caves. Reuses terrain for camera changes.',
+    'Generate a complete 512×512 region with Iris. x and z are region indices and default to the current 3D region. Pass a dimension, region or biome path for a focused preview. Set caves to invert the terrain. Reuses terrain for camera changes.',
     {...path, ...camera, 'x': integer, 'z': integer, 'caves': flag},
   ),
   tool(
     'map',
-    'Get a generated map PNG and distribution statistics. Origin in blocks, scale in blocks per pixel.',
+    'Get a generated map PNG and distribution statistics. Center x and z are in blocks. RIVER defaults to the current 3D region at one block per pixel. Use scale 1–16 for RIVER and check complete before interpreting dry areas. At scales 1 and 2 materialSamples counts surface blocks. Set surfaceMaterials to true for block colors or false for feature colors.',
     {
       'layer': {
         'type': 'string',
@@ -167,6 +167,7 @@ final tools = [
       'x': integer,
       'z': integer,
       'scale': integer,
+      'surfaceMaterials': flag,
     },
   ),
   tool(

@@ -6,7 +6,9 @@ extension _Library on _Studio {
     if (input != null) load(input);
   });
   Widget welcome(double w, double h) {
-    final side = w >= 800 ? 232.0 : 0.0;
+    final side = w >= 800 ? paneWidth('Projects',232,202,w-556) : 0.0;
+    final usable=w-side;
+    final templatesWidth=paneWidth('Foundations',270,230,usable-418);
     final chosen = Foundation.values[templateIndex];
     final samples = widget.samples;
     final recentList = stack([
@@ -52,12 +54,7 @@ extension _Library on _Studio {
                 e.value,
                 busy
                     ? null
-                    : () => run(() async {
-                        await saving;
-                        final source = await host.loadDraft(e.key);
-                        final revisions = await readRevisions(e.key);
-                        if (mounted) load(source, e.key, revisions);
-                      }),
+                    : () => run(() => reopenDraft(e.key)),
                 fill: true,
                 height: 48,
                 child: stack([
@@ -118,12 +115,17 @@ extension _Library on _Studio {
         ? null
         : selected[galleryRegion];
     final key = region?.keys[galleryBiome];
+    Pack examplePack() {
+      if (galleryPack?.$1 != chosen) {
+        final example = Creation(chosen, catalog: widget.catalog)
+          ..key = 'preview'
+          ..name = chosen.title;
+        galleryPack = (chosen, example.build());
+      }
+      return galleryPack!.$2;
+    }
     final counts = foundationCounts.putIfAbsent(chosen, () {
-      final source =
-          (Creation(chosen, catalog: widget.catalog)
-                ..key = 'preview'
-                ..name = chosen.title)
-              .build();
+      final source = examplePack();
       int count(String type) =>
           source.files.keys.where((p) => p.startsWith('$type/')).length;
       return '${count("regions")} regions   ·   ${count("biomes")} biomes   ·   ${count("generators")} generators   ·   ${count("objects")} models   ·   ${count("procedural")} recipes';
@@ -135,34 +137,29 @@ extension _Library on _Studio {
     final full = scene != null && wholeSample && galleryArea?.$1 == chosen
         ? galleryArea!.$2
         : null;
-    final sample = scene != null
-        ? null
-        : region == null || key == null
-        ? thumbnails.putIfAbsent(chosen, () => landscape.diagram(draft))
-        : biomeThumbnails.putIfAbsent((region.source, key), () {
-            final source = widget.catalog!.components(
-              region.source,
-              only: region,
-            );
-            final model = biomeSketch(
-              source,
-              source.read('biomes/$key.json'),
-              draft.seed,
-            );
-            return model.render(widget.atlas, pixels: 690);
-          });
+    final previewHeight = math.max(214.0, h - 300);
     final preview = stack([
-      Row(
-        spacing: 9,
-        children: [
-          Expanded(child: stack([
-            label(chosen.title, size: 18, bold: true, wrap: true),
-            hint(chosen.summary),
-          ], gap: 3)),
-          action('Use ${chosen.title}', () => start(chosen), primary: true),
-        ],
-      ),
-      if (selected.isNotEmpty) hint(counts),
+      bar([
+        label(chosen.title, size: 18, bold: true, wrap: true),
+        _Press(
+          'Use ${chosen.title}',
+          () => start(chosen),
+          outlined: true,
+          height: 32,
+          padding: 12,
+          tip: 'Open the dimension wizard with ${chosen.title} selected',
+          child: Row(mainAxisSize: MainAxisSize.min, spacing: 8, children: [
+            label('Use template', bold: true),
+            ArcaneIcon.arrowRight(size: IconSize.sm),
+          ]),
+        ),
+      ], gap: 14),
+      if (selected.isNotEmpty)
+        Tooltip(
+          message: 'Includes selected resources from IrisDimensions/${draft.edition}. Available offline.',
+          child: hint('IrisDimensions/${draft.edition}   ·   $counts'),
+        )
+      else hint(chosen.summary),
       if (selected.isNotEmpty || samples != null)
         bar([
           if (samples != null)
@@ -200,7 +197,7 @@ extension _Library on _Studio {
       if (full != null)
         regionalView(
           full,
-          (h - 300).clamp(214, 760),
+          previewHeight,
           1337,
           chosen.name,
           level: level,
@@ -210,23 +207,24 @@ extension _Library on _Studio {
         Image.memory(
           samples!.regionIcon(chosen),
           alt: '${chosen.title} region',
-          height: (h - 300).clamp(214, 760),
+          height: previewHeight,
           fillWidth: true,
         )
       else if (scene != null)
         chunkView(
           scene,
-          (h - 300).clamp(214, 760),
+          previewHeight,
           chosen.name,
           level: level,
           example: true,
         )
+      else if (region != null && key != null)
+        _ResourcePreview(this, examplePack(), 'biomes/$key.json', draft.seed,
+            previewHeight, false, embedded: true, key: ValueKey((chosen,key)))
       else
         Image.memory(
-          sample!,
-          alt: region == null
-              ? '${chosen.title} terrain sketch'
-              : '${region.title(key!)} biome sketch',
+          thumbnails.putIfAbsent(chosen, () => landscape.diagram(draft)),
+          alt: '${chosen.title} terrain sketch',
           height: (h * .43).clamp(190, 490),
           fillWidth: true,
         ),
@@ -272,7 +270,7 @@ extension _Library on _Studio {
               tip: region.keys[i],
             ),
         ], gap: 3),
-        hint('Biome sketch   /   ${region.coast.join("   ·   ")}'),
+        hint('Coast   /   ${region.coast.join("   ·   ")}'),
         if (draft.caves)
           hint('Underground   /   ${region.caves.join("   ·   ")}'),
       ] else ...[
@@ -290,9 +288,9 @@ extension _Library on _Studio {
     return Row(
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
-        if (side > 0)
+        if (side > 0) ...[
           SizedBox(
-            width: side,
+            width: side-6,
             height: h,
             child: inset(
               island(scroll(inset(recentList, x: 4, y: 0), h - 20)),
@@ -300,20 +298,23 @@ extension _Library on _Studio {
               y: 6,
             ),
           ),
+          paneDivider('Projects',side,h,202,w-556,left:true),
+        ],
         Expanded(
           child: scroll(
             inset(
               stack([
                 if (side == 0) recentList,
-                if (w >= 930)
+                if (usable >= 698)
                   Row(
                     crossAxisAlignment: CrossAxisAlignment.start,
-                    spacing: 16,
+                    spacing: 4,
                     children: [
                       SizedBox(
-                        width: 270,
+                        width: templatesWidth-6,
                         child: island(scroll(templates, h - 20, id: 'foundations')),
                       ),
+                      paneDivider('Foundations',templatesWidth,h-20,230,usable-418,left:true),
                       Expanded(child: inset(preview, x: 6, y: 12)),
                     ],
                   )
@@ -417,7 +418,7 @@ extension _Library on _Studio {
       choose = null;
       message = '';
     });
-    final side = w >= 800 ? 306.0 : 0.0;
+    final side = w >= 800 ? paneWidth('Block state',306,278,w-460) : 0.0;
     final width = w - side;
     final count = math.max(1, ((width - 38) / 113).floor());
     final size = (width - 40 - (count - 1) * 6) / count;
@@ -460,7 +461,7 @@ extension _Library on _Studio {
         label('Inherits ${model.key}', wrap: true, muted: true),
       if (!model.cyclic &&
           !widget.atlas.blocks.contains(normalizeBlock(model.id)))
-        hint('No visible model in VolmitAtlas for this block.'),
+        hint('No visible preview model for this block.'),
       if (editState) ...[
         group('Block states'),
         if (props.isEmpty && state.isEmpty)
@@ -520,7 +521,7 @@ extension _Library on _Studio {
     const pageSize = 48;
     final top = bar([
       tool('Back', back),
-      heading('VolmitAtlas'),
+      heading(widget.atlas.sourceLabel),
       label('${matches.length} blocks', size: 12, muted: true),
       if (local.isNotEmpty)
         tool(
@@ -610,11 +611,13 @@ extension _Library on _Studio {
         Expanded(
           child: scroll(inset(results, x: 14, y: 10), h, id: 'blocks-$page'),
         ),
-        if (side > 0)
+        if (side > 0) ...[
+          paneDivider('Block state',side,h,278,w-460),
           SizedBox(
-            width: side,
+            width: side-6,
             child: inset(island(scroll(inset(selection), h - 20)), x: 6, y: 6),
           ),
+        ],
       ],
     );
   }

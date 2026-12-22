@@ -5,7 +5,15 @@ import 'dart:typed_data';
 import 'package:image/image.dart' as im;
 
 import 'atlas.dart';
+import 'materials.dart' show inlineStates;
 import 'preview.dart';
+
+part 'orbit.dart';
+part 'region_difference.dart';
+part 'slice.dart';
+part 'walk.dart';
+part 'voxel_ray.dart';
+part 'overhangs.dart';
 
 /// One chunk-aligned area. Runs start at the inclusive floor of each material,
 /// including air. A slice can therefore expose caves without re-running Iris.
@@ -16,6 +24,18 @@ class RegionVolume {
   // Objects only allocate occupied columns. Index zero is the empty column.
   final Map<int, int>? _modelColumns;
   final int? modelSpan;
+  final int? _modelX, _modelZ;
+  final SliceBox? _modelLimits;
+  int get startX => _modelX ?? x * 16;
+  int get startZ => _modelZ ?? z * 16;
+  late final SliceBox limits = _modelLimits ?? (
+    x: (startX, startX + width - 1),
+    y: (floor, floor + height - 1),
+    z: (startZ, startZ + width - 1),
+  );
+  SliceBox local(SliceBox box) => (
+    x: box.x.shift(-startX), y: box.y.shift(-floor), z: box.z.shift(-startZ),
+  );
   final Uint32List? _chunkColumns;
   final List<int>? diagnosticColors;
   late final int width = modelSpan ?? chunks * 16;
@@ -40,22 +60,24 @@ class RegionVolume {
     this.modelSpan,
     this._chunkColumns,
     this.diagnosticColors,
+    this._modelX, this._modelZ, this._modelLimits,
   ]);
 
   /// Reuse the generator's runs and chunk addressing. Only gaps between
   /// terrain layers count, so open sky and surface oceans stay invisible.
   late final RegionVolume cavities = _invert();
-  RegionVolume _invert() {
+  late final RegionVolume caveFluids = _invert(fluidsOnly: true);
+  RegionVolume _invert({bool fluidsOnly = false}) {
     final kinds = <int>[];
     for (final block in palette) {
       final name = block.split('[').first.split(':').last;
       kinds.add(isAir(block) ? 1 : switch (name) {
-        'water' || 'bubble_column' => 2,
+        _ when _waterKind(block) != 0 => 2,
         'lava' => 3,
         _ when name.endsWith('_leaves') || name.endsWith('_log') ||
             name.endsWith('_wood') || name.endsWith('_sapling') ||
             name.endsWith('_grass') || name.endsWith('_flower') ||
-            const {'grass', 'vine', 'snow', 'kelp', 'seagrass', 'fern',
+            const {'grass', 'vine', 'snow', 'fern', 'lily_pad', 'leaf_litter',
               'dandelion', 'poppy', 'moss_carpet', 'bamboo'}.contains(name) => -1,
         _ => 0,
       });
@@ -72,7 +94,7 @@ class RegionVolume {
       for (var j = start; j < end; j++) {
         final entry = _runs[j], kind = kinds[entry >>> 16];
         if (kind == 0) grounded = true;
-        final id = grounded && j < roof && kind > 0 ? kind : 0;
+        final id = grounded && j < roof && kind > (fluidsOnly ? 1 : 0) ? kind : 0;
         if (id == previous) continue;
         runs[length++] = (entry & 65535) | (id << 16);
         previous = id;
@@ -81,7 +103,7 @@ class RegionVolume {
     }
     return RegionVolume._(x,z,floor,height,chunks,
       const ['air','opening','water','lava'], Uint32List.sublistView(runs,0,length), offsets, _modelColumns,
-      modelSpan, _chunkColumns, const [0,0x83ebcf,0x489bff,0xff6935]);
+      modelSpan, _chunkColumns, const [0,0x83ebcf,0x489bff,0xff6935], _modelX, _modelZ, _modelLimits);
   }
 
   late final bool hasOpenings = _runs.any((entry) => entry >>> 16 != 0);
@@ -189,7 +211,28 @@ class RegionVolume {
     offsets.add(runs.length);
     return RegionVolume._(0, 0, floor, math.max(1, size.height), chunks,
         ids.keys.toList(), Uint32List.fromList(runs), Uint32List.fromList(offsets),
-        columns, span);
+        columns, span, null, null, -dx, -dz, (
+          x: (minX, minX + math.max<int>(1,size.width) - 1),
+          y: (floor, floor + math.max<int>(1,size.height) - 1),
+          z: (minZ, minZ + math.max<int>(1,size.depth) - 1),
+        ));
+  }
+
+  factory RegionVolume.chunk(Chunk chunk) {
+    final offsets=Uint32List(257),runs=<int>[];
+    final ids={for(final (i,block) in chunk.palette.indexed) block:i};
+    for(int i=0;i<256;i++){
+      offsets[i]=runs.length;
+      int last=-1;
+      for(int y=0;y<chunk.height;y++){
+        final id=ids[chunk.block(i,y)]!;
+        if(id!=last) runs.add(id<<16|y);
+        last=id;
+      }
+    }
+    offsets.last=runs.length;
+    return RegionVolume._(chunk.x,chunk.z,chunk.minY,chunk.height,1,chunk.palette,
+      Uint32List.fromList(runs),offsets,null,16);
   }
 
   factory RegionVolume.read(Uint8List bytes) {
@@ -395,8 +438,9 @@ class RegionCrop {
     double dy,
     double ratio, {
     bool pad = true,
+    int? modelScale,
   }) {
-    if (!enabled(zoom, ratio) || w <= 0 || h <= 0) return null;
+    if ((modelScale==null && !enabled(zoom, ratio)) || w<=0 || h<=0) return null;
     final fit = math.min(w / width, h / height);
     final unit = fit * zoom;
     final x = (dx + (w - fit * width) * zoom / 2);
@@ -410,11 +454,19 @@ class RegionCrop {
     // Extra border keeps short pans entirely on the current patch.
     final mx = (sx * .14).ceil(), my = (sy * .14).ceil();
     var scale = unit * ratio > 12 ? 32 : 16;
-    while (scale > 8 &&
-        (sx.ceil() + 2 * mx + 1) * (sy.ceil() + 2 * my + 1) * scale * scale >
+    if(modelScale!=null) {
+      if(unit*ratio<=modelScale) return null;
+      scale=1;
+      while(scale<128 && scale<unit*ratio) {
+        scale*=2;
+      }
+    }
+    while (scale > (modelScale==null ? 8 : 1) &&
+        math.min(width,sx.ceil() + 2 * mx + 1) * math.min(height,sy.ceil() + 2 * my + 1) * scale * scale >
             6500000) {
       scale ~/= 2;
     }
+    if(modelScale!=null && scale<=modelScale) return null;
     final l = pad ? math.max(0, left - mx) : left,
         t = pad ? math.max(0, top - my) : top;
     final r = pad ? math.min(width, right + mx) : right,
@@ -423,11 +475,80 @@ class RegionCrop {
   }
 }
 
+/// Keep the projected geometry and lighting stable between the overview and
+/// a high-density patch. Oversized models retain their normal PNG overview.
+class ModelScene {
+  final _Sprites _sprites;
+  final int turn;
+  final List<({int x,int y,int light,String block})> _faces=[];
+  late final int width,height;
+  ModelScene(Atlas atlas,Model model,this.turn):_sprites=_Sprites(atlas) {
+    final frame=model.project(turn);
+    width=frame.width;
+    height=frame.height;
+    final peaks=<(int,int),int>{};
+    for(final v in model.voxels) {
+      if(isAir(v.block)) continue;
+      final key=(v.x,v.z);
+      if((peaks[key]??v.y)<=v.y) peaks[key]=v.y;
+    }
+    for(final p in frame.points) {
+      final v=p.voxel;
+      if(isAir(v.block)) continue;
+      // Sample the canopy in the light direction. Nearby elevated blocks
+      // cast a stronger shadow than distant foliage.
+      int shadow=0;
+      for(int d=0;d<=5;d++) {
+        final y=peaks[(v.x-d,v.z-(d>>1))];
+        if(y!=null && y>v.y+d) shadow+=d==0 ? 27 : 10;
+      }
+      _faces.add((x:p.u-frame.left,y:p.v-frame.top,light:256-shadow,block:v.block));
+    }
+  }
+
+  int overviewScale(int pixels) =>
+      (pixels~/math.max(width,height)).clamp(0,16);
+
+  Iterable<void> _paint(Pixels pixels,RegionCrop crop) sync* {
+    final edge=4*crop.scale;
+    final clock=Stopwatch()..start();
+    for(final face in _faces) {
+      if(clock.elapsedMilliseconds>=8) {
+        yield null;
+        clock.reset();
+      }
+      if(face.x+2<=crop.left || face.x-2>=crop.right ||
+          face.y+2<=crop.top || face.y-2>=crop.bottom) {
+        continue;
+      }
+      pixels.blit(_sprites.tile(face.block,turn,edge),edge,
+        (face.x-2-crop.left)*crop.scale,(face.y-2-crop.top)*crop.scale,light:face.light);
+    }
+  }
+
+  Pixels overview(int scale) {
+    final pixels=Pixels(width*scale,height*scale);
+    for(final _ in _paint(pixels,RegionCrop(0,0,width,height,scale))) {}
+    return pixels;
+  }
+
+  Future<Pixels?> detail(RegionCrop crop,bool Function() current) async {
+    if(!current()) return null;
+    final result=Pixels(crop.width*crop.scale,crop.height*crop.scale);
+    for(final _ in _paint(result,crop)) {
+      await Future<void>.delayed(Duration.zero);
+      if(!current()) return null;
+    }
+    return result;
+  }
+}
+
 class RegionRenderer {
   final RegionVolume area;
   final Atlas _atlas;
   final _colors = <String, int>{};
   late final _base = Uint32List(area.palette.length);
+  late final _coverage=Uint16List(area.palette.length);
   late final _cursor = Uint32List.fromList(area._offsets);
   late final _visible = Uint32List(area.width * area.width);
   late final _levels = Int32List(area.width * area.width);
@@ -436,6 +557,7 @@ class RegionRenderer {
 
   late final _sprites = _Sprites(_atlas);
   late final int _origin = _extent();
+  int get surfaceY => area.floor + math.min(area.height-1, _origin-2);
   int _extent() {
     int peak = 0;
     for (int i = 1; i < area._offsets.length; i++) {
@@ -450,13 +572,15 @@ class RegionRenderer {
     if (_base[id] != 0) return _base[id];
     if (area.diagnosticColors case final colors?) {
       final rgb = colors[id];
+      _coverage[id] = 256;
       return _base[id] = 0xff000000 | (rgb >> 16) | (rgb & 0xff00) | ((rgb & 255) << 16);
     }
-    final name = area.palette[id].split('[').first.split(':').last;
-    return _base[id] = _colors.putIfAbsent(name, () {
+    final block = area.palette[id];
+    final name = block.split('[').first.split(':').last;
+    return _base[id] = _colors.putIfAbsent(block, () {
       int r = 0, g = 0, b = 0, count = 0;
       if (_atlas.blocks.contains(name)) {
-        final tile = _atlas.render(name);
+        final tile = Model.blockSprite(_atlas, block, 0);
         for (final p in tile) {
           // Prefer the lit top. Very low models such as lily pads sit
           // entirely below the midpoint, so sample their visible pixels too.
@@ -469,9 +593,11 @@ class RegionRenderer {
         }
       }
       if (count == 0) {
+        _coverage[id]=256;
         final rgb = Model.materialColor(name);
         return 0xff000000 | (rgb >> 16) | (rgb & 0xff00) | ((rgb & 255) << 16);
       }
+      _coverage[id]=(count~/6).clamp(0,256);
       return 0xff000000 |
           (r ~/ count) |
           ((g ~/ count) << 8) |
@@ -485,15 +611,16 @@ class RegionRenderer {
       ((((c & 0xff00) * light) >>> 8) & 0xff00);
 
   /// One pixel per block. Vertical sections keep positive Y at the top.
-  Pixels section(String axis,int coordinate) {
+  Pixels section(String axis,int coordinate,{SliceBox? bounds}) {
+    final box = area.local(bounds ?? area.limits);
     final width=area.width;
     final runs=area._runs, offsets=area._offsets, air=area._air;
     final result=Pixels(width,axis=='Y' ? width : area.height);
     if(axis=='Y'){
       final y=coordinate-area.floor;
       RangeError.checkValueInInterval(y,0,area.height-1);
-      for(int z=0;z<width;z++){
-        for(int x=0;x<width;x++){
+      for(int z=box.z.$1;z<=box.z.$2;z++){
+        for(int x=box.x.$1;x<=box.x.$2;x++){
           final id=runs[area._run(area._column(x,z),y)]>>>16;
           if(air[id]==0) result.rgba[z*width+x]=_color(id);
         }
@@ -501,16 +628,17 @@ class RegionRenderer {
       return result;
     }
     final across=axis=='X';
-    final at=coordinate-(across ? area.x : area.z)*16;
+    final at=coordinate-(across ? area.startX : area.startZ);
     RangeError.checkValueInInterval(at,0,width-1);
-    for(int i=0;i<width;i++){
+    final range=across ? box.z : box.x;
+    for(int i=range.$1;i<=range.$2;i++){
       final column=across ? area._column(at,i) : area._column(i,at);
       var end=area.height;
       for(int k=offsets[column+1]-1;k>=offsets[column];k--){
         final entry=runs[k], start=entry&65535, id=entry>>>16;
         if(air[id]==0) {
           final color=_color(id);
-          for(int y=start;y<end;y++){
+          for(int y=math.max(start,box.y.$1);y<end && y<=box.y.$2;y++){
             result.rgba[(area.height-y-1)*width+i]=color;
           }
         }
@@ -520,24 +648,43 @@ class RegionRenderer {
     return result;
   }
 
-  Pixels render({int? cut, int turn = 0, int stride = 1}) {
+  // In a distant view a flower occupies only a fraction of its cell.
+  // Keep the underlying surface visible through the missing texels.
+  int _surfaceColor(int index,int y) {
+    final runs=area._runs;
+    final id=runs[index]>>>16;
+    final front=_color(id);
+    final alpha=_coverage[id];
+    if(alpha>=256 || y==0 || (runs[index]&65535)!=y || index==0) return front;
+    final under=runs[index-1]>>>16;
+    if(area._air[under]!=0) return front;
+    return _shade(front,alpha)+(_shade(_color(under),256-alpha)&0xffffff);
+  }
+
+  int _lowest = 0;
+  Pixels render({int? cut, int turn = 0, int stride = 1, SliceBox? bounds}) {
+    final box = area.local((bounds ?? area.limits).withCut('Y',cut));
+    _lowest = box.y.$1;
     if (stride != 1 && stride != 2) throw ArgumentError.value(stride);
     final n = area.width ~/ stride;
-    final limit = cut == null
-        ? area.height - 1
-        : (cut - area.floor).clamp(0, area.height - 1);
+    final limit = box.y.$2;
     final runs = area._runs, starts = area._offsets, air = area._air;
     final heights = _levels, visible = _visible, cursor = _cursor;
     final end = area.width - 1;
     for (int x = 0; x < n; x++) {
       for (int z = 0; z < n; z++) {
         final u = x * stride, v = z * stride;
-        final column = switch (turn & 3) {
-          1 => area._column(v, end - u),
-          2 => area._column(end - u, end - v),
-          3 => area._column(end - v, u),
-          _ => area._column(u, v),
+        final (bx,bz) = switch (turn & 3) {
+          1 => (v, end - u),
+          2 => (end - u, end - v),
+          3 => (end - v, u),
+          _ => (u, v),
         };
+        if (!box.x.contains(bx) || !box.z.contains(bz)) {
+          heights[x*n+z] = -1;
+          continue;
+        }
+        final column = area._column(bx,bz);
         final bottom = starts[column], stop = starts[column + 1];
         int index = cursor[column];
         while (index > bottom && (runs[index] & 65535) > limit) {
@@ -554,7 +701,7 @@ class RegionRenderer {
           index--;
         }
         final i = x * n + z;
-        heights[i] = y;
+        heights[i] = y < _lowest ? -1 : y;
         visible[i] = index;
       }
     }
@@ -578,10 +725,10 @@ class RegionRenderer {
             (x > 0 ? heights[i - n] - y : 0).clamp(0, 4) +
             (z > 0 ? heights[i - 1] - y : 0).clamp(0, 4);
         int index = visible[i];
-        final color = _color(runs[index] >>> 16);
+        final color = y == _lowest ? _color(runs[index]>>>16) : _surfaceColor(index,y);
         final light = 254 - shadow * 12 - ((x * 13 ^ z * 37) & 7);
         pixels[offset] = pixels[offset + 1] = _shade(color, light);
-        final depth = math.min(a, b);
+        final depth = math.max(_lowest-1,math.min(a, b));
         for (
           int level = y, pos = offset + width;
           level > depth;
@@ -599,7 +746,7 @@ class RegionRenderer {
             if (level > b) pixels[pos + 1] = _shade(color, 156);
             continue;
           }
-          final side = _color(id);
+          final side = level==y ? color : _color(id);
           if (level > a) pixels[pos] = _shade(side, 196);
           if (level > b) pixels[pos + 1] = _shade(side, 152);
         }
@@ -617,7 +764,7 @@ class RegionRenderer {
     for (int d = math.min(x, z); d > 0; d--) {
       i -= n + 1;
       y -= stride;
-      if (y < 0) break;
+      if (y < _lowest) break;
       if (_levels[i] < y) continue;
       int run = _visible[i];
       while ((runs[run] & 65535) > y) {
@@ -662,7 +809,11 @@ class RegionRenderer {
     final runs = area._runs, air = area._air;
     final tiles = List<Uint32List?>.filled(area.palette.length, null);
     final open = Uint8List.fromList(air);
-    final water = Uint8List(area.palette.length);
+    // Waterlogged cells close a fluid boundary like water, but still have
+    // geometry to paint. Only pure liquid can be skipped as an interior run.
+    final water = Uint8List.fromList([
+      for (final block in area.palette) _waterKind(block),
+    ]);
     final terraces = <int, List<Uint32List>>{};
     final clock = Stopwatch()..start();
     // A close-up can use only a handful of a region's hundreds of states.
@@ -678,7 +829,6 @@ class RegionRenderer {
         open[id] = 1;
       }
       final material = name.split('[').first.split(':').last;
-      if (material == 'water') water[id] = 1;
       if (material == 'grass_block' && !name.contains('snowy=true')) {
         terraces[id] = _sprites.grassFaces(tile, scale);
       }
@@ -688,7 +838,7 @@ class RegionRenderer {
     // actual neighbour below flowers and leaves, even under a tree canopy.
     // A cliff, cut edge or bare dirt block retains its own texture.
     bool grassBelow(int i, int y) {
-      if (y < 0 || _levels[i] < y) return false;
+      if (y < _lowest || _levels[i] < y) return false;
       int run = _visible[i];
       while ((runs[run] & 65535) > y) {
         run--;
@@ -715,7 +865,7 @@ class RegionRenderer {
       for (int z = firstZ; z < endZ; z++) {
         final i = x * n + z;
         final row = (_origin - bounds.top) * scale + ((x + z - 1) * scale ~/ 2);
-        final low = math.max(0, (row - height) ~/ scale);
+        final low = math.max(_lowest, (row - height) ~/ scale);
         int level = math.min(_levels[i], row ~/ scale + 2);
         if (level < low) continue;
         final south = z + 1 < n ? _levels[i + 1] : -1;
@@ -735,7 +885,7 @@ class RegionRenderer {
             continue;
           }
           prepare(id);
-          if (!top && level <= south && level <= east) {
+          if (!top && water[id] != 2 && level <= south && level <= east) {
             while ((runs[a] & 65535) > level) {
               a--;
             }
@@ -756,7 +906,9 @@ class RegionRenderer {
             }
           }
           layers[count++] = (id << 16) | level;
-          top = open[id] != 0 && (water[id] == 0 || level == (entry & 65535));
+          top = open[id] != 0 && (water[id] == 0 ||
+              level == (entry & 65535) && level > 0 &&
+                  water[runs[index - 1] >>> 16] == 0);
           level--;
         }
         final left = (n + 1 + x - z - bounds.left) * scale;
@@ -775,6 +927,14 @@ class RegionRenderer {
     }
     return result;
   }
+}
+
+int _waterKind(String block) {
+  final id = block.split('[').first.split(':').last;
+  if (id == 'water' || id == 'bubble_column') return 1;
+  final state = block.contains('waterlogged=true') ? 'true' :
+      block.contains('waterlogged=false') ? 'false' : null;
+  return Atlas.containsWater(id, state) ? 2 : 0;
 }
 
 /// Atlas faces are oriented and scaled once per material and zoom tier.
@@ -805,14 +965,21 @@ class _Sprites {
     return faces;
   }
 
+  int _bytes = 0;
   Uint32List tile(String block, int turn, int edge) =>
       _cache.putIfAbsent((block, turn & 3, edge), () {
-        final sprite = Model.blockSprite(atlas, block, turn, fallback: true);
+        _bytes += edge*edge*4;
+        if(_bytes>32000000) {
+          _cache.clear();
+          _bytes=edge*edge*4;
+        }
+        final density = (edge ~/ 64).clamp(1,8);
+        final sprite = Model.blockSprite(atlas, block, turn, fallback: true,density:density);
         final pixels = Uint32List(edge * edge);
-        final size = sprite.width == 68 ? 64 : sprite.width;
+        final size = sprite.width == 68*density ? 64*density : sprite.width;
         final margin = (sprite.width - size) ~/ 2;
         final material = block.split('[').first.split(':').last;
-        final fluid = edge <= 8 && material == 'water';
+        final fluid = edge <= 8 && _waterKind(block) != 0;
         final leaves =
             material.endsWith('_leaves') && size > edge && size % edge == 0;
         for (var i = 0; i < pixels.length; i++) {
@@ -877,15 +1044,17 @@ class _Sprites {
 }
 
 extension on Pixels {
-  void blit(Uint32List sprite, int edge, int left, int top) {
+  void blit(Uint32List sprite, int edge, int left, int top,{int light=256}) {
     final x0 = math.max(0, -left), x1 = math.min(edge, width - left);
     final y0 = math.max(0, -top), y1 = math.min(edge, height - top);
     for (int y = y0; y < y1; y++) {
       int pos = (top + y) * width + left + x0;
       int i = y * edge + x0;
       for (int x = x0; x < x1; x++, i++, pos++) {
-        final pixel = sprite[i], alpha = pixel >>> 24;
+        final sample = sprite[i], alpha = sample >>> 24;
         if (alpha == 0) continue;
+        final pixel=light==256 ? sample :
+            (RegionRenderer._shade(sample,light)&0xffffff) | (alpha<<24);
         final back = rgba[pos];
         if (alpha == 255 || back == 0) {
           rgba[pos] = pixel;
@@ -911,8 +1080,9 @@ class ChunkRenderer {
   final _Sprites _sprites;
   ChunkRenderer(this.chunk, Atlas atlas) : _sprites = _Sprites(atlas);
 
-  Pixels render({int? cut, int turn = 0, int scale = 16}) {
-    final levels = List.generate(256, (i) => chunk.surface(i, cut));
+  Pixels render({int? cut, int turn = 0, int scale = 16, SliceBox? bounds}) {
+    final box = (bounds ?? chunk.limits).withCut('Y',cut);
+    final levels = List.generate(256, (i) => chunk.surface(i, box.y.$2));
     final peak = levels.reduce(math.max);
     final base = math.max(0, levels.reduce(math.min) - 3);
     final span = math.max(16, peak - base);
@@ -928,7 +1098,8 @@ class ChunkRenderer {
           3 => (15 - z) * 16 + x,
           _ => x * 16 + z,
         };
-        for (int y = base; y <= levels[i]; y++) {
+        if (!box.x.contains(chunk.x*16+i~/16) || !box.z.contains(chunk.z*16+i%16)) continue;
+        for (int y = math.max(base,box.y.$1-chunk.minY); y <= levels[i]; y++) {
           final block = chunk.block(i, y);
           if (isAir(block)) continue;
           frame.blit(

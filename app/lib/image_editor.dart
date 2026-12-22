@@ -301,16 +301,8 @@ extension _ImageEditor on _Studio {
         width / source.width,
         math.min(440.0, h * .57) / source.height,
       );
-      final w = source.width * factor, hh = source.height * factor;
-      return Center(
-        child: Surface(
-          source.bytes,
-          w,
-          hh,
-          'Source pixels',
-          pick: (x, y) => read((x / factor).floor(), (y / factor).floor()),
-        ).widget(),
-      );
+      return TerrainFrame.png(source.bytes,source.height*factor,'Source pixels',raw,
+        pick:(u,v)=>read((u*source.width).floor(),(v*source.height).floor())).widget();
     }
 
     Widget resultArea(double width) {
@@ -438,12 +430,8 @@ extension _ImageEditor on _Studio {
             hint(
               'Normalized source before masks and overlays   ·   ${ui.sample!.min.toStringAsFixed(4)} – ${ui.sample!.max.toStringAsFixed(4)}',
             ),
-            Image.memory(
-              ui.sampleImage!,
-              alt: 'Iris normalized source',
-              height: math.min(360, h * .42),
-              fillWidth: true,
-            ),
+            TerrainFrame.png(ui.sampleImage!,math.min(360, h * .42),
+              'Iris normalized source',path).widget(),
           ],
           if (ui.readout.isEmpty)
             hint(
@@ -501,7 +489,7 @@ extension _ImageEditor on _Studio {
       min: min,
       max: max,
     );
-    Widget toggle(String key, [bool fallback = false]) => Checkbox(
+    Widget toggle(String key, [bool fallback = false]) => _switch(
       label: words(key),
       value: (doc[key] ?? fallback) == true,
       onChanged: (v) => update(key, v),
@@ -614,7 +602,7 @@ extension _ImageEditor on _Studio {
         'DEG_270',
       ], (v) => mutate((d) => d['rotation'] = v)),
       for (final k in ['mirrorX', 'mirrorZ'])
-        Checkbox(
+        _switch(
           label: words(k),
           value: doc[k] == true,
           onChanged: (v) => mutate((d) => d[k] = v),
@@ -951,7 +939,7 @@ extension _ImageEditor on _Studio {
                   'ADD',
                   'SUBTRACT',
                 ], (s) => layer(i, 'operation', s)),
-                Checkbox(
+                _switch(
                   label: 'Invert mask',
                   value: mask['inverted'] == true,
                   onChanged: (v) => layer(i, 'inverted', v),

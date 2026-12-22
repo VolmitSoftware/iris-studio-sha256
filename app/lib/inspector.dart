@@ -69,14 +69,34 @@ extension _Inspector on _Studio {
     double width = 326,
     String? id,
     double minScene = 320,
+    Widget? tabs,
+    bool keepScene = false,
   }) {
-    final side = math.min(width, w * .49);
     final key = id ?? '$view-$path';
-    if (w < minScene + side || side < 278) {
+    final maxSide = w - minScene;
+    final side = paneWidth('Design controls',math.min(width,w*.49),302,maxSide);
+    final controls=inspector;
+    if (previewDetached && !keepScene) {
+      return stack([
+        if (tab == 'Tool') ...[previewTools(w, tabs: tabs), rule()],
+        scroll(inset(controls), math.max(1, h - (tab == 'Tool' ? _editorRow : 0)),
+            id: 'inspector-$key'),
+      ], gap: 0);
+    }
+    Widget viewer(double sceneWidth,double height){
+      if(tab!='Tool') return scroll(scene,height,id:'scene-$key');
+      return stack([
+        previewTools(sceneWidth,tabs:tabs),
+        rule(),
+        scroll(scene,math.max(1,height-_editorRow),id:'scene-$key'),
+      ],gap:0);
+    }
+    if (maxSide < 302) {
       return scroll(
         stack([
+          if(tab=='Tool') ...[previewTools(w,tabs:tabs),rule()],
           scene,
-          Container(color: paint.panel, child: inset(inspector, x: 10, y: 10)),
+          Container(color: paint.panel, child: inset(controls, x: 10, y: 10)),
         ], gap: 0),
         h,
         id: 'narrow-$key',
@@ -85,14 +105,14 @@ extension _Inspector on _Studio {
     return Row(
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
-        Expanded(child: scroll(scene, h, id: 'scene-$key')),
-        Container(color: paint.divider, width: 1, height: h),
+        Expanded(child:viewer(w-side,h)),
+        paneDivider('Design controls',side,h,302,maxSide),
         Container(
           color: paint.panel,
-          width: side,
+          width: side-6,
           height: h,
           child: scroll(
-            inset(inspector, x: 12, y: 10),
+            inset(controls, x: 12, y: 10),
             h,
             id: 'inspector-$key',
           ),
@@ -114,7 +134,6 @@ extension _Inspector on _Studio {
       pane = 'Design';
       mobileMenu = false;
       viewError = message = filter = selectedKey = '';
-      replay?.cancel();
       if (galleryPath != file) {
         models = [];
         galleryPath = '';
@@ -141,9 +160,9 @@ extension _Inspector on _Studio {
     }
 
     return stack([
-      rule(),
-      Row(
-        spacing: 3,
+      Container(height:_editorHeader,padding:const EdgeInsets.symmetric(horizontal:8,vertical:5),
+        child:Row(
+        spacing: 4,
         children: [
           Expanded(
             child: searchBox(
@@ -154,18 +173,23 @@ extension _Inspector on _Studio {
           ),
           tool('New in $view', create, icon: ArcaneIcon.plus),
         ],
-      ),
+      )),
+      rule(),
       if (files.isNotEmpty)
         ListView.builder(
           key: ValueKey('files-$view-$query'),
-          height: math.max(1, h - 76),
+          height: math.max(1, h - 66),
           itemCount: files.length,
           itemExtent: 28,
           itemBuilder: (_, i) {
             final file = files[i];
-            return rowItem(
+            return inset(rowItem(
               file,
-              () => selectToolFile(file),
+              () {
+                if(dialogName=='Select resource') closePanel();
+                if(view=='Cave explorer') caveUI.region=false;
+                selectToolFile(file);
+              },
               active: path == file,
               text:
                   view == 'Entities and loot' ||
@@ -177,12 +201,12 @@ extension _Inspector on _Studio {
                   : loadKey(file),
               leading: fileIcon(file),
               tip: file,
-            );
+            ),x:6,y:0);
           },
         )
       else
         SizedBox(
-          height: math.max(1, h - 76),
+          height: math.max(1, h - 66),
           child: inset(
             hint(query.isEmpty ? 'Create a resource with +.' : 'No matches.'),
           ),
@@ -196,45 +220,29 @@ extension _Inspector on _Studio {
         x: 7,
         y: 2,
       ),
-    ], gap: 4);
+    ], gap: 0);
   }
 
-  Widget toolPicker(double w) => Container(
-    color: paint.panel,
-    height: 37,
-    padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
-    child: Row(
-      spacing: 4,
-      children: [
-        art(_views.firstWhere((v) => v.name == view).icon),
-        Expanded(
-          child: _Press(
-            'Choose $view resource',
-            () =>
-                selectAsset('Select resource', toolFiles, path, selectToolFile),
-            fill: true,
-            child: Row(
-              spacing: 5,
-              children: [
-                Expanded(child: label(loadKey(path), bold: true)),
-                ArcaneIcon.chevronDown(size: IconSize.xs),
-              ],
-            ),
-          ),
-        ),
-        if (previewInHeader) ...[
-          previewConnection(compact: w < 630, maps: view == 'Hydrology'),
-          if (w >= 600) divider(),
-        ],
-        if (w >= 600)
-          tool('References', () => openResource(path, section: 'References')),
-        tool('Settings', () => openResource(path)),
-        tool(
-          'Manage resource',
-          () => manageResource(false),
-          icon: ArcaneIcon.ellipsis,
-        ),
-      ],
-    ),
+  Widget previewTools(double w,{Widget? tabs}) => Container(
+    height:_editorHeader,
+    color:paint.editor,
+    padding:const EdgeInsets.symmetric(horizontal:8,vertical:5),
+    child:Row(spacing:4,children:[
+      if(!toolListVisible)
+        tool('Choose $view resource',()=>panel('Select resource',(w,h)=>toolBrowser(w,h)),
+          icon:ArcaneIcon.files,tip:'Browse $view'),
+      if(tabs==null) ...[
+        fileIcon(path),
+        Expanded(child:Tooltip(message:path,child:label(loadKey(path),bold:true,size:12))),
+      ] else Expanded(child:tabs),
+      if(previewInHeader && w>340) previewConnection(compact:true,maps:view=='Hydrology'),
+      if(w>355) tool('References',()=>openResource(path,section:'References'),icon:ArcaneIcon.fileSearch),
+      tool('Settings',()=>openResource(path),icon:ArcaneIcon.fileCog,tip:'Edit resource settings'),
+      tool('Manage resource',()=>manageResource(false),icon:ArcaneIcon.ellipsis),
+      divider(),
+      if(previewDetached)
+        tool('Dock Preview',()=>dock(previewKey),icon:ArcaneIcon.panelRight)
+      else detachTool('Preview'),
+    ]),
   );
 }

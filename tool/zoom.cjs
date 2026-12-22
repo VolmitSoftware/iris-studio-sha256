@@ -17,7 +17,7 @@ async function check(browser, density) {
   const waitForDetail = () => page.waitForFunction(() =>
     base.nextElementSibling?.width > 0 && base.style.clipPath);
   await page.goto(pathToFileURL(resolve('build/preview/index.html')).href);
-  await page.waitForFunction(() => document.querySelector('canvas')?.width === 1028);
+  await page.waitForFunction(() => document.querySelector('canvas')?.width === 1024);
   await canvas.evaluate(c => {
     window.base = c;
     window.paints = [0,0];
@@ -30,15 +30,15 @@ async function check(browser, density) {
   const box = await canvas.boundingBox();
   // Chromium converts synthetic wheel deltas from physical to CSS pixels.
   const wheel = delta => page.mouse.wheel(0, delta * density);
-  const x = box.x + box.width*.489, y = box.y + box.height*.192;
+  const x = box.x + box.width*.489, y = box.y + box.height*.40;
   await page.mouse.move(x,y);
-  await wheel(-870);
+  await wheel(-1120);
   await waitForDetail();
-  await page.waitForFunction(()=>base.width === 4112);
+  assert.equal(await canvas.evaluate(c=>c.width),1024);
   const stats = await page.evaluate(() => {
     const patch = window.patch = base.nextElementSibling;
     const pixels = patch.getContext('2d').getImageData(0,0,patch.width,patch.height);
-    const fit = Math.min(base.clientWidth / 1028,base.clientHeight / 792);
+    const fit = Math.min(base.clientWidth / base.width,base.clientHeight / base.height);
     const zoom = new DOMMatrix(base.style.transform).a;
     const scale = patch.width * fit * zoom / patch.getBoundingClientRect().width;
     return [Math.round(scale),new Set(new Uint32Array(pixels.data.buffer)).size,paints];
@@ -51,37 +51,42 @@ async function check(browser, density) {
   assert.deepEqual(await page.evaluate(()=>paints), stats[2], 'short pans reuse both images');
   await wheel(-1000);
   await page.waitForFunction(()=>patch.style.imageRendering==='pixelated' &&
-    patch.width * Math.min(base.clientWidth / 1028,base.clientHeight / 792) *
+    patch.width * Math.min(base.clientWidth / base.width,base.clientHeight / base.height) *
     new DOMMatrix(base.style.transform).a / patch.getBoundingClientRect().width > 31.9);
   if (density === 1) await page.screenshot({path:'build/zoom-redwood.png'});
-  await slider.fill('60');
-  await slider.fill('18');
-  await slider.fill('75');
+  const ruler=await slider.boundingBox();
+  const min=Number(await slider.getAttribute('aria-valuemin')),max=Number(await slider.getAttribute('aria-valuemax'));
+  for(const value of [60,18,75]){
+    const y=ruler.y+12+(max-value)*(ruler.height-24)/(max-min);
+    await page.mouse.click(ruler.x+10,y);
+  }
   await page.waitForFunction(()=>!base.style.clipPath);
   await waitForDetail();
   assert.match(await canvas.evaluate(c=>c.parentNode.getAttribute('aria-label')), /Y 75$/);
-  await click('Rotate sample');
+  await page.mouse.move(x,y);
+  await page.mouse.down({button:'right'});
+  await page.mouse.move(x+6,y-3);
+  await page.mouse.up({button:'right'});
   await page.waitForFunction(()=>!base.style.clipPath);
   await waitForDetail();
   await page.mouse.move(x,y);
-  await wheel(1000);
+  await wheel(1170);
   await page.waitForFunction(()=>new DOMMatrix(base.style.transform).a < 4);
   if (density === 2) {
     // Retina still needs the extra detail at 3.68x.
     await waitForDetail();
     await wheel(300);
   }
-  await page.waitForFunction(()=>!base.style.clipPath);
   await click('Fit view');
-  await page.waitForFunction(()=>!base.nextElementSibling && base.style.transform.endsWith('scale(1)'));
+  await page.waitForFunction(()=>base.style.transform.endsWith('scale(1)'));
   assert(await canvas.evaluate(c=>c===base));
   await click('Location 1');
-  await page.waitForFunction(()=>document.querySelector('canvas')?.width===544);
+  await page.waitForFunction(()=>document.querySelector('canvas')?.width===640);
   await page.mouse.move(x,box.y+box.height/2);
   await wheel(-1000);
   await page.waitForFunction(()=>{
     const c = document.querySelector('canvas');
-    return c.width===1088 && c.style.imageRendering==='pixelated' && !c.nextElementSibling;
+    return c.width===640 && c.style.imageRendering==='pixelated' && c.nextElementSibling?.width>0 && c.style.clipPath;
   });
   assert.deepEqual(errors,[]);
   await page.close();

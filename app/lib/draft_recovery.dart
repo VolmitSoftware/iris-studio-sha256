@@ -104,17 +104,20 @@ extension _DraftRecovery on _Studio {
   }
 
   void _leaveProject() => setState(() {
+    saveWorkspace();
+    host.agent?.stop();
+    dockAll();
+    stopLive();
     cancelGeneration();
     stopSharing();
     host.closeStudio();
-    windowPack = null;
+    host.releaseInputs();
     session = null;
     serverCopy = null;
     history = null;
     world = null;
     draft = null;
-    replay?.cancel();
-    mobileMenu = sideViews = dirty = false;
+    mobileMenu = dirty = false;
     message = drawer = dialogName = '';
     draftFailure = null;
     dialog = null;

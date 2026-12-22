@@ -18,7 +18,7 @@ async function main(){
     await input.press('Enter');
   };
   try{
-    await page.goto(pathToFileURL(resolve('build/hosting/index.html')).href);
+    await page.goto(pathToFileURL(resolve(process.env.IRIS_WEB_ROOT || 'build/hosting','index.html')).href);
     await click('Create dimension');
     await fill('Dimension name','Amber Hills');
     await click('Foundation');
@@ -38,13 +38,30 @@ async function main(){
     await fill('Biome key','pines');
     await click('Choose Underground');
     await click('Crystal vaults');
+    await page.getByText(/512 × 512.*Offline sketch/).first().waitFor();
     await page.screenshot({path:'build/biome-creation.png'});
     await click('Create biome');
     await submit('Terrain 1 max','108');
     await click('Add ground cover');
     await click('Mushrooms');
     await submit('Cover 1 chance','0.03');
-    await click('Rotate sketch');
+    await page.getByText(/512 × 512.*Offline sketch/).first().waitFor();
+    const pane = page.getByRole('img',{name:'Preview of biomes/pines.json'});
+    const ruler = page.getByRole('slider',{name:'Region slice'});
+    const pixels = () => pane.locator('canvas').first().evaluate(c=>c.toDataURL());
+    const frame = await pixels();
+    const box = await pane.boundingBox();
+    await page.mouse.move(box.x+box.width/2,box.y+box.height/2);
+    await page.mouse.down({button:'right'});
+    await page.mouse.move(box.x+box.width/2+75,box.y+12,{steps:12});
+    await page.mouse.up({button:'right'});
+    await page.waitForTimeout(280);
+    assert.notEqual(await pixels(),frame);
+    await page.screenshot({path:'build/biome-underside.png'});
+    await ruler.press('ArrowDown');
+    await page.waitForTimeout(160);
+    assert.equal(await ruler.getAttribute('aria-valuenow'),'318');
+    await click('Fit preview');
     await page.screenshot({path:'build/biome-landscape.png'});
     await click('regions/north.json');
     await submit('landBiomes 2 weight','4');
@@ -66,6 +83,7 @@ async function main(){
     const read=path=>JSON.parse(execFileSync('unzip',['-p','build/amber-hills.zip','amber-hills/'+path+'.json'],{encoding:'utf8'}));
     const dim=read('dimensions/amber-hills');
     assert.equal(dim.regionZoom,1.4);
+    assert.equal(dim.focus,undefined);
     assert.deepEqual(dim.regions,['starter','wild/orchards','wild/redwoods','wild/marsh','wild/summits','wild/rainforest',{region:'north',weight:2}]);
     assert.deepEqual(read('regions/north').landBiomes,['starter','amber',{biome:'pines',weight:4}]);
     assert.equal(read('regions/north').hydrologyPolicy.rainfall,.4);

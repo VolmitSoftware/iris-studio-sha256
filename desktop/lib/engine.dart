@@ -20,7 +20,8 @@ class Engine implements StandaloneNoiseWorker, MapWorker {
   final PreviewInputs? _shared;
   late final inputs = _shared ?? PreviewInputs();
   Engine(this.home, {PreviewInputs? sharedInputs}) : _shared = sharedInputs;
-  bool get installed => File('$home/runtime/bin/java').existsSync();
+  File? textureArchive;
+  bool get installed => File(_javaPath(home)).existsSync();
   _Session? _session;
   _Session? _window;
   int _windowId = 0;
@@ -51,6 +52,7 @@ class Engine implements StandaloneNoiseWorker, MapWorker {
       seed,
       window: options,
       inputs: inputs,
+      textureArchive: textureArchive,
     );
     try {
       await window.openWindow().timeout(const Duration(minutes: 5));
@@ -383,6 +385,10 @@ class Engine implements StandaloneNoiseWorker, MapWorker {
   }
 }
 
+// javaw keeps Windows from opening a console next to the editor.
+String _javaPath(String home) =>
+    '$home/runtime/bin/${Platform.isWindows ? 'javaw.exe' : 'java'}';
+
 // A Flutter hot reload cannot replace the jar in the signed application.
 // In a local macOS debug build, load the workspace bridge ahead of the
 // bundled one. Installed and release builds use only their own libraries.
@@ -425,6 +431,7 @@ class _Session {
   ({String command, WorldMap frame})? partial;
   bool _unchanged = false;
   final StudioWindow? window;
+  final File? textureArchive;
   final ExportRequest? export;
   final PreviewInputs? inputs;
   final FieldInputs? field;
@@ -440,6 +447,7 @@ class _Session {
     this.window,
     this.inputs,
     this.field,
+    this.textureArchive,
     this.export,
   });
 
@@ -629,11 +637,13 @@ class _Session {
             ? 'Building object variants'
             : 'Starting Iris',
       );
-      final java = _java = await Process.start('$home/runtime/bin/java', [
+      final java = _java = await Process.start(_javaPath(home), [
         '--add-modules',
         'jdk.incubator.vector',
         '--enable-native-access=ALL-UNNAMED',
         '-Djava.awt.headless=${window == null}',
+        if (window != null && textureArchive != null)
+          '-Diris.studio.textures=${textureArchive!.absolute.path}',
         if (window != null && Platform.isMacOS) '-Xdock:name=Iris Studio',
         if (Platform.isMacOS && Directory('$home/native').existsSync()) ...[
           '-Djava.library.path=$home/native',

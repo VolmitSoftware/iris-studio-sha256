@@ -139,7 +139,13 @@ class PaletteSample {
   final model = Model();
   final Map<String, int> counts = {};
   final unresolved = <String>{};
-  PaletteSample(Pack pack, List layers, int seed, {int? isolate}) {
+  PaletteSample(
+    Pack pack,
+    List layers,
+    int seed, {
+    int? isolate,
+    int Function(int, int)? relief,
+  }) {
     final prepared = <({int min, int max, List<(int, String)> blocks})>[];
     for (final (i, entry) in layers.indexed) {
       if (isolate != null && isolate != i) continue;
@@ -175,6 +181,7 @@ class PaletteSample {
     for (var x = 0; x < 22; x++) {
       for (var z = 0; z < 14; z++) {
         var depth = 0;
+        final y0 = relief?.call(x, z) ?? 0;
         for (final item in prepared) {
           final fraction =
               (2 + math.sin(.6 * x + seed) + math.cos(.45 * z + depth)) / 4;
@@ -184,9 +191,8 @@ class PaletteSample {
             final pick = random.nextInt(item.blocks.last.$1);
             final block = item.blocks.firstWhere((row) => row.$1 > pick).$2;
             counts[block] = (counts[block] ?? 0) + 1;
-            if (depth == 0 || x == 21 || x == 0 || z == 13 || z == 0) {
-              model.voxels.add((x: x, y: -depth, z: z, block: block));
-            }
+            // An orbit or a layer cut can expose any column from below.
+            model.voxels.add((x: x, y: y0 - depth, z: z, block: block));
           }
           if (depth >= 30) break;
         }

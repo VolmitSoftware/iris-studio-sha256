@@ -30,11 +30,11 @@ extension _Design on _Studio {
   void openTool(String name) {
     rememberEditor();
     final previous = path;
+    if (name == 'Compare objects') comparison.requested = null;
     setState(() {
       tab = 'Tool';
       view = name;
       query = '';
-      sideViews = true;
       mobileMenu = false;
     });
     final files = toolFiles;
@@ -69,6 +69,39 @@ extension _Design on _Studio {
   }
 
   Widget specialist(double w, double h) {
+    if (view == 'Cave explorer') {
+      final region = caveUI.region;
+      return stack([
+        inset(Row(spacing: 4,children: [
+          for (final mode in [true,false])
+            tool(mode ? 'Region caves' : 'Cave design', () {
+              if(mode && windows.containsKey(_caveWindow)) dock(_caveWindow);
+              setState(()=>caveUI.region=mode);
+            },active:mode==region,tab:true),
+          const Spacer(),
+          if(region) tool('Cave templates',createCave,icon:ArcaneIcon.plus),
+        ]),x:8,y:5),
+        rule(),
+        if(region) scroll(regionExplorer(w,h-39,caves:true),h-39,id:'cave-region')
+        else specialistContent(w,h-39),
+      ],gap:0);
+    }
+    return specialistContent(w,h);
+  }
+
+  Widget specialistContent(double w, double h) {
+    toolListVisible=w>=860 && view!='Compare objects';
+    if(!toolListVisible) return toolContent(w,h);
+    final side=paneWidth('Tool files',224,186,w-650);
+    return Row(crossAxisAlignment:CrossAxisAlignment.start,children:[
+      Container(width:side-6,height:h,color:paint.panel,
+        child:toolBrowser(side-6,h)),
+      paneDivider('Tool files',side,h,186,w-650,left:true),
+      Expanded(child:toolContent(w-side,h)),
+    ]);
+  }
+
+  Widget toolContent(double w,double h) {
     final types = _toolTypes[view]!;
     final files = toolFiles;
     if (files.isEmpty || !files.contains(path)) {
@@ -113,7 +146,7 @@ extension _Design on _Studio {
     }
     if (view == 'Compare objects') return objectCompare(w, h);
     Widget body() {
-      final height = math.max(1.0, h - 38);
+      final height = h;
       if (path.endsWith('.iob')) return fixedView(w, height);
       if (path.endsWith('.png')) return imageEditor(w, height, null);
       if (!path.endsWith('.json')) return resource(w, height);
@@ -131,7 +164,7 @@ extension _Design on _Studio {
       }
     }
 
-    return stack([toolPicker(w), rule(), body()], gap: 0);
+    return body();
   }
 
   Widget design(double w, double h, Json doc) {
@@ -163,6 +196,7 @@ extension _Design on _Studio {
       return;
     }
     setState(() {
+      revealBranch = true;
       crumbs
         ..clear()
         ..addAll(trail);

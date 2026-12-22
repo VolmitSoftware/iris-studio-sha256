@@ -3,6 +3,7 @@ part of 'studio.dart';
 extension _Shell on _Studio {
   Widget shell(double w, double h) {
     final project = history != null && draft == null && choose == null;
+    if (project) visits.record(this);
     final contentH = math.max(1.0, h - 64);
     final side =
         project &&
@@ -11,7 +12,14 @@ extension _Shell on _Studio {
             (tab != 'Maps' || !_tiles.containsKey(view))
         ? panelWidth
         : 0.0;
-    final inner = w - side;
+    if (history != null) live?.follow(pack, seed, cx, cz, link: previewLink);
+    if (history != null && (windows.containsKey(_worldWindow) || windows.containsKey(_caveWindow))) {
+      explorer?.follow(pack,seed,cx,cz,link:previewLink);
+    }
+    final dockMax = math.max(330.0,w - side - 475);
+    final dock = math.min(w, paneWidth('Live region',(w * .34).clamp(360.0,740.0),330,dockMax));
+    final split = live != null && !liveDetached && project && w - side - dock >= 475;
+    final inner = w - side - (split ? dock : 0);
     final Widget content = switch ((choose != null, draft != null, project)) {
       (true, _, _) => blocks(w, contentH),
       (_, true, _) => wizard(w, contentH),
@@ -30,9 +38,10 @@ extension _Shell on _Studio {
             left: 0,
             right: 0,
             top: 0,
-            height: 38,
+            height: 37,
             child: toolbar(w, project),
           ),
+          Positioned(left: 0, right: 0, top: 37, height: 1, child: rule()),
           Positioned(
             left: side,
             top: 38,
@@ -40,6 +49,19 @@ extension _Shell on _Studio {
             height: contentH,
             child: content,
           ),
+          if (live != null && !liveDetached)
+            Positioned(
+              left: project && !liveDetached ? w - dock : w,
+              top: 38,
+              width: dock,
+              height: contentH,
+              child: livePanel(live!, contentH),
+            ),
+          if (live!=null && !liveDetached && project && w>dock)
+            Positioned(left:w-dock-3,top:38,width:6,height:contentH,
+              child:resizeEdge((delta)=>setState((){
+                paneWidths['Live region']=(paneWidth('Live region',dock,330,dockMax)-delta).clamp(330,dockMax);
+              }),label:'Resize Live region')),
           if (project && (narrow ? mobileMenu : showSide)) ...[
             if (narrow)
               Positioned.fill(
@@ -48,11 +70,17 @@ extension _Shell on _Studio {
                 child: shade(() => setState(() => mobileMenu = false)),
               ),
             Positioned(
-              left: 6,
-              top: 44,
-              width: panelWidth - 12,
-              height: contentH - 12,
-              child: island(sidebar(panelWidth - 20, contentH - 20)),
+              left: 0,
+              top: 38,
+              width: panelWidth,
+              height: contentH,
+              child: Container(
+                color: paint.navigation,
+                child: Row(children: [
+                  Expanded(child: sidebar(panelWidth - 1, contentH)),
+                  Container(width: 1, height: contentH, color: paint.border),
+                ]),
+              ),
             ),
             if (!narrow)
               Positioned(
@@ -62,7 +90,7 @@ extension _Shell on _Studio {
                 height: contentH,
                 child: resizeEdge(
                   (dx) => setState(
-                    () => sideWidth = (sideWidth + dx).clamp(200.0, w * .4),
+                    () => sideWidth = (panelWidth + dx).clamp(200.0, w * .4),
                   ),
                 ),
               ),
@@ -102,6 +130,7 @@ extension _Shell on _Studio {
             Positioned.fill(child: shade(closePanel)),
             overlay(w, h),
           ],
+          ...paneWindows(),
         ],
       ),
     );
@@ -128,11 +157,15 @@ extension _Shell on _Studio {
       });
 
   Widget overlay(double w, double h) {
-    final small = drawer == 'Theme' || drawer == 'Menu';
+    final small = drawer == 'Theme';
+    final wideDialog = drawer.isEmpty &&
+        (dialogName == 'Object placement' || dialogName == 'Create biome');
     final width = math.min(
       w - 18,
       small
           ? 240.0
+          : wideDialog ? 1040.0
+          : dialogName == 'Agent access (MCP)' ? 530.0
           : drawer == 'Shortcuts'
           ? 500.0
           : 680.0,
@@ -146,7 +179,9 @@ extension _Shell on _Studio {
       draftPanel
           ? (dialogName == 'Saving draft' ? 155.0 : 394.0)
           : small
-          ? (drawer == 'Theme' ? 148.0 : 358.0)
+          ? 148.0
+          : wideDialog ? 720.0
+          : dialogName == 'Agent access (MCP)' ? 390.0
           : searching
           ? 166.0 + 46 * searchRows.clamp(1, 10)
           : 664.0,
@@ -154,6 +189,7 @@ extension _Shell on _Studio {
     final inner = width - 26;
     final available = height - 54 - (message.isEmpty ? 0 : 46);
     return Positioned(
+      key: ValueKey((drawer,dialogName)),
       top: small
           ? 38
           : searching
@@ -227,37 +263,6 @@ extension _Shell on _Studio {
                 ], gap: 1),
                 available,
               ),
-              'Menu' => scroll(
-                stack([
-                  if (narrow)
-                    rowItem(
-                      advanced ? 'Switch to Guided' : 'Switch to Advanced',
-                      () {
-                        closePanel();
-                        setState(() => advanced = !advanced);
-                      },
-                    ),
-                  for (final name in [
-                    if (session != null) 'Server snapshot',
-                    'Search everywhere',
-                    'Overview',
-                    'Resources',
-                    'Views',
-                    if (host.hasStudioWindow) studioLabel,
-                    'New resource',
-                    'History',
-                    'Export dimension',
-                    'Shortcuts',
-                    'Theme',
-                    'Projects',
-                  ])
-                    rowItem(name, () {
-                      closePanel();
-                      navigate(name);
-                    }),
-                ], gap: 1),
-                available,
-              ),
               _ => dialog!(inner, available),
             },
             x: 7,
@@ -277,14 +282,12 @@ extension _Shell on _Studio {
         ? 'New dimension'
         : !project
         ? 'Iris Studio'
-        : isMap || tab == 'Tool'
-        ? view
         : pack.key;
     return Container(
       color: paint.panel,
-      padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 5),
+      padding: EdgeInsets.only(left:host.titleInset+8,right:8,top:4,bottom:5),
       child: Row(
-        spacing: 1,
+        spacing: 4,
         children: [
           if (project)
             tool(
@@ -298,6 +301,8 @@ extension _Shell on _Studio {
               }),
               icon: ArcaneIcon.panelLeft,
             ),
+          if(project)
+            tool('Projects',()=>navigate('Projects'),icon:ArcaneIcon.folderOpen,tip:'Return to projects'),
           if (!project || w >= 600)
             Container(
               constraints: BoxConstraints(
@@ -314,33 +319,21 @@ extension _Shell on _Studio {
               ),
             ),
           if (project && w >= 940 && isMap && _tiles.containsKey(view)) ...[
-            tool('Refresh', renderMap, tip: 'Refresh map (R)'),
-            tool('Reset zoom', resetMap),
-            tool('Grid', () => setState(() => grid = !grid), active: grid),
+            Row(mainAxisSize: MainAxisSize.min, spacing: 4, children: [
+              tool('Refresh', () => renderMap(force:true), icon: ArcaneIcon.refreshCw, tip: 'Refresh map (R)'),
+              tool('Reset zoom', resetMap, icon: ArcaneIcon.focus, tip: 'Reset zoom and center at 0, 0'),
+              divider(),
+              ...mapOverlays(),
+            ]),
+          ],
+          if(project) ...[
             divider(),
-            tool('Shading', () => toggleOverlay('S'), active: shading),
-            tool('Borders', () => toggleOverlay('B'), active: borders),
-            if (view == 'Biomes')
-              tool('Water', () => toggleOverlay('W'), active: water),
-          ] else if (project && !narrow) ...[
-            for (final label in ['Overview', 'Resources', 'Views', 'History'])
-              tool(
-                label,
-                () => navigate(label),
-                tab: true,
-                active: label == tab || label == 'Views' && isMap,
-              ),
-          ] else if (project) ...[
-            tool(
-              'Resources',
-              () => navigate('Resources'),
-              active: tab == 'Resources',
-              padding: 6,
-            ),
-            tool('Views', () => navigate('Views'), active: isMap, padding: 6),
+            tool('Overview',()=>navigate('Overview'),icon:ArcaneIcon.layoutDashboard,active:tab=='Overview'),
+            tool('History',()=>navigate('History'),icon:ArcaneIcon.history,active:tab=='History'),
           ],
           const Spacer(),
           if (project) ...[
+            issueIndicator(),
             if (w >= 360)
               tool(
                 'Search everywhere',
@@ -348,14 +341,7 @@ extension _Shell on _Studio {
                 icon: ArcaneIcon.search,
                 tip: 'Search everywhere (Ctrl or Command K)',
               ),
-            if (host.hasStudioWindow && w >= 1210)
-              tool(
-                studioLabel,
-                busy ? null : launchStudio,
-                tip: 'Open the original Iris Studio inspectors on a temporary copy of this draft',
-              ),
-            if (isMap && w >= 1050)
-              tool('World settings', () => openResource(pack.dimension)),
+            if (w >= 760) divider(),
             tool(
               'Undo',
               history!.canUndo ? () => revision(-1) : null,
@@ -366,27 +352,10 @@ extension _Shell on _Studio {
               history!.canRedo ? () => revision(1) : null,
               icon: ArcaneIcon.redo2,
             ),
-            if (!narrow)
-              tool(
-                advanced ? 'Advanced' : 'Guided',
-                () => setState(() => advanced = !advanced),
-                tip: advanced
-                    ? 'Use suggested ranges and presets'
-                    : 'Show exact paths and full ranges',
-              ),
-            if (w > 880)
-              tool('Export dimension', () => navigate('Export dimension')),
+            if (w >= 760) divider(),
           ],
-          if (!project || w >= 860)
-            tool('Theme', () => setState(() => drawer = 'Theme')),
-          if (project && w >= 1230)
-            tool('Shortcuts', () => setState(() => drawer = 'Shortcuts')),
-          if (project)
-            tool(
-              'Project menu',
-              () => setState(() => drawer = 'Menu'),
-              icon: ArcaneIcon.ellipsis,
-            ),
+          if (!project || w>=460)
+            tool('Theme', () => setState(() => drawer = 'Theme'),icon:ArcaneIcon.sunMoon),
         ],
       ),
     );
@@ -401,7 +370,7 @@ extension _Shell on _Studio {
         if (!generating || w > 620)
           Expanded(
             child: label(
-              project ? status : 'Iris Studio',
+              project ? status : widget.atlas.sourceLabel,
               muted: true,
               size: 11,
             ),
@@ -416,18 +385,8 @@ extension _Shell on _Studio {
               size: 11,
             ),
           ),
-          if (w > 620)
-            SizedBox(
-              width: 120,
-              child: ProgressBar(
-                value: fraction ?? 0,
-                indeterminate: fraction == null,
-                height: 4,
-                indicatorColor: paint.accent.value,
-                trackColor: paint.border.value,
-                label: activity,
-              ),
-            ),
+          if (generating && fraction != null && w > 620)
+            label('${(fraction!.clamp(0,1)*100).round()}%',mono:true,size:11),
           if (generating)
             tool('Cancel', () => setState(cancelGeneration), height: 22),
         ] else if (project) ...[
@@ -446,13 +405,21 @@ extension _Shell on _Studio {
             ),
           if (tab == 'Maps' && w > 540)
             label('X $mapX   Z $mapZ', size: 11, mono: true),
-          tool('Export', () => navigate('Export dimension'), height: 22),
         ] else if (w > 540)
           label(
             host.hasEngine ? 'Local Iris engine' : 'Offline authoring',
             muted: true,
             size: 11,
           ),
+        if(project)...[
+          if (host.agent case final port?)
+            tool('Agent access (MCP)', () => agentPanel(port),
+                icon: ArcaneIcon.bot, active: port.active, height: 22,
+                tip: 'Agent access (MCP) · ${port.status}'),
+          if(w<460) tool('Theme',()=>navigate('Theme'),height:22,icon:ArcaneIcon.sunMoon),
+          tool('Export dimension',()=>navigate('Export dimension'),height:22,icon:ArcaneIcon.download),
+          tool('Shortcuts',()=>navigate('Shortcuts'),height:22,icon:ArcaneIcon.keyboard,tip:'Keyboard shortcuts (/)'),
+        ],
       ],
     ),
   );
@@ -464,6 +431,7 @@ extension _Shell on _Studio {
       history!.redo();
     }
     crumbs.clear();
+      expandedSettings.remove(path);
     selectedKey = '';
     filter = '';
     drawer = '';
@@ -478,10 +446,6 @@ extension _Shell on _Studio {
     }
     if (name == 'Server snapshot') {
       serverPanel();
-      return;
-    }
-    if (name == studioLabel) {
-      launchStudio();
       return;
     }
     if (name == 'Views') {
@@ -507,13 +471,15 @@ extension _Shell on _Studio {
     setState(() {
       mobileMenu = false;
       message = '';
-      sideViews = false;
       tab = name == 'Export dimension' ? 'Export' : name;
     });
   }
 
   bool shortcut(String key, bool command, bool shift) {
     if (!mounted) return false;
+    if (key == 'MOUSEBACK' || key == 'MOUSEFORWARD') {
+      return visits.move(this, key == 'MOUSEBACK' ? -1 : 1);
+    }
     if (key == 'ESCAPE') {
       if (drawer.isNotEmpty || dialog != null) {
         closePanel();
@@ -590,7 +556,7 @@ extension _Shell on _Studio {
         return true;
       }
       if (key == 'R') {
-        renderMap();
+        renderMap(force:true);
         return true;
       }
       if (['S', 'B', 'W'].contains(key)) {

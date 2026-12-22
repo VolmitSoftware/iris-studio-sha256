@@ -31,13 +31,23 @@ async function main() {
     r.continue() : r.abort());
   const click = name=>page.getByRole('button',{name,exact:true}).last().click();
   const wait = re=>page.getByText(re).first().waitFor({timeout:98000});
+  const orbit = async canvas=>{
+    await canvas.scrollIntoViewIfNeeded();
+    const before=await canvas.evaluate(c=>c.toDataURL());
+    const {x,y,width,height}=await canvas.boundingBox();
+    await page.mouse.move(x+width/2,y+height/2);
+    await page.mouse.down({button:'right'});
+    await page.mouse.move(x+width/2+40,y+height/2-12,{steps:5});
+    await page.mouse.up({button:'right'});
+    await page.waitForFunction(([c,old])=>c.toDataURL()!==old,[await canvas.elementHandle(),before]);
+  };
   try {
-    await page.goto(pathToFileURL(resolve('build/hosting/index.html')).href);
+    await page.goto(pathToFileURL(resolve(process.env.IRIS_WEB_ROOT || 'build/hosting','index.html')).href);
     const pick=page.waitForEvent('filechooser');
     await click('Open ZIP');
     await (await pick).setFiles(process.env.IRIS_PREVIEW_PACK);
     const fromMap=process.env.IRIS_PAIR_FROM_MAP==='1';
-    await click(fromMap?'Position':'3D world');
+    await click(fromMap?'Position':'Iris checks');
     await click('Pair desktop preview');
     await page.getByLabel('Preview code',{exact:true}).last().fill(code);
     await click('Connect preview');
@@ -45,16 +55,15 @@ async function main() {
       await idle();
       await wait(/Iris · Desktop/);
       assert.equal(maps.at(-1).seed,1337);
-      await click('3D world');
+      await click('Iris checks');
     }
     await wait(/Desktop connected|Cannot reach|projects differ|Preview unavailable/);
     await page.getByText('Desktop connected',{exact:true}).first().waitFor();
     assert.equal((await request()).status,401);
+    await click('Generate chunk');
     await wait(/Chunk 0, 0.*Seed 1337/);
     const image = page.locator('[aria-label^="Iris chunk at Y"] canvas').first();
-    const before=await image.evaluate(c=>c.toDataURL());
-    await click('Rotate');
-    await page.waitForFunction(data => document.querySelector('canvas')?.toDataURL() !== data,before);
+    await orbit(image);
     const fill=(name,value)=>page.getByLabel(name,{exact:true}).last().fill(value);
     await fill('Slice at Y','22');
     await click('Surface');
@@ -88,14 +97,17 @@ async function main() {
           throw Error((await page.locator('body').innerText()).split('Desktop connected').at(-1).slice(0,340));
         }),
     ]);
-    await page.getByRole('slider',{name:'Region slice'}).fill('24');
+    const ruler=page.getByRole('slider',{name:'Region slice',exact:true});
+    await fill('Slice at Y','23');
+    await page.waitForFunction(r=>r.getAttribute('aria-valuenow')==='23',await ruler.elementHandle());
+    await ruler.press('ArrowUp');
     await wait(/Y 24/);
-    await click('Rotate region');
+    await orbit(page.locator('[aria-label^="Iris region at Y 24"] canvas').first());
     const regionPNG=page.waitForEvent('download');
     await click('Save region PNG');
     const saved=await regionPNG;
     assert(saved.suggestedFilename().endsWith('r.-1.0.png'));
-    assert.equal(readFileSync(await saved.path()).readUInt32BE(16),1028);
+    assert.equal(readFileSync(await saved.path()).readUInt32BE(16),1024);
     await click('Show chunk');
     await wait(/Chunk -7, 12.*Seed -246/);
     await click('Show region');
@@ -155,7 +167,7 @@ async function main() {
     await idle();
     await click('End preview link');
     await wait(/Assignment sketch.*offline/);
-    await click('3D world');
+    await click('Iris checks');
     await page.getByRole('button',{name:'Pair desktop preview',exact:true}).last().waitFor();
     assert.deepEqual(errors,[]);
     console.log('Verified project matching, origin refusal, one-use preview pairing, chunks, full region cancellation and regeneration, rotation, slicing, PNG, map labels, picks, region selection, layer changes, water and offline fallback.');

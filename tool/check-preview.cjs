@@ -1,4 +1,4 @@
-// Exercise the preview refresh in a private copy, without disturbing a live author.
+// Only the refresh stamp and HTML need to be writable in this check.
 const {chromium}=require('playwright');
 const {pathToFileURL}=require('node:url');
 const {resolve,join}=require('node:path');
@@ -9,7 +9,10 @@ async function main() {
   const browser=await chromium.launch({executablePath:process.env.BROWSER});
   const dir=fs.mkdtempSync(resolve('build/preview-check-'));
   try {
-    fs.cpSync(resolve('build/preview'),dir,{recursive:true});
+    for (const file of ['index.html','current.js'])
+      fs.copyFileSync(resolve('build/preview',file),join(dir,file));
+    for (const file of ['main.js','assets.js','packages'])
+      fs.symlinkSync(resolve('build/preview',file),join(dir,file));
     const page=await browser.newPage({offline:true,viewport:{width:1350,height:890}});
     page.setDefaultTimeout(8500);
     const errors=[];

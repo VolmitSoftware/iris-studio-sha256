@@ -17,7 +17,6 @@ class _PaletteState {
   int layer = 0, salt = 0;
   bool solo = false;
   String? signature;
-  Uint8List? image;
   PaletteSample? sample;
   Pack? pack;
   void select(String key) {
@@ -145,16 +144,20 @@ extension _Palettes on _Studio {
     if (ui.signature != signature || ui.pack != pack) {
       ui.pack = pack;
       ui.signature = signature;
-      final sample = ui.sample = PaletteSample(
+      ui.sample = PaletteSample(
         pack,
         layers,
         seed + ui.salt,
         isolate: ui.solo ? layerIndex : null,
       );
-      ui.image = sample.model.voxels.isEmpty
-          ? null
-          : sample.model.render(widget.atlas);
     }
+    final monitor = toolModel;
+    final target = path, salt = ui.salt, solo = ui.solo ? layerIndex : null;
+    final model = ui.sample!.model;
+    monitor.bind(pack,seed,'Palette cross-section',model,(source,worldSeed) {
+      final stack=layersFor(source.read(target),channel);
+      return PaletteSample(source,stack,worldSeed+salt,isolate:solo).model;
+    });
     void editLayer(void Function(Json target) write) {
       mutate((root) {
         final target = layersFor(root, channel)[layerIndex];
@@ -226,7 +229,7 @@ extension _Palettes on _Studio {
             ),
             if (thickness)
               label(
-                '$min${max == min ? "" : "–$max"} blocks',
+                '$min${max == min ? "" : "–$max"} ${min==1 && max==1 ? "block" : "blocks"}',
                 muted: true,
                 size: 11,
               ),
@@ -235,9 +238,7 @@ extension _Palettes on _Studio {
       );
     }
 
-    final scene = inset(
-      stack([
-        bar([
+    final tabs=bar([
           for (final entry in channels.entries)
             tool(
               entry.value,
@@ -245,14 +246,14 @@ extension _Palettes on _Studio {
               active: entry.key == channel,
               tab: true,
             ),
-        ], gap: 2),
-        if (ui.image != null)
-          Image.memory(
-            ui.image!,
-            alt: 'Palette cross-section',
-            height: math.min(410.0, math.max(172.0, h * .50)),
-            fillWidth: true,
-          )
+        ], gap: 2);
+    final inlineTabs=tab=='Tool' && w>=968;
+    final scene = inset(
+      stack([
+        if(!inlineTabs) tabs,
+        if (model.voxels.isNotEmpty)
+          if(!previewDetached) monitor.preview(this,math.max(172.0,h*.49))
+          else const SizedBox.shrink()
         else
           SizedBox(
             height: 140,
@@ -267,16 +268,14 @@ extension _Palettes on _Studio {
               () => setState(() => ui.solo = !ui.solo),
               active: ui.solo,
             ),
-          tool('Resample', () => setState(() => ui.salt++)),
-          if (ui.image != null)
+          tool('Resample', () => setState(() => ui.salt++),icon:ArcaneIcon.repeat),
+          if (model.voxels.isNotEmpty)
             tool(
               'Save palette image',
               () => run(() async {
-                await host.save(
-                  '${loadKey(path).split("/").last}-palette.png',
-                  ui.image!,
-                );
+                await monitor.save(this,'${loadKey(path).split("/").last}-palette.png');
               }),
+              icon:ArcaneIcon.download,
             ),
         ]),
         hint(
@@ -515,6 +514,8 @@ extension _Palettes on _Studio {
       scene,
       inspector,
       id: 'palette-$path-$channel-$layerIndex',
+      tabs:inlineTabs ? tabs : null,
+      keepScene: true,
     );
   }
 }

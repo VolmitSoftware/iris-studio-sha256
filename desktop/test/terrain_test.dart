@@ -2,6 +2,8 @@ import 'dart:ui' as ui;
 
 import 'package:flutter/rendering.dart';
 import 'package:flutter/widgets.dart';
+import 'package:flutter/services.dart';
+import 'package:flutter/gestures.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:iris_studio/region.dart';
 import 'package:iris_studio/surface.dart';
@@ -19,6 +21,7 @@ void main() {
       }
       final key = GlobalKey();
       final views = <List<double>>[];
+      final turns = <int>[];
       final data = TerrainFrame(
         base,
         100,
@@ -27,6 +30,7 @@ void main() {
         (_) {},
         viewport: (w, h, s, x, y, r) => views.add([w, h, s, x, y]),
         widthUnits: 100,
+        rotate:turns.add,
         heightUnits: 100,
         patch: (bounds: crop, pixels: patch),
       );
@@ -77,8 +81,24 @@ void main() {
         );
       }
       expect(await row(), [0xff0000ff, 0x00ff00ff, 0, 0xff0000ff]);
+      expect(terrainCaptures().single.name, 'Terrain');
       camera.value = Matrix4.identity();
       expect(await row(), List.filled(4, 0xff0000ff));
+      await tester.tap(find.byType(NativeTerrain));
+      await tester.pump();
+      await tester.sendKeyEvent(LogicalKeyboardKey.arrowRight);
+      await tester.sendKeyDownEvent(LogicalKeyboardKey.shiftLeft);
+      await tester.sendKeyEvent(LogicalKeyboardKey.arrowUp);
+      await tester.sendKeyUpEvent(LogicalKeyboardKey.shiftLeft);
+      expect(views.last,[100,100,1,-32,128]);
+      final point=tester.getCenter(find.byType(NativeTerrain));
+      final mouse=await tester.startGesture(point,kind:PointerDeviceKind.mouse,buttons:kSecondaryMouseButton);
+      await tester.pump(const Duration(milliseconds:535));
+      await mouse.moveBy(const Offset(-53,0));
+      await mouse.up();
+      await tester.pump(const Duration(milliseconds:550));
+      expect(turns,[1,-1]);
+      expect(views.last,[100,100,1,-32,128]);
     },
   );
 }

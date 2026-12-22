@@ -80,6 +80,10 @@ extension _Wizard on _Studio {
 
   Widget wizard(double width, double height) {
     final d = draft!;
+    void cancel() => setState(() {
+      wizardUI.releaseTerrain();
+      draft = null;
+    });
     if (!d.hasStructures) {
       wizardUI.distribution = false;
       invalid.remove('Spacing in chunks');
@@ -91,7 +95,13 @@ extension _Wizard on _Studio {
     errors.addAll(ui.issues);
     final ready = errors.isEmpty;
     final review = step == _steps.length - 1;
-    final preview = wizardPreview(d, ready);
+    const previewPane = 'Wizard preview';
+    final maxSide = width - 232 - 410;
+    final side = paneWidth(previewPane, (width - 232) / 2, 350, maxSide);
+    final sceneHeight = width >= 1020
+        ? math.min(side - 42, math.max(288.0, height - 267))
+        : math.min(420.0, width - 36).clamp(240.0, 420.0);
+    final preview = wizardPreview(d, ready, sceneHeight);
     final fields = stack([
       Row(
         children: [
@@ -140,6 +150,7 @@ extension _Wizard on _Studio {
                   for (final key in [
                     'Low offset',
                     'High offset',
+                    ..._coastFields,
                     'Sea level',
                     'Terrain scale',
                     'Land chance',
@@ -206,6 +217,7 @@ extension _Wizard on _Studio {
               max: 1,
             ),
             number('Generator seed', d.seed, (v) => d.seed = v.toInt()),
+            number('World seed', seed, (v) => seed = v.toInt()),
           ]),
           if (d.base == Foundation.skylands) ...[
             group('Floating meadows'),
@@ -259,14 +271,6 @@ extension _Wizard on _Studio {
                     })
                   : null,
             ),
-            for (final key in d.regions)
-              action(
-                'Remove $key',
-                () => setState(() {
-                  d.regions.remove(key);
-                  d.assignments.remove(key);
-                }),
-              ),
           ]),
           number(
             'Rainfall',
@@ -274,10 +278,17 @@ extension _Wizard on _Studio {
             (v) => d.rainfall = v.toDouble(),
             decimal: true,
             min: 0,
+            max: 16,
           ),
+          group('Regional climate'),
           hint(
-            'Rainfall applies to starter and custom regions when rivers and lakes are enabled.',
+            'Default uses Rainfall for both rain and pond density. Choose a local override for any region.',
           ),
+          for (final key in ['starter', ...d.regions]) regionClimate(d, key),
+          if (!d.rivers)
+            hint(
+              'Enable rivers, ponds and lakes in Water to see these settings in the landscape.',
+            ),
         ],
         5 => [
           if (d.habitats.isNotEmpty) habitatBiomes(d),
@@ -308,15 +319,7 @@ extension _Wizard on _Studio {
                   : null,
             ),
             for (final key in d.biomes.keys)
-              action(
-                'Remove $key',
-                () => setState(() {
-                  d.biomes.remove(key);
-                  for (final choices in d.assignments.values) {
-                    choices.remove(key);
-                  }
-                }),
-              ),
+              action('Remove $key', () => setState(() => d.removeBiome(key))),
           ]),
           if (d.biomes.isNotEmpty) wizardAssignments(d),
         ],
@@ -331,19 +334,32 @@ extension _Wizard on _Studio {
           if (d.habitats.isNotEmpty) mineralPicker(d),
         ],
         7 => [
-          Checkbox(
+          group('Inland water'),
+          _switch(
             label: 'Rivers, ponds and lakes',
             value: d.rivers,
-            onChanged: (v) => setState(() => d.rivers = v),
+            onChanged: (v) => setState(() {
+              d.rivers = v;
+              if (!v) {
+                invalid.remove('Density (0–1)');
+                numbers.remove('Density (0–1)');
+              }
+            }),
           ),
-          number(
-            'Density (0–1)',
-            d.waterDensity,
-            (v) => d.waterDensity = v.toDouble(),
-            decimal: true,
-            min: 0,
-            max: 1,
-          ),
+          bar([
+            if (d.rivers)
+              number(
+                'Density (0–1)',
+                d.waterDensity,
+                (v) => d.waterDensity = v.toDouble(),
+                decimal: true,
+                min: 0,
+                max: 1,
+              ),
+            number('World seed', seed, (v) => seed = v.toInt()),
+          ]),
+          if (d.rivers) ...wizardWater(d),
+          group('Ocean and shore'),
           bar([
             for (final f in ['water', 'lava'])
               tool(
@@ -352,10 +368,66 @@ extension _Wizard on _Studio {
                 active: d.fluid == f,
               ),
           ]),
-          hint('Iris follows the terrain to route streams and fill hollows.'),
+          _switch(
+            label: 'Dedicated ocean and shore biomes',
+            value: d.coast,
+            onChanged: (v) => setState(() {
+              d.customCoast = v;
+              if (!v) {
+                for (final field in _coastFields) {
+                  numbers.remove(field);
+                  invalid.remove(field);
+                }
+              }
+            }),
+          ),
+          if (d.coast) ...[
+            bar([
+              number(
+                'Shallow depth',
+                d.shallowDepth,
+                (n) => d.shallowDepth = n.toInt(),
+                min: 1,
+                max: 2032,
+              ),
+              number(
+                'Deep depth',
+                d.deepDepth,
+                (n) => d.deepDepth = n.toInt(),
+                min: 1,
+                max: 2032,
+              ),
+              number(
+                'Minimum shore width',
+                d.shoreWidth,
+                (n) => d.beachWidth = n.toInt(),
+                min: 0,
+                max: 64,
+              ),
+            ]),
+            hint(
+              'Sea Y ${d.sea}   ·   Seabed Y ${d.sea - d.deepDepth} to ${d.sea - d.shallowDepth}',
+            ),
+            coastLayers(d, false),
+            coastLayers(d, true),
+            if ((d.landShare ?? d.base.chance) == 1)
+              hint(
+                'Land chance is 1. Lower it in Geography to include ocean basins.',
+              ),
+            if (d.habitats.isNotEmpty)
+              hint(
+                'These settings affect starter and custom regions. Template regions keep their own coasts.',
+              ),
+          ] else
+            hint(
+              'Starter and custom regions use the starter biome for both sea and shore.',
+            ),
+          hint(
+            'Map shows inland water. Use Surface, Height or 3D to inspect the coast.',
+          ),
         ],
         8 => [
-          Checkbox(
+          _switch(
             label: d.caveTemplate == 'Pillar halls'
                 ? 'Caverns with stone pillars'
                 : 'Enable ${d.caveTemplate}',
@@ -385,7 +457,7 @@ extension _Wizard on _Studio {
         ],
         9 => [
           if (d.habitats.isNotEmpty) ...[
-            Checkbox(
+            _switch(
               label: 'Regional vegetation and objects',
               value: d.decorateHabitats,
               onChanged: (v) => setState(() => d.decorateHabitats = v),
@@ -395,7 +467,7 @@ extension _Wizard on _Studio {
             ),
             group('Starter and custom biomes'),
           ],
-          Checkbox(
+          _switch(
             label: 'Procedural trees',
             value: d.trees,
             onChanged: (v) => setState(() => d.trees = v),
@@ -418,7 +490,7 @@ extension _Wizard on _Studio {
           ]),
           material('Trunk', d.trunk, (v) => d.trunk = v),
           material('Canopy', d.foliage, (v) => d.foliage = v),
-          Checkbox(
+          _switch(
             label: 'Poppies',
             value: d.flowers,
             onChanged: (v) => setState(() => d.flowers = v),
@@ -520,7 +592,7 @@ extension _Wizard on _Studio {
               '${objectUI.fixed(d.model!).model.voxels.length} visible blocks',
             ),
             action('Remove model', () => setState(() => d.model = null)),
-            Checkbox(
+            _switch(
               label: 'Build a jigsaw structure',
               value: d.jigsaw,
               onChanged: (v) => setState(() => d.jigsaw = v),
@@ -528,6 +600,8 @@ extension _Wizard on _Studio {
             if (!d.jigsaw)
               hint('The model has a 3% placement chance per chunk.'),
           ],
+          if (d.hasStructures && ui.distribution)
+            number('World seed', seed, (v) => seed = v.toInt()),
           if (d.hasStructures)
             number(
               'Spacing in chunks',
@@ -538,14 +612,14 @@ extension _Wizard on _Studio {
             ),
           group('Creatures and loot'),
           if (d.habitats.isNotEmpty) ...[
-            Checkbox(
+            _switch(
               label: '${words(d.edition)} container loot',
               value: d.regionalLoot,
               onChanged: (v) => setState(() => d.regionalLoot = v),
             ),
             hint('Fill containers that have no assigned loot table.'),
             if (d.edition == 'underworld') ...[
-              Checkbox(
+              _switch(
                 label: 'Underworld biome spawners',
                 value: d.regionalSpawns,
                 onChanged: (v) => setState(() => d.regionalSpawns = v),
@@ -563,7 +637,7 @@ extension _Wizard on _Studio {
                 ),
             ],
           ],
-          Checkbox(
+          _switch(
             label: 'Night spawner with zombie drops',
             value: d.spawns,
             onChanged: (v) => setState(() => d.spawns = v),
@@ -594,7 +668,7 @@ extension _Wizard on _Studio {
           ],
         ],
       },
-      if (review || step == 2 || step == 3)
+      if (review || step == 2 || step == 3 || step == 7)
         for (final error in errors) Text(error, color: TextColor.warning),
       bar([
         if (step > 0) action('Back', () => setState(() => step--)),
@@ -605,7 +679,24 @@ extension _Wizard on _Studio {
         else
           action(
             'Create project',
-            ready && !busy ? () => setState(() => load(ui.pack!)) : null,
+            ready && !busy
+                ? () => setState(() {
+                    load(ui.pack!);
+                    if (ui._camera != null || d.rivers || d.hasStructures) {
+                      cx = ui.rx * 32;
+                      cz = ui.rz * 32;
+                      mapX = ui.selectedRegion == null
+                          ? ui.camera(7).x
+                          : ui.rx * 512 + 256;
+                      mapZ = ui.selectedRegion == null
+                          ? ui.camera(7).z
+                          : ui.rz * 512 + 256;
+                      mapScale = ui.selectedRegion == null
+                          ? ui.camera(7).span / 512
+                          : 1;
+                    }
+                  })
+                : null,
             primary: true,
           ),
       ]),
@@ -625,11 +716,7 @@ extension _Wizard on _Studio {
           active: i == step,
         ),
       rule(),
-      rowItem(
-        'Cancel',
-        () => setState(() => draft = null),
-        leading: ArcaneIcon.x(size: IconSize.sm),
-      ),
+      rowItem('Cancel', cancel, leading: ArcaneIcon.x(size: IconSize.sm)),
     ], gap: 2);
     return Row(
       crossAxisAlignment: CrossAxisAlignment.start,
@@ -648,8 +735,9 @@ extension _Wizard on _Studio {
               id: 'step-$step',
             ),
           ),
+          paneDivider(previewPane, side, height, 350, maxSide),
           SizedBox(
-            width: math.min(510, width * .34),
+            width: side - 6,
             child: inset(
               island(
                 scroll(
@@ -669,7 +757,7 @@ extension _Wizard on _Studio {
                 stack([
                   if (!wide)
                     bar([
-                      tool('Cancel', () => setState(() => draft = null)),
+                      tool('Cancel', cancel),
                       for (final (i, name) in _steps.indexed)
                         tool(
                           name,
@@ -693,6 +781,170 @@ extension _Wizard on _Studio {
 
   String slug(String text) =>
       text.toLowerCase().trim().replaceAll(RegExp('[^a-z0-9_]+'), '-');
+
+  List<Widget> wizardWater(Creation d) => [
+    _switch(
+      label: 'Climate zones',
+      value: d.climateZones,
+      onChanged: (v) => setState(() => d.climateZones = v),
+    ),
+    stack([
+      enumRow(
+        'Channel fluid',
+        d.channelFluid,
+        const ['water', 'lava'],
+        (v) => setState(() => d.channelFluid = v),
+        title: 'Streams and rivers',
+      ),
+      enumRow(
+        'Pond fluid',
+        d.pondFluid,
+        const ['water', 'lava'],
+        (v) => setState(() => d.pondFluid = v),
+        title: 'Ponds and lakes',
+      ),
+    ], gap: 2),
+    group('Water templates'),
+    bar([
+      for (final name in waterTemplates.keys)
+        SizedBox(
+          width: 246,
+          child: _switch(
+            label: name,
+            value: d.waterStyles.contains(name),
+            onChanged: (enabled) => setState(() {
+              if (enabled) {
+                d.waterStyles.add(name);
+              } else {
+                d.waterStyles.remove(name);
+              }
+            }),
+          ),
+        ),
+    ], gap: 6),
+    if (d.waterStyles.contains('Underground river') && !d.caves)
+      hint(
+        'Enable a cave in Underground to give cave pools and streams space to form.',
+      ),
+    if (d.waterStyles.contains('Tidal caves') &&
+        !d.coast &&
+        d.habitats.isEmpty &&
+        d.low >= 0)
+      hint(
+        'Tidal caves need a coastline. Enable dedicated ocean and shore biomes below.',
+      ),
+    if (!host.hasEngine &&
+        d.waterStyles.any(
+          const {'Tidal caves', 'Underground river', 'River delta'}.contains,
+        ))
+      hint(
+        'Open this pack in Studio desktop to inspect deltas, inlets and underground water in Iris.',
+      ),
+    group('Biome water policies'),
+    stack([
+      for (final id in ['starter', ...d.biomes.keys])
+        enumRow(
+          'Water policy for $id',
+          d.biomePolicies[id] ?? 'Inherit region',
+          ['Inherit region', ...waterPolicies.keys],
+          (v) => setState(() {
+            if (v == 'Inherit region') {
+              d.biomePolicies.remove(id);
+            } else {
+              d.biomePolicies[id] = v;
+            }
+          }),
+          title: id,
+        ),
+    ], gap: 2),
+  ];
+
+  static const _coastFields = [
+    'Shallow depth',
+    'Deep depth',
+    'Minimum shore width',
+  ];
+
+  Widget coastLayers(Creation d, bool shore) {
+    final name = shore ? 'Shore layers' : 'Seabed layers';
+    final current = shore ? d.shoreLayers : d.seaLayers;
+    final custom = shore ? d.shoreMaterial : d.seaMaterial;
+    return Row(
+      spacing: 4,
+      children: [
+        Image.memory(
+          widget.atlas.icon(materialPresets[current]!.first.$3.keys.first, {}),
+          alt: current,
+          width: 24,
+          height: 24,
+        ),
+        Expanded(
+          child: enumRow(
+            name,
+            current,
+            materialPresets.keys,
+            (value) => setState(() {
+              if (shore) {
+                d.shoreMaterial = value;
+              } else {
+                d.seaMaterial = value;
+              }
+            }),
+            title: name,
+          ),
+        ),
+        if (custom != null)
+          tool(
+            'Reset $name',
+            () => setState(() {
+              if (shore) {
+                d.shoreMaterial = null;
+              } else {
+                d.seaMaterial = null;
+              }
+            }),
+            icon: ArcaneIcon.rotateCcw,
+          ),
+      ],
+    );
+  }
+
+  Widget regionClimate(Creation d, String key) {
+    final selected = d.regionClimates[key] ?? 'Default';
+    final (rain, ponds) = climates[selected] ?? (d.rainfall, d.rainfall);
+    return Row(
+      spacing: 4,
+      children: [
+        Expanded(
+          child: enumRow(
+            'Climate for $key',
+            selected,
+            ['Default', ...climates.keys],
+            (choice) => setState(() {
+              if (choice == 'Default') {
+                d.regionClimates.remove(key);
+              } else {
+                d.regionClimates[key] = choice;
+              }
+            }),
+            title: key,
+          ),
+        ),
+        Tooltip(
+          message: 'Rainfall × $rain · Pond density × $ponds',
+          child: label('$rain / $ponds', mono: true, muted: true, size: 11),
+        ),
+        if (key == 'starter')
+          const SizedBox(width: 28)
+        else
+          tool(
+            'Remove $key',
+            () => setState(() => d.removeRegion(key)),
+            icon: ArcaneIcon.x,
+          ),
+      ],
+    );
+  }
 }
 
 extension _Habitats on _Studio {
@@ -935,11 +1187,11 @@ extension _LandmarkPicker on _Studio {
     var current =
         wizardUI.landmark ??
         all.values.firstWhere((item) => item.source == draft.edition);
-    var variant = 0, rotation = 0;
-    final pictures = <(Uint8List, int), Uint8List>{};
+    var variant = 0;
+    final cameras = <(String, int), _ModelPreview>{};
     void select(Landmark item) => setState(() {
       current = item;
-      variant = rotation = 0;
+      variant = 0;
     });
     panel('Surface landmarks', (width, height) {
       final items = all.values
@@ -947,10 +1199,10 @@ extension _LandmarkPicker on _Studio {
           .toList();
       final bytes = current.variants[variant];
       final model = objectUI.fixed(bytes);
-      final image = pictures.putIfAbsent((
-        bytes,
-        rotation,
-      ), () => model.model.render(widget.atlas, angle: rotation, pixels: 460));
+      final camera = cameras.putIfAbsent((
+        current.id,
+        variant,
+      ), _ModelPreview.new);
       final compact = width < 544;
       final bodyHeight = math.max(220.0, height - 98);
       final preview = stack([
@@ -958,18 +1210,13 @@ extension _LandmarkPicker on _Studio {
         hint(
           '${model.width} × ${model.height} × ${model.depth} blocks   ·   ${model.model.voxels.length} visible',
         ),
-        Image.memory(
-          image,
-          alt: '${current.name} preview',
-          height: compact ? 154 : math.max(116, bodyHeight - 164),
-          fillWidth: true,
+        camera.show(
+          this,
+          model.model,
+          '${current.name} preview',
+          compact ? 175 : math.max(130, bodyHeight - 164),
         ),
         bar([
-          tool(
-            'Rotate landmark',
-            () => setState(() => rotation = (rotation + 1) % 4),
-            icon: ArcaneIcon.rotateCw,
-          ),
           for (final i in Iterable.generate(current.variants.length))
             tool(
               'Model ${i + 1}',

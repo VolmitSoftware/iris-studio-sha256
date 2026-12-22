@@ -3,10 +3,10 @@ part of 'studio.dart';
 class _ObjectState {
   final _objects = <Uint8List, FixedObject>{};
   final _icons = <Uint8List, Uint8List>{};
-  String comparison = '', ground = '', material = '', materialQuery = '';
+  String comparison = '', material = '', materialQuery = '';
   int page = 0;
   void clear() {
-    comparison = ground = material = materialQuery = '';
+    comparison = material = materialQuery = '';
     page = 0;
     _objects.clear();
     _icons.clear();
@@ -36,69 +36,25 @@ extension _Lab on _Studio {
     if (galleryPath == file && models.isNotEmpty) return;
     models = [model];
     galleryPath = file;
-    modelIndex = angle = 0;
+    modelIndex = 0;
     objectUI.material = '';
-    progress = 1;
-    renderObject();
   }
 
-  void renderObject() {
-    if (models.isEmpty) return;
-    final model = models[modelIndex];
-    var target = model;
-    if (objectUI.ground.isNotEmpty &&
-        model.voxels.isNotEmpty &&
-        progress == 1) {
-      final first = model.voxels.first;
-      final low = model.voxels.fold<int>(first.y, (y, v) => math.min(y, v.y));
-      final size = model.size;
-      final r = ((math.max(size.width, size.depth) + 3) ~/ 2).clamp(3, 24);
-      target = Model();
-      for (int x = -r; x <= r; x++) {
-        for (int z = -r; z <= r; z++) {
-          target.voxels.add((x: x, y: low - 1, z: z, block: objectUI.ground));
-        }
-      }
-      target.voxels.addAll(model.voxels);
+  Widget objectViewport(Model model, double height, String name, String file,
+      {int variant = 0, String? highlight}) {
+    if (model.voxels.isEmpty) {
+      return SizedBox(height: height, child: Center(child: hint('No visible blocks in this model.')));
     }
-    objectImage = target.render(
-      widget.atlas,
-      angle: angle,
-      fraction: progress,
-      highlight: objectUI.material.isEmpty ? null : objectUI.material,
-    );
-  }
-
-  void replayObject() {
-    replay?.cancel();
-    progress = 0;
-    replay = Timer.periodic(const Duration(milliseconds: 120), (timer) {
-      if (!mounted ||
-          path != galleryPath ||
-          !['Resources', 'Tool'].contains(tab) ||
-          models.isEmpty ||
-          history == null ||
-          choose != null) {
-        timer.cancel();
-        return;
-      }
-      setState(() {
-        progress = math.min(1, timer.tick / 16);
-        if (progress == 1) timer.cancel();
-        renderObject();
-      });
-    });
-  }
-
-  void chooseGround() {
-    pickMaterialBlock(
-      objectUI.ground.isEmpty
-          ? {'block': 'minecraft:grass_block'}
-          : {'block': objectUI.ground},
-      (item) => setState(() {
-        objectUI.ground = blockWithState(item);
-        if (models.isNotEmpty) renderObject();
-      }),
+    return _TerrainView(
+      key: ValueKey((file, name)),
+      model: model,
+      atlas: widget.atlas,
+      highlight: highlight,
+      height: height,
+      example: false,
+      caption: name,
+      save: (bytes) => run(() => host.save(
+          '${loadKey(file).split("/").last}-$variant.png', bytes)),
     );
   }
 
@@ -134,73 +90,9 @@ extension _Lab on _Studio {
           designer.icons.clear();
         }
         modelIndex = modelIndex.clamp(0, result.length - 1);
-        progress = 1;
-        renderObject();
       },
     );
   }
-
-  Widget modelControls() => bar([
-    tool(
-      'Rotate left',
-      () => setState(() {
-        angle--;
-        renderObject();
-      }),
-      icon: ArcaneIcon.rotateCcw,
-    ),
-    tool(
-      'Rotate',
-      () => setState(() {
-        angle++;
-        renderObject();
-      }),
-      icon: ArcaneIcon.rotateCw,
-    ),
-    tool('Replay layers', replay?.isActive == true ? null : replayObject),
-    tool('Ground block', chooseGround, active: objectUI.ground.isNotEmpty),
-    if (objectUI.ground.isNotEmpty)
-      tool(
-        'Remove ground',
-        () => setState(() {
-          objectUI.ground = '';
-          renderObject();
-        }),
-        icon: ArcaneIcon.x,
-      ),
-    tool(
-      'Save model image',
-      objectImage == null
-          ? null
-          : () => run(() async {
-              await host.save(
-                '${loadKey(path).split("/").last}-$modelIndex.png',
-                objectImage!,
-              );
-            }),
-      icon: ArcaneIcon.download,
-    ),
-  ], gap: 2);
-
-  Widget playback() => Row(
-    spacing: 8,
-    children: [
-      Expanded(
-        child: Slider(
-          min: 0,
-          max: 1,
-          value: progress,
-          label: 'Construction',
-          onChanged: (n) => setState(() {
-            replay?.cancel();
-            progress = n.toDouble();
-            renderObject();
-          }),
-        ),
-      ),
-      label('${(progress * 100).round()}%', muted: true, size: 11),
-    ],
-  );
 
   void placeObject({bool single = false}) {
     final selected = path;
@@ -208,100 +100,10 @@ extension _Lab on _Studio {
         referenceKey('objects', selected) + (single ? '#$modelIndex' : '');
     final choices = [...?index.byType['biomes'], ...?index.byType['regions']];
     selectAsset('Place $key in a biome or region', choices, '', (owner) {
-      var chance = '0.1',
-          density = '1',
-          underwater = false,
-          mode = 'CENTER_HEIGHT';
-      panel('Object placement', (w, h) {
-        final probability = double.tryParse(chance);
-        final count = int.tryParse(density);
-        final valid =
-            probability != null &&
-            probability >= 0 &&
-            probability <= 1 &&
-            count != null &&
-            count >= 1;
-        return scroll(
-          stack([
-            heading(key),
-            hint(owner),
-            if (objectImage != null)
-              Image.memory(objectImage!, alt: 'Placement preview', height: 145),
-            TextInput(
-              label: 'Chance per chunk',
-              value: chance,
-              size: ComponentSize.sm,
-              onChanged: (v) => setState(() => chance = v),
-            ),
-            TextInput(
-              label: 'Density per chunk',
-              value: density,
-              size: ComponentSize.sm,
-              onChanged: (v) => setState(() => density = v),
-            ),
-            if (!valid)
-              hint(
-                'Use a chance from 0 to 1 and a positive whole number for density.',
-              ),
-            group('Placement mode'),
-            bar([
-              for (final name in [
-                'CENTER_HEIGHT',
-                'MIN_HEIGHT',
-                'MAX_HEIGHT',
-                'STILT',
-                'CEILING_HANG',
-              ])
-                tool(
-                  name,
-                  () => setState(() => mode = name),
-                  active: mode == name,
-                ),
-            ]),
-            Checkbox(
-              label: 'Underwater',
-              value: underwater,
-              onChanged: (v) => setState(() => underwater = v),
-            ),
-            bar([
-              action(
-                'Add placement',
-                valid
-                    ? () {
-                        final root = pack.read(owner);
-                        final list = root.putIfAbsent(
-                          'objects',
-                          () => <dynamic>[],
-                        );
-                        if (list is! List) {
-                          setState(
-                            () => message = 'This file uses a different placement format. Open its settings to inspect it.',
-                          );
-                          return;
-                        }
-                        list.add({
-                          'place': [key],
-                          'chance': probability,
-                          'density': count,
-                          'mode': mode,
-                          if (underwater) 'underwater': true,
-                        });
-                        change(() => history!.edit(pack.write(owner, root)));
-                        closePanel();
-                        openResource(
-                          owner,
-                          trail: ['objects', list.length - 1],
-                        );
-                      }
-                    : null,
-                primary: true,
-              ),
-              action('Cancel', closePanel, quiet: true),
-            ]),
-          ], gap: 7),
-          h,
-        );
-      });
+      final model = models.isEmpty ? null : models[modelIndex];
+      panel('Object placement', (w, h) => _ObjectTrial(
+        this, owner, key, model, w, h, key: ValueKey((owner, key)),
+      ));
     });
   }
 
@@ -354,7 +156,6 @@ extension _Lab on _Studio {
           'Highlight ${e.key}',
           () => setState(() {
             objectUI.material = objectUI.material == e.key ? '' : e.key;
-            renderObject();
           }),
           leading: blockIcon(e.key, 30),
           text: normalizeBlock(e.key),
@@ -373,7 +174,6 @@ extension _Lab on _Studio {
             'Clear highlight',
             () => setState(() {
               objectUI.material = '';
-              renderObject();
             }),
           ),
         ]),
@@ -472,15 +272,9 @@ extension _Lab on _Studio {
               generating ? null : generateModels,
               primary: true,
             ),
-          modelControls(),
         ]),
-        Image.memory(
-          objectImage!,
-          alt: 'Object preview',
-          fillWidth: true,
-          height: math.max(174, math.min(530.0, h * .54)),
-        ),
-        playback(),
+        objectViewport(model, math.max(174, h - (tab == 'Tool' ? 226 : 66)),
+            'Object preview', path, highlight: objectUI.material.isEmpty ? null : objectUI.material),
         if (viewError.isNotEmpty) hint(viewError),
         if (tab == 'Tool') fixedStrip(w > 650 ? w - 336 : w - 28),
       ], gap: 6),

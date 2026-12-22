@@ -25,8 +25,7 @@ if json.loads((root / "firebase.json").read_text())["hosting"]["public"] != "bui
 if stage.is_symlink() or stage.parent.is_symlink():
     raise SystemExit("Cannot stage into a linked build folder")
 stage.parent.mkdir(exist_ok=True)
-with TemporaryDirectory(dir=stage.parent) as temp:
-    output = Path(temp) / "hosting"
+def checked_assets():
     for name in assets:
         file = source / name
         if file.resolve() != file or not file.is_file() or file.stat().st_size == 0:
@@ -34,9 +33,16 @@ with TemporaryDirectory(dir=stage.parent) as temp:
         data = file.read_bytes()
         if any(marker in data for marker in (b"-----BEGIN PRIVATE KEY", b'"private_key_id"', b'"client_email"')):
             raise SystemExit(f"Unexpected credential material in {name}")
-        (output / name).parent.mkdir(parents=True, exist_ok=True)
-        (output / name).write_bytes(data)
-    if stage.exists():
-        shutil.rmtree(stage)
-    output.rename(stage)
-print(f"Staged {len(assets)} public assets in build/hosting")
+        yield name, data
+
+
+if __name__ == "__main__":
+    with TemporaryDirectory(dir=stage.parent) as temp:
+        output = Path(temp) / "hosting"
+        for name, data in checked_assets():
+            (output / name).parent.mkdir(parents=True, exist_ok=True)
+            (output / name).write_bytes(data)
+        if stage.exists():
+            shutil.rmtree(stage)
+        output.rename(stage)
+    print(f"Staged {len(assets)} public assets in build/hosting")

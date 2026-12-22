@@ -71,6 +71,7 @@ async function main() {
       await shot('image');
     }
     await click('Cave explorer');
+    await click('Cave design');
     await sample('Sample design','cave',/Iris.*halls.*seed/);
     await sample('Combined carving','cave',/Iris.*Combined carving.*seed/);
     await click('Difference');
@@ -90,13 +91,17 @@ async function main() {
     await click('Objects');
     await sample('Render model','models');
     assert.equal(sent.at(-1).path,'objects/landmark.iob');
-    await click('Compare objects');
     const index=sent.length;
-    await sample('Render with Iris','models','Iris');
-    assert.equal(sent.length-index,2);
-    assert(sent.slice(index).every(t=>t.seed===null));
+    await click('Compare objects');
+    await page.getByText('Iris',{exact:true}).first().waitFor({timeout:98000});
+    assert.equal(sent.length-index,1);
+    assert.equal(sent[index].tool,'models');
+    assert(sent[index].path.startsWith('procedural/'));
+    assert.equal(sent[index].seed,null);
     await shot('compare');
+    await click('Objects');
     await click('End preview link');
+    await click('Compare objects');
     await wait('Sketch');
     await click('Cave explorer');
     await wait(/Shape sketch/);

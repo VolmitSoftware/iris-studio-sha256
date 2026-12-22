@@ -33,7 +33,7 @@ async function check() {
   fs.mkdirSync('build', {recursive:true});
   page.on('pageerror', e => errors.push(e.message));
   try {
-    await page.goto(pathToFileURL(resolve('web/build/index.html')).href);
+    await page.goto(pathToFileURL(resolve(process.env.IRIS_WEB_ROOT || 'web/build','index.html')).href);
     await click('Create dimension');
     await fill('Dimension name','River Fields');
     await click('Review');
@@ -63,7 +63,8 @@ async function check() {
     await page.setViewportSize({width:390,height:844});
     await shot('palette-phone');
     await page.setViewportSize({width:1360,height:880});
-    await click('Surface');
+    // The model viewport also has a Surface button to reset the cuts.
+    await button('Surface').click();
     await click('Block 1 settings');
     assert.equal(await field('weight').inputValue(),'11');
     if (process.env.IRIS_MODEL) {
@@ -74,16 +75,17 @@ async function check() {
       const picker = page.waitForEvent('filechooser');
       await click('Import .iob');
       await (await picker).setFiles(resolve(process.env.IRIS_MODEL));
-      await click('Rotate');
-      await click('Ground block');
-      await fill('Find a block','deepslate');
-      await click('deepslate');
-      await click('Use block');
+      await page.locator('[role="img"]:has(> canvas)').first().click({button:'right'});
+      const layer = page.getByRole('slider',{name:'Object layer'});
+      const top = Number(await layer.getAttribute('aria-valuenow'));
+      await layer.press('ArrowDown');
+      await page.locator('[role=slider][aria-valuenow="'+(top-1)+'"]').first().waitFor();
+      await layer.press('ArrowUp');
       await shot('fixed');
       await click('Place object');
       await click('biomes/starter.json');
-      await fill('Chance per chunk','0.32');
-      await fill('Density per chunk','2');
+      await field('Chance per chunk').fill('0.32');
+      await field('Density per chunk').fill('2');
       await click('MAX_HEIGHT');
       await click('Add placement');
       await shot('placement');
@@ -110,9 +112,9 @@ async function check() {
     await enter('offset x','3');
     await click('Choose role');
     await click('crown');
-    await page.getByText('Only this subtree',{exact:true}).click();
+    await click('Only this subtree');
     await shot('subtree');
-    await page.getByText('Only this subtree',{exact:true}).click();
+    await click('Whole model');
     await click('Save part');
     await fill('Part name','small crown');
     await click('Save to library');
@@ -145,7 +147,7 @@ async function check() {
     await click('Add placement');
     await click('Views');
     await click('Compare objects');
-    await click('Rotate both');
+    await page.locator('[role="img"]:has(> canvas)').first().click({button:'right'});
     await shot('comparison');
     await click('Swap sides');
     await click('Views');
@@ -169,7 +171,7 @@ async function check() {
     await click('Multiply');
     await click('Fit range');
     await click('3D');
-    await click('Rotate terrain');
+    await page.locator('[role="img"]:has(> canvas)').first().click({button:'right'});
     await shot('noise-3d');
     await click('2D');
     await click('Use in biome');
@@ -187,7 +189,7 @@ async function check() {
     await enter('Constant radius','240');
     await enter('Formula','max(0, 1 - sqrt(x*x + y*y) / radius)');
     await shot('expression');
-    await click('Choose Noise resource');
+
     await click('generators/flat.json');
     await click('Select noise 1');
     await click('Expression');
@@ -260,6 +262,7 @@ async function check() {
     }
     await click('Views');
     await click('Cave explorer');
+    await click('Cave design');
     await click('Cave templates');
     await click('Flooded chambers');
     await fill('Resource key','pools');
@@ -271,7 +274,7 @@ async function check() {
     await enter('Pillars thickness min','3');
     await enter('Pillars thickness max','7');
     await click('3D cutaway');
-    await click('Rotate cutaway');
+    await page.locator('[role="img"]:has(> canvas)').first().click({button:'right'});
     await shot('cave-cutaway');
     await click('Fluids');
     await enter('fluidLevel','12');
@@ -316,7 +319,7 @@ async function check() {
     await enter('Pool streamChance','0.7');
     await click('Climate');
     await enter('density','0.63');
-    await click('Choose Hydrology resource');
+
     await click('regions/starter.json');
     await click('Policy templates');
     await click('Wetlands');
@@ -324,7 +327,7 @@ async function check() {
     await enter('shoreBiomeWidth','5');
     await click('Add shoreBiomes');
     await click('starter');
-    await click('Choose Hydrology resource');
+
     await click('biomes/starter.json');
     assert.equal(await field('rainfall').inputValue(),'1.85');
     await enter('rainfall','0.9');
@@ -333,7 +336,7 @@ async function check() {
     await enter('Wetness min','0.45');
     await click('No plants');
     await shot('water-policy');
-    await click('Sketch water');
+    await click('Map');
     await page.getByRole('img',{name:'Water map',exact:true}).first().click();
     await shot('water-plan');
     await click('Rivers map');
@@ -354,7 +357,7 @@ async function check() {
     await shot('replay');
     await click('Final layout');
     await click('Textured model');
-    await click('Rotate layout');
+    await page.locator('[role="img"]:has(> canvas)').first().click({button:'right'});
     await click('Cutaway');
     await shot('settlement');
     await click('Placement');

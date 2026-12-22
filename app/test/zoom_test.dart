@@ -3,6 +3,7 @@ import 'dart:typed_data';
 
 import 'package:image/image.dart' as im;
 import 'package:iris_studio/atlas.dart';
+import 'package:iris_studio/caves.dart';
 import 'package:iris_studio/region.dart';
 import 'package:test/test.dart';
 
@@ -15,7 +16,7 @@ class _TestAtlas implements Atlas {
   List<String> get blocks => ['stone', 'oak_leaves', 'grass_block'];
 
   @override
-  im.Image render(String block, [Map<String, String> state = const {}]) {
+  im.Image render(String block, [Map<String, String> state = const {},int density=1]) {
     final image = im.Image(width: 68, height: 68, numChannels: 4);
     for (var y = 2; y < 66; y++) {
       for (var x = 2; x < 66; x++) {
@@ -51,6 +52,59 @@ void main() {
       expect(frame.rgba[30*64+47],0xffcfeb83);
       expect(frame.rgba[31*64+47],0);
     }
+  });
+
+  test('cave volumes keep separated fluids and differences, with signed cuts', () {
+    final cube=CaveVolume(-32,-48,0,'1',['']);
+    final other=CaveVolume(-32,-48,0,'1',['']);
+    for(final cell in [CaveCell.water,CaveCell.lava,CaveCell.pillar]){
+      cube.cells[CaveVolume.index(31,cell.index,50)]=cell.index;
+    }
+    other.cells[CaveVolume.index(29,9,16)]=CaveCell.open.index;
+    final area=cube.openings('Geometry');
+    expect(area.block(31,50,-46),'air');
+    expect(area.block(31,50,-45),'#489bff');
+    expect(area.block(31,50,-44),'#ff6935');
+    final delta=cube.openings('Difference',other:other);
+    expect(delta.block(29,16,-39),'#ff81ac');
+    expect(delta.block(31,50,-45),'#efb669');
+    final camera=RegionOrbit(area.renderer(_TestAtlas()));
+    for(final (axis,at) in [('X',31),('Y',-45),('Z',50)]){
+      camera.axis=axis;
+      expect(camera.render(cut:at-1).rgba.every((p)=>p==0),isTrue);
+      expect(camera.render(cut:at).rgba.any((p)=>p!=0),isTrue);
+    }
+  });
+
+  test('orbit occludes upper layers from below and lower layers from above', () {
+    final area = RegionVolume.field(16, 0, (x, y, z) => y < 8 ? 0xff0000 : 0x0000ff);
+    final camera = RegionOrbit(area.renderer(_TestAtlas()));
+    for (final pitch in [-1.56, -1.1, 1.1, 1.56]) {
+      camera.pitch = pitch;
+      final frame = camera.render();
+      final center = frame.rgba[(frame.height ~/ 2) * frame.width + frame.width ~/ 2];
+      expect(center & 255, pitch < 0 ? greaterThan(0) : equals(0));
+      expect((center >> 16) & 255, pitch > 0 ? greaterThan(0) : equals(0));
+    }
+  });
+
+  test('the nearest corner follows a horizontal orbit drag', () {
+    final area = RegionVolume.read(volume('grass_block', terrace: true));
+    final camera = RegionOrbit(area.renderer(_TestAtlas()));
+    double corner() {
+      final frame = camera.render();
+      final last = frame.rgba.lastIndexWhere((pixel) => pixel != 0);
+      expect(last, greaterThan(0));
+      return (last % frame.width) / frame.width;
+    }
+
+    final start = corner();
+    final pitch = camera.pitch;
+    camera.turn(40, 0);
+    expect(corner(), greaterThan(start + .1));
+    camera.turn(-80, 0);
+    expect(corner(), lessThan(start - .1));
+    expect(camera.pitch, pitch);
   });
 
   test('camera accounts for fit, density, overscan and bounds', () {

@@ -1,4 +1,4 @@
-// File-only regression check for the two inspector modes and draft isolation.
+// File-only regression check for exact paths, full ranges and draft isolation.
 const {chromium} = require('playwright');
 const {execFileSync} = require('node:child_process');
 const {pathToFileURL} = require('node:url');
@@ -34,7 +34,7 @@ with zipfile.ZipFile(sys.stdout.buffer,'w') as archive:
     return src('Current') && src('Preview') && src('Current')!==src('Preview');
   },name);
   try {
-    await page.goto(pathToFileURL(resolve('build/hosting/index.html')).href);
+    await page.goto(pathToFileURL(resolve(process.env.IRIS_WEB_ROOT || 'build/hosting','index.html')).href);
     const picker = page.waitForEvent('filechooser');
     await click('Open ZIP');
     await (await picker).setFiles({name:'coast.zip',mimeType:'application/zip',buffer});
@@ -44,13 +44,12 @@ with zipfile.ZipFile(sys.stdout.buffer,'w') as archive:
     assert.equal(await field('Find a setting').inputValue(),'terrainSamplingStep');
     assert.equal(await slider.count(),0);
     await click('Set terrainSamplingStep to 4');
-    await click('Guided');
+    assert.equal(await button('Guided').count(),0);
+    assert.equal(await button('Advanced').count(),0);
     await page.getByText('/terrainSamplingStep',{exact:true}).waitFor();
     await shot('advanced');
     await filter('continentZoom');
     assert.equal(await slider.getAttribute('max'),'512');
-    await click('Advanced');
-    assert.equal(Number(await slider.getAttribute('max')),4);
     assert.equal(await field('continentZoom').inputValue(),'12');
     await click('Archipelago');
     await click('Discard');
@@ -82,14 +81,11 @@ with zipfile.ZipFile(sys.stdout.buffer,'w') as archive:
     await compare('Noise');
     await shot('noise');
     await click('Apply value');
-    await click('Guided');
     await page.getByText('/composite/0/style/zoom',{exact:true}).waitFor();
     await click('Root');
     await click('Design');
     await field('Layer offsetX').waitFor();
-    await click('Advanced');
-    assert.equal(await field('Layer offsetX').count(),0);
-    await click('More parameters');
+    assert.equal(await button('More parameters').count(),0);
     assert.equal(await field('Layer offsetX').inputValue(),'4');
     await click('Settings');
     await page.setViewportSize({width:390,height:844});
@@ -100,8 +96,6 @@ with zipfile.ZipFile(sys.stdout.buffer,'w') as archive:
     assert(await page.evaluate(()=>document.body.scrollWidth<=innerWidth));
     await shot('mobile');
     await click('Apply value');
-    await click('Project menu');
-    await click('Switch to Advanced');
     await click('Details zoom');
     await page.getByText('/zoom',{exact:true}).waitFor();
     await click('Close');

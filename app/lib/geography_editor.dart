@@ -4,23 +4,19 @@ class _GeographyState {
   Object? key;
   Uint8List? image;
   WorldMap? map;
-  int turn = 0;
+  int fit = 0;
+  _FieldArea area=(x:0,z:0,span:3072.0);
   String layer = 'BIOME_LAND';
   String error = '';
-  void update(Pack pack, String file, Json doc, Atlas atlas, int seed) {
-    final next = (pack, file, layer, turn, seed);
+  void update(Pack pack, String file, int seed) {
+    final next = (pack, file, layer, seed, area);
     if (key == next) return;
     key = next;
     image = null;
     map = null;
     error = '';
     try {
-      if (file.startsWith('biomes/')) {
-        final model = biomeSketch(pack, doc, seed);
-        if (model.voxels.isNotEmpty) {
-          image = model.render(atlas, angle: turn, pixels: 480);
-        }
-      } else {
+      if (!file.startsWith('biomes/')) {
         final region = file.startsWith('regions/');
         final source = region || file == pack.dimension
             ? pack
@@ -30,8 +26,8 @@ class _GeographyState {
           MapRequest(
             region ? layer : 'REGION',
             region: region ? loadKey(file) : null,
-            size: 220,
-            scale: 14,
+            size: 512,
+            x:area.x,z:area.z,scale:area.span/512,
             water: false,
           ),
           seed,
@@ -127,42 +123,126 @@ extension _GeographyEditor on _Studio {
   void planBiome(String region) {
     final plan = BiomePlan(region);
     String? style = 'Forest';
-    String last = '';
-    Uint8List? sample;
+    bool inRegion = false;
+    Object? last;
+    Pack? sample;
+    String? samplePath, previewIssue;
+    String search = '';
+    ({
+      String title,
+      String value,
+      List<String> options,
+      void Function(String) change,
+    })?
+    picker;
     void show() => panel('Create biome', (w, h) {
+      // Keep the live surface mounted while a choice is open, including
+      // during searches through the Minecraft registry.
       Widget choose(
         String title,
         String value,
         Iterable<String> options,
         void Function(String) change,
-      ) => enumRow(title, value, options, (s) {
-        change(s);
-        style = null;
-        show();
-      }, title: title);
+      ) => choiceButton(
+        title,
+        value,
+        () => setState(() {
+          search = '';
+          picker = (
+            title: title,
+            value: value,
+            options: options.toList(),
+            change: change,
+          );
+        }),
+        title: title,
+      );
+      final owner = geographyDimension(pack, plan.region);
+      final dimension = pack.read(owner);
+      final hydro = objectOrEmpty(dimension['hydrology']);
+      final sea = WorldHeight.read(dimension, pack).sea;
+      final neighbor = plan.neighbor(pack);
+      String band(int min, int max) =>
+          min == max ? 'Y ${sea + min}' : 'Y ${sea + min}–${sea + max}';
+      final enabled = hydro['enabled'] == true;
+      final fluids = activeFluids(hydro);
+      final shared = index.sharedFluids(plan.region);
+      if (shared != null) fluids.retainAll(shared);
       final issue = plan.error(pack);
-      final key = '${plan.surface}/${plan.vegetation}/${plan.cover}';
+      final key = (
+        pack,
+        plan.region,
+        plan.terrain,
+        plan.heightShift,
+        plan.surface,
+        plan.vegetation,
+        plan.cover,
+        plan.climate,
+        plan.derivative,
+        plan.cave,
+        plan.water,
+        plan.enableHydrology,
+        plan.waterPlant,
+        plan.fluid,
+      );
       if (last != key) {
         last = key;
-        final doc = <String, dynamic>{
-          'layers': materialLayers(plan.surface),
-          if (plan.cover != 'None') 'decorators': [coverRecipe(plan.cover)],
-          if (plan.vegetation != 'None')
-            'objects': [
-              {
-                'place': ['procedural/sample'],
-              },
-            ],
-        };
-        final temp = Pack('preview', {
-          if (plan.vegetation != 'None')
-            'procedural/sample.json': encodeDocument(
-              recipeTemplate(plan.vegetation),
-            ),
-        });
-        sample = biomeSketch(temp, doc, seed).render(widget.atlas, pixels: 320);
+        final example = BiomePlan(plan.region)
+          ..id = 'studio-preview'
+          ..name = 'Biome preview'
+          ..terrain = plan.terrain
+          ..heightShift = plan.heightShift
+          ..surface = plan.surface
+          ..vegetation = plan.vegetation
+          ..cover = plan.cover
+          ..climate = plan.climate
+          ..derivative = plan.derivative
+          ..water = plan.water
+          ..enableHydrology = plan.enableHydrology
+          ..fluid = plan.fluid
+          ..waterPlant = plan.waterPlant
+          ..cave = plan.cave;
+        for (int i = 1; example.files.any(pack.files.containsKey); i++) {
+          example.id = 'studio-preview-$i';
+        }
+        previewIssue = example.error(pack);
+        sample = previewIssue == null ? example.build(pack) : null;
+        samplePath = example.biomePath;
       }
-      final name = stack([
+      final wide = w >= 740;
+      final presets = bar([
+        for (final s in BiomePlan.presets.keys)
+          tool(
+            s,
+            () => setState(() {
+              style = s;
+              plan.preset(s);
+              picker = null;
+            }),
+            active: style == s,
+          ),
+        Container(
+          width: 1,
+          height: 18,
+          margin: const EdgeInsets.symmetric(horizontal: 7),
+          color: paint.border,
+        ),
+        tool(
+          'Biome only',
+          () => setState(() => inRegion = false),
+          active: !inRegion,
+          tip: 'Use the new biome across the entire preview',
+        ),
+        tool(
+          'In region',
+          () => setState(() => inRegion = true),
+          active: inRegion,
+          tip: 'Mix the new biome with the other biomes in ${plan.region}',
+        ),
+      ], gap: 2);
+      final policy = plan.policy;
+      final form = stack([
+        if (!wide) presets,
         TextInput(
           label: 'Biome name',
           value: plan.name,
@@ -173,17 +253,52 @@ extension _GeographyEditor on _Studio {
           value: plan.id,
           onChanged: (s) => setState(() => plan.id = s),
         ),
-        choose(
-          'Land region',
-          plan.region,
-          index.targets('regions'),
-          (s) => plan.region = s,
+        choose('Land region', plan.region, index.targets('regions'), (s) {
+          plan.region = s;
+          if (geographyDimension(pack, s) != owner) {
+            plan.enableHydrology = false;
+            plan.fluid = null;
+          } else if (index.sharedFluids(s)?.contains(plan.fluid) == false) {
+            plan.fluid = null;
+          }
+        }),
+        choose('Terrain', plan.terrain, terrainShapes.keys, (s) {
+          plan.terrain = s;
+          plan.heightShift = 0;
+        }),
+        Row(
+          spacing: 4,
+          children: [
+            Expanded(
+              child: inspectorField(
+                'Elevation shift',
+                plan.heightShift,
+                (n) => setState(() => plan.heightShift = n.toInt()),
+              ),
+            ),
+            if (neighbor != null)
+              tool(
+                'Align height',
+                plan.heightShift == neighbor.shift
+                    ? null
+                    : () => setState(() => plan.heightShift = neighbor.shift),
+                tip:
+                    'Match the middle of the terrain range to ${neighbor.biome} and keep this shape',
+              ),
+            if (plan.heightShift != 0)
+              tool(
+                'Reset elevation shift',
+                () => setState(() => plan.heightShift = 0),
+                icon: ArcaneIcon.undo2,
+              ),
+          ],
         ),
-        choose(
-          'Terrain',
-          plan.terrain,
-          terrainShapes.keys,
-          (s) => plan.terrain = s,
+        hint(
+          [
+            'Terrain ${band(plan.low, plan.high)}',
+            if (neighbor != null)
+              '${neighbor.biome} ${band(neighbor.low, neighbor.high)}',
+          ].join('   ·   '),
         ),
         choose(
           'Surface layers',
@@ -191,91 +306,185 @@ extension _GeographyEditor on _Studio {
           materialPresets.keys,
           (s) => plan.surface = s,
         ),
-      ], gap: 6);
-      final preview = Image.memory(
-        sample!,
-        alt: 'Surface and vegetation sketch',
-        width: math.min(w, 200),
-        height: 190,
-      );
-      return scroll(
-        stack([
-          bar([
-            for (final s in BiomePlan.presets.keys)
-              tool(
-                s,
-                () => setState(() {
-                  style = s;
-                  plan.preset(s);
-                }),
-                active: style == s,
-              ),
-          ], gap: 2),
-          if (w >= 480)
-            Row(
-              spacing: 12,
-              children: [
-                Expanded(child: name),
-                preview,
-              ],
-            )
-          else ...[
-            name,
-            preview,
-          ],
-          choose(
-            'Climate',
-            plan.climate,
-            climates.keys,
-            (s) => plan.climate = s,
+        choose('Climate', plan.climate, climates.keys, (s) => plan.climate = s),
+        choose(
+          'Minecraft biome',
+          plan.derivative,
+          widget.schemas.registryValues({'x-registry': 'worldgen/biome'}),
+          (s) => plan.derivative = s,
+        ),
+        choose('Object', plan.vegetation, [
+          'None',
+          ...recipeTemplates,
+        ], (s) => plan.vegetation = s),
+        choose('Ground cover', plan.cover, [
+          'None',
+          ...groundCover.keys,
+        ], (s) => plan.cover = s),
+        choose('Underground', plan.cave, [
+          'None',
+          ...caveTemplates.keys,
+        ], (s) => plan.cave = s),
+        rule(),
+        if (!enabled)
+          _switch(
+            label: 'Enable hydrology in ${loadKey(owner)}',
+            value: plan.enableHydrology,
+            onChanged: (value) => setState(() => plan.enableHydrology = value),
           ),
-          choose(
-            'Minecraft biome',
-            plan.derivative,
-            widget.schemas.registryValues({'x-registry': 'worldgen/biome'}),
-            (s) => plan.derivative = s,
-          ),
-          choose('Object', plan.vegetation, [
-            'None',
-            ...recipeTemplates,
-          ], (s) => plan.vegetation = s),
-          choose('Ground cover', plan.cover, [
-            'None',
-            ...groundCover.keys,
-          ], (s) => plan.cover = s),
-          choose('Underground', plan.cave, [
-            'None',
-            ...caveTemplates.keys,
-          ], (s) => plan.cave = s),
+        choose('Water policy', plan.water, [
+          'From climate',
+          ...waterPolicies.keys,
+        ], (s) => plan.water = s),
+        if (fluids.isNotEmpty)
+          choose('Fluid profile', plan.fluid ?? 'Inherit', [
+            'Inherit',
+            ...fluids,
+          ], (s) => plan.fluid = s == 'Inherit' ? null : s),
+        choose('Water plants', plan.waterPlant, [
+          'Inherit',
+          'None',
+          ...waterPlants.keys,
+        ], (s) => plan.waterPlant = s),
+        if (!enabled && !plan.enableHydrology)
           hint(
-            'Creates ${plan.files.length} files and adds a land biome to ${plan.region}. Climate controls rainfall and pond density.',
+            'Hydrology is off. This biome’s water settings will be saved for later.',
+          )
+        else
+          hint(
+            'Rainfall ×${policy['rainfall']}   ·   Pond density ×${policy['pondDensity']}',
           ),
-          if (plan.cave != 'None')
-            hint('Enables carving in ${pack.dimension}.'),
-          if (issue != null && plan.id.isNotEmpty)
-            Text(issue, color: TextColor.error),
-          bar([
-            action(
-              'Create biome',
-              issue == null
-                  ? () {
-                      try {
-                        final next = plan.build(pack);
-                        closePanel();
-                        change(() => history!.edit(next));
-                        geographyFile(plan.biomePath);
-                      } catch (e) {
-                        setState(() => message = e.toString());
-                      }
-                    }
-                  : null,
-              primary: true,
+        if ((enabled || plan.enableHydrology) && hydro['density'] == 0)
+          hint('Water density is zero in $owner.'),
+        if (plan.cave != 'None') hint('Enables carving in $owner.'),
+        if (issue != null && plan.id.isNotEmpty)
+          Text(issue, color: TextColor.error),
+      ], gap: 4);
+      Widget body(double height) {
+        final previewHeight = wide
+            ? height
+            : math.min(360.0, math.max(246.0, w * .82));
+        final preview = SizedBox(
+          height: previewHeight,
+          child: sample == null
+              ? hint(previewIssue ?? 'Check the biome settings.')
+              : _ResourcePreview(
+                  this,
+                  sample!,
+                  samplePath!,
+                  seed,
+                  previewHeight,
+                  false,
+                  embedded: true,
+                  previewRegion: inRegion ? plan.region : null,
+                  key: ValueKey(samplePath),
+                ),
+        );
+        Widget fields() {
+          final menu = picker;
+          if (menu == null) {
+            return scroll(
+              wide ? form : stack([form, preview]),
+              height,
+              id: 'create-biome',
+            );
+          }
+          final options = menu.options
+              .where((s) => s.toLowerCase().contains(search.toLowerCase()))
+              .toList();
+          return stack([
+            Row(
+              children: [
+                Expanded(child: heading(menu.title)),
+                tool(
+                  'Close choices',
+                  () => setState(() => picker = null),
+                  icon: ArcaneIcon.x,
+                ),
+              ],
             ),
-            action('Cancel', closePanel),
-          ]),
-        ], gap: 5),
-        h,
-        id: 'create-biome',
+            searchBox(
+              'Search choices',
+              search,
+              (s) => setState(() => search = s),
+              autofocus: true,
+            ),
+            if (options.isEmpty)
+              hint('No matching choices.')
+            else
+              ListView.builder(
+                key: ValueKey((menu.title, search)),
+                height: math.max(28, height - 76),
+                itemExtent: 28,
+                itemCount: options.length,
+                itemBuilder: (_, i) => rowItem(
+                  options[i],
+                  () => setState(() {
+                    menu.change(options[i]);
+                    style = null;
+                    picker = null;
+                  }),
+                  active: menu.value == options[i],
+                ),
+              ),
+          ], gap: 6);
+        }
+
+        return wide
+            ? Row(
+                spacing: 14,
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  SizedBox(width: math.min(392.0, w * .43), child: fields()),
+                  Expanded(child: preview),
+                ],
+              )
+            : fields();
+      }
+
+      return SizedBox(
+        height: h,
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          spacing: 8,
+          children: [
+            if (wide) presets,
+            Expanded(
+              child: LayoutBuilder(
+                builder: (_, bounds) => body(math.max(1.0, bounds.maxHeight)),
+              ),
+            ),
+            Row(
+              spacing: 8,
+              children: [
+                action(
+                  'Create biome',
+                  issue == null && picker == null
+                      ? () {
+                          try {
+                            final next = plan.build(pack);
+                            closePanel();
+                            change(() => history!.edit(next));
+                            geographyFile(plan.biomePath);
+                          } catch (e) {
+                            setState(() => message = e.toString());
+                          }
+                        }
+                      : null,
+                  primary: true,
+                ),
+                action('Cancel', closePanel),
+                Expanded(
+                  child: label(
+                    '${plan.files.length} new files   ·   ${plan.region}',
+                    size: 12,
+                    muted: true,
+                  ),
+                ),
+              ],
+            ),
+          ],
+        ),
       );
     });
     show();
@@ -369,7 +578,7 @@ extension _GeographyEditor on _Studio {
               wrap: true,
               size: 12,
             ),
-            Checkbox(
+            _switch(
               label: 'Use a local height range',
               value: override,
               onChanged: (v) {
@@ -441,7 +650,7 @@ extension _GeographyEditor on _Studio {
                 'Water surface at Y $sea   ·   ${ceiling - sea - 1} blocks above',
               ),
             rule(),
-            Checkbox(
+            _switch(
               label: 'Use full height for teleportation',
               value: full && logical == span,
               onChanged: (v) => setState(() {
@@ -488,43 +697,41 @@ extension _GeographyEditor on _Studio {
   Widget geographyDesigner(double w, double h, Json doc) {
     final f = _Fields(this, doc);
     final dimension = fileType == 'dimensions', biome = fileType == 'biomes';
-    geography.update(pack, path, doc, widget.atlas, seed);
+    geography.update(pack, path, seed);
     final image = geography.image, map = geography.map;
-    final wide = w >= 650;
-    final height = math.max(
-      125.0,
-      math.min(
-        wide ? w - math.min(340, w * .49) - 44 : w - 38,
-        math.min(375.0, h * .48),
-      ),
-    );
-    final title = biome
-        ? 'Surface and vegetation sketch'
-        : dimension
+    final wide = w >= 680;
+    final height = wide ? math.max(150.0,h - 98) : math.max(150.0,h*.5);
+    final title = dimension
         ? 'Region assignments'
         : 'Biome assignments';
     return splitView(
       w,
       h,
-      inset(
+      biome ? _ResourcePreview(this, pack, path, seed,
+          tab == 'Tool' ? h - _editorRow : h, false, embedded: true,
+          key: ValueKey(path)) : inset(
         stack([
-          bar([
-            heading('${doc["name"] ?? loadKey(path)}'),
+          Row(children:[
+            Expanded(child:label('${doc["name"] ?? loadKey(path)}',bold:true)),
             if (dimension)
-              action('Create region', () => createRegion(path), primary: true)
+              tool('Create region', () => createRegion(path))
             else if (!biome)
-              action('Create biome', () => planBiome(path), primary: true),
-            if (biome)
-              action(
-                'Rotate sketch',
-                () => setState(() => geography.turn = (geography.turn + 1) % 4),
-              ),
+              tool('Create biome', () => planBiome(path)),
             if (!biome)
-              action(
+              tool(
                 'View map',
                 () => showView(dimension ? 'Regions' : 'Biomes'),
+                icon:ArcaneIcon.externalLink,
               ),
-            if (!dimension && !biome)
+            tool('Fit sketch',()=>setState((){
+              geography.fit++;
+              geography.area=(x:0,z:0,span:3072.0);
+            }),icon:ArcaneIcon.maximize),
+            tool('Save as template', () => saveTemplate(path),icon:ArcaneIcon.save),
+          ]),
+          rule(),
+          if (!dimension && !biome)
+            bar([
               for (final (key, title) in [
                 ('BIOME_LAND', 'Land'),
                 ('BIOME_SEA', 'Sea'),
@@ -538,19 +745,17 @@ extension _GeographyEditor on _Studio {
           ]),
           if (geography.error.isNotEmpty) hint(geography.error),
           if (image != null)
-            Center(
-              child: Image.memory(
-                image,
-                alt: title,
-                width: height,
-                height: height,
-              ),
-            ),
+            LayoutBuilder(builder:(_,bounds)=>_FieldView(image,title,bounds.maxWidth,height,
+              geography.area,(area)=>setState(()=>geography.area=area),
+              key:ValueKey((path,geography.fit)),overscan:1.28)),
           hint(
-            biome
-                ? '$title   ·   First procedural object and surface palette.'
-                : '$title   ·   Approximate sample, ${seed.toString()}',
+            '$title   ·   Estimate   ·   Seed $seed',
           ),
+        ],gap:7),
+      ),
+      stack([
+        heading(words(fileType)),
+        f.text('name'),
           if (map != null)
             bar([
               for (final share in map.shares.take(12))
@@ -577,21 +782,14 @@ extension _GeographyEditor on _Studio {
           if (biome) vegetationEditor(f),
           bar([
             if (dimension || biome)
-              action('Edit material layers', () {
+              tool('Edit material layers', () {
                 final file = path;
                 showView('Palettes');
                 selectToolFile(file);
               }),
-            action('Edit hydrology', () => showView('Hydrology')),
-            action('Save as template', () => saveTemplate(path)),
+            tool('Edit hydrology', () => editWaterAt(path)),
           ]),
           rule(),
-          assistant(fileType),
-        ], gap: 8),
-      ),
-      stack([
-        heading(words(fileType)),
-        f.text('name'),
         if (dimension) ...[
           assignmentList(f, 'regions', 'Regions'),
           group('World settings'),
@@ -642,8 +840,10 @@ extension _GeographyEditor on _Studio {
           ],
           climateEditor(f),
         ],
+        rule(),
+        assistant(fileType),
       ], gap: 7),
-      width: 340,
+      width: (w*.32).clamp(350.0,470.0),
       id: 'geography-$path',
     );
   }
@@ -838,22 +1038,27 @@ extension _GeographyEditor on _Studio {
           ], (s) => f.append('decorators', coverRecipe(s))),
         ),
         if (rows is List && rows.isNotEmpty)
-          action('All decorators', () => f.open('decorators')),
+          tool('All decorators', () => f.open('decorators')),
       ]),
       if (rows is List)
         for (final (i, row) in rows.indexed)
           if (row is Json)
-            bar([
-              if (row['palette'] is List)
+            Row(spacing:4,children:[
+              Expanded(child:Row(children:[
+                if (row['palette'] is List)
                 for (final block
-                    in (row['palette'] as List).whereType<Json>().take(6))
+                    in (row['palette'] as List).whereType<Json>().take(2))
                   if (block['block'] is String)
                     _Press(
                       'Decorator ${i + 1} ${block["block"]}',
                       () => f.child('decorators').child(i).open('palette'),
-                      height: 38,
+                      height: 32,
+                      padding: 2,
                       child: blockIcon(block['block'], 32),
                     ),
+                if (row['palette'] is List && row['palette'].length > 2)
+                  tool('+${row["palette"].length-2}',()=>f.child('decorators').child(i).open('palette')),
+              ])),
               SizedBox(
                 width: 164,
                 child: f
@@ -868,7 +1073,10 @@ extension _GeographyEditor on _Studio {
               ),
             ])
           else
-            rowItem('$row', () => f.open('decorators')),
+            rowItem('$row', () => pack.files.containsKey('$row.json')
+                ? openResource('$row.json') : f.open('decorators'),
+                text:'$row'.split('/').last,leading:fileIcon('$row.json'),
+                trailing:ArcaneIcon.externalLink(size:IconSize.xs)),
     ], gap: 5);
   }
 }

@@ -78,17 +78,17 @@ extension _PopulationEditor on _Studio {
           if (!plan.marker)
             option('Spawn in', plan.owner, owners, (s) => plan.owner = s),
           bar([
-            Checkbox(
+            _switch(
               label: 'Initial population',
               value: plan.initial,
               onChanged: (v) => setState(() => plan.initial = v),
             ),
-            Checkbox(
+            _switch(
               label: 'Use object marker',
               value: plan.marker,
               onChanged: (v) => setState(() => plan.marker = v),
             ),
-            Checkbox(
+            _switch(
               label: 'Replace vanilla drops',
               value: plan.replaceDrops,
               onChanged: (v) => setState(() => plan.replaceDrops = v),

@@ -694,7 +694,7 @@ extension _Templates on _Studio {
             if (item.parameters.isNotEmpty) group('Starting parameters'),
             for (final f in item.parameters)
               if (f.value is bool)
-                Checkbox(
+                _switch(
                   label: f.label,
                   value: inputs[f.id] == 'true',
                   onChanged: (v) => setState(() => inputs[f.id] = v.toString()),

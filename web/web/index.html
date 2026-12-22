@@ -5,7 +5,7 @@
 <meta name="viewport" content="width=device-width,initial-scale=1">
 <title>Iris Studio</title>
 <style>
-  html,body {margin:0; min-height:100%; background:#1e1f22; color:#e2e5eb; font-family:system-ui,sans-serif}
+  html,body {margin:0; min-height:100%; background:#1b1c1f; color:#e2e5eb; font-family:system-ui,sans-serif}
   * {box-sizing:border-box}
   html,body {height:100%;overflow:hidden}
   img {vertical-align:middle}
@@ -25,17 +25,52 @@
     transform:translateY(-1px) rotate(-45deg)
   }
   .arcane-ui .check input:disabled {opacity:.55}
+  .arcane-ui label.check > input[type=checkbox][role=switch]:not([data-choice]) {
+    appearance:none; display:flex!important; flex:none; cursor:pointer; margin:0; padding:1px;
+    width:104px!important; height:26px!important; border-radius:4px!important;
+    border:1px solid color-mix(in srgb,var(--muted) 40%,var(--face))!important;
+    background:var(--face)!important; font:12px/22px system-ui; color:var(--muted)
+  }
+  .arcane-ui label.check > input[type=checkbox][role=switch]:not([data-choice])::before,
+  .arcane-ui label.check > input[type=checkbox][role=switch]:not([data-choice])::after {
+    content:"True"; flex:1; text-align:center; border-radius:2px;
+    aspect-ratio:auto; background:none; height:22px
+  }
+  .arcane-ui label.check > input[type=checkbox][role=switch]:not([data-choice])::after {content:"False"}
+  .arcane-ui label.check > input[type=checkbox][role=switch]:not([data-choice]):checked::before,
+  .arcane-ui label.check > input[type=checkbox][role=switch]:not([data-choice]):not(:checked)::after {
+    background:var(--accent); color:white; font-weight:600
+  }
+  .arcane-ui input[role=switch]:focus-visible {outline-offset:2px}
   .arcane-ui input[type=search]::-webkit-search-cancel-button {appearance:none}
   .arcane-ui input:is([type=text],[type=search],[type=password]):focus-visible {
-    outline:1px solid var(--accent); outline-offset:2px; border-radius:3px
+    outline:none
   }
+  .arcane-ui div:has(> input:is([type=text],[type=search],[type=password]):focus-visible) {box-shadow:0 1px #548af7}
   @media (forced-colors:active) {
-    .arcane-ui .check input[type=checkbox]:not([role=switch]) {appearance:auto}
+    .arcane-ui .check input[type=checkbox] {appearance:auto}
+    .arcane-ui input[role=switch]:checked::before,.arcane-ui input[role=switch]:not(:checked)::after {
+      outline:2px solid Highlight; outline-offset:-2px
+    }
   }
   * {scrollbar-width:thin;scrollbar-color:#777b86 transparent}
   ::-webkit-scrollbar {width:8px;height:8px}
   ::-webkit-scrollbar-thumb {background:#777b86;border-radius:5px}
 </style>
+<script>
+  // Checkbox activation flips checked before click dispatch. Cancel a click
+  // on the already selected half. Space and label activation still toggle.
+  document.addEventListener('click', event => {
+    const input = event.target;
+    if (!event.detail || !input.matches('.arcane-ui input[role=switch]')) return;
+    const box = input.getBoundingClientRect();
+    if (event.clientX < box.left || event.clientX >= box.right) return;
+    if (input.checked !== (event.clientX < box.left + box.width / 2)) {
+      event.preventDefault();
+      event.stopImmediatePropagation();
+    }
+  }, true);
+</script>
 <script defer src="assets.js"></script>
 <script defer src="main.js"></script>
 </head>

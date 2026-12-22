@@ -2,8 +2,11 @@ part of 'studio.dart';
 
 class _CaveState {
   String tab = 'Shape', channel = 'Geometry', info = '', file = '';
-  int x = 0, y = 0, z = 0, offset = 0, slice = 32, turn = 0;
-  CavePlane axis = CavePlane.x;
+  int x = 0, y = 0, z = 0, offset = 0, slice = 63;
+  CavePlane axis = CavePlane.cutaway;
+  bool region = true;
+  RegionVolume? openings;
+  Pixels? frame;
   Object? revision, render;
   CaveVolume? design, combined;
   bool together = false;
@@ -41,15 +44,19 @@ class _CaveState {
       }
     }
     if (channel == 'Density' && volume.density == null) channel = 'Geometry';
-    final visual = (volume, combined, axis, slice, channel, turn % 4);
+    final visual = (
+      volume,
+      combined,
+      axis,
+      axis == CavePlane.cutaway ? null : slice,
+      channel,
+    );
     if (visual != render) {
-      image = volume.render(
-        axis,
-        slice,
-        channel: channel,
-        turn: turn,
-        other: combined,
-      );
+      if (axis == CavePlane.cutaway) {
+        openings = volume.openings(channel, other: combined);
+      } else {
+        image = volume.render(axis, slice, channel: channel, other: combined);
+      }
       render = visual;
       info = '';
     }
@@ -519,7 +526,7 @@ extension _CaveEditor on _Studio {
             () => run(() async {
               await host.save(
                 '${loadKey(path).split("/").last}-cave.png',
-                ui.image!,
+                axis == CavePlane.cutaway ? ui.frame!.png() : ui.image!,
               );
             }),
             icon: ArcaneIcon.download,
@@ -542,15 +549,15 @@ extension _CaveEditor on _Studio {
           for (final plane in CavePlane.values)
             tool(
               plane.title,
-              () => setState(() => ui.axis = plane),
+              () => setState(() {
+                if (axis == CavePlane.cutaway && slice == 63 && plane != axis) {
+                  ui.slice = 32;
+                }
+                if (axis != plane && plane == CavePlane.cutaway) ui.slice = 63;
+                ui.axis = plane;
+              }),
               active: axis == plane,
               tab: true,
-            ),
-          if (axis == CavePlane.cutaway)
-            tool(
-              'Rotate cutaway',
-              () => setState(() => ui.turn++),
-              icon: ArcaneIcon.rotateCw,
             ),
         ], gap: 2),
         bar([
@@ -573,27 +580,35 @@ extension _CaveEditor on _Studio {
         LayoutBuilder(
           builder: (_, bounds) {
             final side = math.min(bounds.maxWidth, math.max(206.0, h * .54));
+            if (axis == CavePlane.cutaway) {
+              return _TerrainView(
+                key: ValueKey(path),
+                area: ui.openings,
+                minimal: true,
+                initial: cube.y + slice,
+                atlas: widget.atlas,
+                height: side,
+                caption: 'Cave volume',
+                example: false,
+                capture: (pixels) => ui.frame = pixels,
+                save: (_) {},
+              );
+            }
             void point(double x, double y) {
-              if (axis == CavePlane.cutaway) return;
-              final u = (x / side * 64).floor().clamp(0, 63),
-                  v = (y / side * 64).floor().clamp(0, 63);
+              final u = (x * 64).floor().clamp(0, 63),
+                  v = (y * 64).floor().clamp(0, 63);
               final text = cube.describe(axis, u, v, slice);
               if (ui.info != text) setState(() => ui.info = text);
             }
 
-            return Center(
-              child: Surface(
-                ui.image,
-                side,
-                side,
-                'Cave volume',
-                pick: point,
-                hover: point,
-                drag: axis != CavePlane.cutaway
-                    ? null
-                    : (dx, dy) => setState(() => ui.turn += dx > 0 ? 1 : -1),
-              ).widget(),
-            );
+            return TerrainFrame.png(
+              ui.image!,
+              side,
+              'Cave volume',
+              (path, axis),
+              pick: point,
+              hover: point,
+            ).widget();
           },
         ),
         Row(
@@ -621,6 +636,10 @@ extension _CaveEditor on _Studio {
             label(current, size: 12, mono: true),
           ],
         ),
+        if (axis == CavePlane.cutaway && !ui.openings!.hasOpenings)
+          hint(
+            'No openings in this sample. Move the sample or change the depth.',
+          ),
         if (ui.info.isNotEmpty)
           label(ui.info, mono: true, size: 12, wrap: true),
         if (ui.channel == 'Difference')

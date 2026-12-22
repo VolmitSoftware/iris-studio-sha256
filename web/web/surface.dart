@@ -9,6 +9,65 @@ import 'package:jaspr/client.dart';
 import 'package:jaspr/dom.dart' as dom;
 import 'package:web/web.dart' as web;
 
+@JS('irisOpenPane')
+external JSFunction? _openPane(String title,double width,double height,JSFunction closed);
+
+class BrowserPaneWindow extends PaneWindow {
+  JSFunction? move;
+  @override
+  Future<bool> open(String title,double width,double height) async {
+    move=_openPane(title,width,height,(() {
+      move=null;
+      onClose?.call();
+    }).toJS);
+    return move!=null;
+  }
+  @override
+  void close() {
+    move?.callAsFunction(null,null);
+    move=null;
+  }
+}
+
+class BrowserPane extends StatefulComponent {
+  final BrowserPaneWindow window;
+  final Component child;
+  const BrowserPane(this.window,this.child);
+  @override
+  State<BrowserPane> createState()=>_BrowserPaneState();
+}
+
+class _BrowserPaneState extends State<BrowserPane> {
+  final node=GlobalNodeKey<web.HTMLDivElement>();
+  @override
+  Component build(BuildContext context) {
+    context.binding.addPostFrameCallback((){
+      if(mounted && node.currentNode!=null) component.window.move?.callAsFunction(null,node.currentNode);
+    });
+    return Component.element(tag:'div',key:node,children:[
+      Component.element(tag:'div',children:[component.child]),
+    ]);
+  }
+}
+
+Component browserEditorTab(EditorTabSurface tab, Component child) =>
+    Component.element(
+      tag: 'div',
+      events: {
+        'mouseenter': (_) => tab.hover(true),
+        'mouseleave': (_) => tab.hover(false),
+        'mousedown': (event) {
+          if ((event as web.MouseEvent).button == 1) event.preventDefault();
+        },
+        'auxclick': (event) {
+          if ((event as web.MouseEvent).button != 1) return;
+          event.preventDefault();
+          tab.close();
+        },
+      },
+      children: [child],
+    );
+
 // Pointer events may carry fractional CSS pixels (for example on a scaled
 // canvas). Reading those coordinates through integer getters fails in JS.
 extension type _Coordinates(JSObject _) implements JSObject {
@@ -19,6 +78,21 @@ extension type _Coordinates(JSObject _) implements JSObject {
 }
 
 final _sources = Expando<String>();
+
+void _panKey(web.Event event,void Function(double,double) pan) {
+  final key = event as web.KeyboardEvent;
+  if (key.altKey || key.metaKey || key.ctrlKey) return;
+  final step = key.shiftKey ? 128.0 : 32.0;
+  switch(key.key) {
+    case 'ArrowLeft': pan(step,0);
+    case 'ArrowRight': pan(-step,0);
+    case 'ArrowUp': pan(0,step);
+    case 'ArrowDown': pan(0,-step);
+    default: return;
+  }
+  key.preventDefault();
+  key.stopPropagation();
+}
 
 class BrowserSurface extends StatefulComponent {
   final Surface surface;
@@ -31,6 +105,7 @@ class _SurfaceState extends State<BrowserSurface> {
   int? pointer;
   double startX = 0, startY = 0, localX = 0, localY = 0;
   bool dragging = false;
+  bool panning = false;
 
   void cancel(web.Event e) {
     if ((e as web.PointerEvent).pointerId != pointer) return;
@@ -58,26 +133,65 @@ class _SurfaceState extends State<BrowserSurface> {
       tag: 'div',
       attributes: {
         'aria-label': s.label,
-        'role': image == null ? 'separator' : 'img',
+        if (s.drag != null || s.pan!=null) 'tabindex':'0',
+        'role': s.layers != null ? 'slider' : s.resize != null ? 'separator' : 'img',
+        if (s.layers case final levels?) ...{
+          'tabindex': '0',
+          'aria-orientation': s.horizontalLayers ? 'horizontal' : 'vertical',
+          'aria-valuemin': '${levels.min}',
+          'aria-valuemax': '${levels.max}',
+          'aria-valuenow': '${levels.value}',
+          'aria-valuetext': levels.description,
+        },
+        if(s.resize!=null) 'aria-orientation':s.vertical ? 'horizontal' : 'vertical',
       },
       styles: dom.Styles(
         raw: {
-          'width': '${s.width}px',
-          'height': image == null ? '100%' : '${s.height}px',
+          'width': s.vertical ? '100%' : '${s.width}px',
+          'height': s.resize!=null && !s.vertical ? '100%' : '${s.height}px',
           'touch-action': 'none',
-          'cursor': image == null ? 'col-resize' : 'crosshair',
+          'cursor': s.layers != null ? (s.horizontalLayers ? 'ew-resize' : 'ns-resize') : s.resize==null ? 'crosshair' : s.vertical ? 'row-resize' : 'col-resize',
           'background-size': 'cover',
           'background-position': 'center',
+          if (image != null) 'border-radius': '${studioRadius}px',
           if (image != null)
             'background-image':
                 'url("${_sources[image] ??= "data:image/png;base64,${base64Encode(image)}"}")',
         },
       ),
       events: {
+        if ((s.pan??s.drag) case final pan?) 'keydown': (e) => _panKey(e,pan),
+        if (s.layers case final levels?) 'keydown': (e) {
+          final key = e as web.KeyboardEvent;
+          if (key.key == ' ' && levels.swap != null) {
+            e.preventDefault();
+            e.stopPropagation();
+            if (!key.repeat) levels.swap!();
+            return;
+          }
+          final step = key.shiftKey ? 8 : 1;
+          final y = switch (key.key) {
+            'ArrowUp' || 'ArrowRight' => levels.value + step,
+            'ArrowDown' || 'ArrowLeft' => levels.value - step,
+            'Home' => levels.min,
+            'End' => levels.max,
+            _ => null,
+          };
+          if (y == null) return;
+          e.preventDefault();
+          e.stopPropagation();
+          levels.set(y.clamp(levels.min, levels.max));
+        },
+        if (s.clearSelection!=null) 'contextmenu':(e)=>e.preventDefault(),
         'pointerdown': (e) {
           final event = e as web.PointerEvent;
           final point = _Coordinates(event);
-          if (pointer != null || event.button != 0) return;
+          if(pointer!=null) return;
+          if(event.button==2) {s.clearSelection?.call();return;}
+          panning=event.button==1 && (s.pan!=null || s.shiftRange!=null);
+          if(panning) s.shiftRange?.call(point.offsetX,point.offsetY,true);
+          if (event.button != 0 && !panning) return;
+          if(panning) e.preventDefault();
           pointer = event.pointerId;
           localX = point.offsetX;
           localY = point.offsetY;
@@ -91,9 +205,15 @@ class _SurfaceState extends State<BrowserSurface> {
           final event = e as web.PointerEvent;
           final point = _Coordinates(event);
           if (pointer != null && pointer != event.pointerId) return;
-          if (pointer != null && s.resize != null) {
-            s.resize!(point.clientX - startX);
+          if(pointer!=null && panning) {
+            s.shiftRange?.call(point.offsetX,point.offsetY,false);
+            s.pan?.call(point.clientX-startX,point.clientY-startY);
+            startX=point.clientX;
+            startY=point.clientY;
+          } else if (pointer != null && s.resize != null) {
+            s.resize!(s.vertical ? point.clientY-startY : point.clientX - startX);
             startX = point.clientX;
+            startY = point.clientY;
           } else if (pointer != null && s.dragStart != null) {
             move(event);
           } else {
@@ -105,6 +225,11 @@ class _SurfaceState extends State<BrowserSurface> {
         'pointerup': (e) {
           final event = e as web.PointerEvent;
           if (pointer != event.pointerId) return;
+          if(panning) {
+            final p=_Coordinates(event);
+            s.shiftRange?.call(p.offsetX,p.offsetY,false);
+            pointer=null;panning=false;return;
+          }
           final point = _Coordinates(event);
           move(event);
           pointer = null;
@@ -117,9 +242,12 @@ class _SurfaceState extends State<BrowserSurface> {
           }
         },
         'wheel': (e) {
-          if (s.wheel == null) return;
+          if (s.wheel == null && s.wheelAt==null) return;
           e.preventDefault();
-          s.wheel?.call((e as web.WheelEvent).deltaY);
+          final delta=(e as web.WheelEvent).deltaY;
+          s.wheel?.call(delta);
+          s.wheelAt?.call(_Coordinates(e).offsetX,_Coordinates(e).offsetY,
+            delta*(e.deltaMode==1 ? 16 : e.deltaMode==2 ? s.height : 1));
         },
       },
     );
@@ -134,6 +262,7 @@ class BrowserTerrain extends StatefulComponent {
 }
 
 class _BrowserTerrainState extends State<BrowserTerrain> {
+  final turn=TurnGesture();
   final _viewport = GlobalNodeKey<web.HTMLDivElement>();
   // Jaspr reconciles element attributes before animation callbacks. Keep the
   // backing store private so a resize and its first paint are atomic.
@@ -149,6 +278,15 @@ class _BrowserTerrainState extends State<BrowserTerrain> {
   Object? _shown;
   int? _request;
   Object? _camera;
+  double travel = 0;
+  void point(web.Event e,bool click) {
+    final view = component.data;
+    if (click ? view.pick == null : view.hover == null) return;
+    final box = (e.currentTarget as web.Element).getBoundingClientRect();
+    final pos = _Coordinates(e);
+    view.point(click,(pos.clientX-box.left-dx)/scale,
+        (pos.clientY-box.top-dy)/scale,box.width,box.height);
+  }
   double scale = 1, dx = 0, dy = 0, lastX = 0, lastY = 0;
   int? pointer;
   String get transform => 'translate3d(${dx}px, ${dy}px, 0) scale($scale)';
@@ -178,7 +316,7 @@ class _BrowserTerrainState extends State<BrowserTerrain> {
     }
     final patch = _patch;
     if (patch == null ||
-        !RegionCrop.enabled(scale, web.window.devicePixelRatio)) {
+        !view.model && !RegionCrop.enabled(scale, web.window.devicePixelRatio)) {
       detail.style.display = 'none';
       canvas.style.removeProperty('clip-path');
       return;
@@ -207,6 +345,7 @@ class _BrowserTerrainState extends State<BrowserTerrain> {
   void wheel(web.Event e) {
     final event = e as web.WheelEvent;
     e.preventDefault();
+    if(component.data.walkKey!=null) return;
     final box = (e.currentTarget as web.Element).getBoundingClientRect();
     final point = _Coordinates(e);
     final unit = switch (event.deltaMode) {
@@ -216,7 +355,7 @@ class _BrowserTerrainState extends State<BrowserTerrain> {
     };
     final next = (scale * math.exp(-event.deltaY * unit / 350)).clamp(
       .5,
-      component.data.viewport == null ? 12.0 : 64.0,
+      component.data.orbit!=null ? 64.0 : component.data.model || component.data.viewport == null ? 12.0 : 64.0,
     );
     final change = next / scale;
     dx += (point.clientX - box.left - dx) * (1 - change);
@@ -228,6 +367,7 @@ class _BrowserTerrainState extends State<BrowserTerrain> {
 
   @override
   void dispose() {
+    turn.end();
     _resize?.disconnect();
     if (_request case final id?) web.window.cancelAnimationFrame(id);
     super.dispose();
@@ -237,13 +377,17 @@ class _BrowserTerrainState extends State<BrowserTerrain> {
   Component build(BuildContext context) {
     final view = component.data;
     if (_camera != view.camera) {
+      turn.end();
       _camera = view.camera;
+      if(view.walkKey!=null) {
+        web.window.requestAnimationFrame((double _){_viewport.currentNode?.focus();}.toJS);
+      }
       dx = dy = 0;
       scale = 1;
       pointer = null;
       move(report: false);
     }
-    if (view.frame != _shown || view.patch != _patch) {
+    if (view.source != _shown || view.patch != _patch) {
       _request ??= web.window.requestAnimationFrame(
         ((num _) {
           _request = null;
@@ -273,8 +417,21 @@ class _BrowserTerrainState extends State<BrowserTerrain> {
             context.putImageData(data, 0, 0);
           }
 
-          final frame = component.data.frame;
-          if (frame != _shown) {
+          final source = component.data.source;
+          final refreshModel=component.data.model && source!=_shown;
+          if (source is Uint8List && source != _shown) {
+            _shown = source;
+            final image = web.HTMLImageElement();
+            image.onLoad.first.then((_) {
+              if (!mounted || component.data.source != source) return;
+              canvas.width = image.naturalWidth;
+              canvas.height = image.naturalHeight;
+              (canvas.getContext('2d') as web.CanvasRenderingContext2D).drawImage(image,0,0);
+              move(report:false);
+            });
+            image.src = _sources[source] ??= 'data:image/png;base64,${base64Encode(source)}';
+          } else if (source != _shown) {
+            final frame = component.data.frame;
             paint(
               canvas,
               frame.width,
@@ -300,7 +457,7 @@ class _BrowserTerrainState extends State<BrowserTerrain> {
               );
             }
           }
-          move(report: false);
+          move(report: refreshModel);
         }).toJS,
       );
     }
@@ -312,6 +469,7 @@ class _BrowserTerrainState extends State<BrowserTerrain> {
           'height': '${view.height}px',
           'width': '100%',
           'overflow': 'hidden',
+          'border-radius': '${studioRadius}px',
           'cursor': 'grab',
           'touch-action': 'none',
           'user-select': 'none',
@@ -319,10 +477,45 @@ class _BrowserTerrainState extends State<BrowserTerrain> {
       ),
       events: {
         'wheel': wheel,
+        if(view.rotate!=null || view.orbit!=null) 'contextmenu':(e)=>e.preventDefault(),
+        if(view.walkKey case final key?) ...{
+          for(final type in ['keydown','keyup'])
+            type:(e){
+              final event=e as web.KeyboardEvent;
+              if(key(event.key==' ' ? 'SPACE' : event.key.toUpperCase(),type=='keydown')){
+                e.preventDefault();
+                e.stopPropagation();
+              }
+            },
+          'blur':(_)=>key('BLUR',false),
+        } else 'keydown': (e) => _panKey(e,(x,y) {
+          dx += x;
+          dy += y;
+          move();
+        }),
+        if (view.model || view.source is Uint8List) 'dblclick': (_) {
+          scale=1;
+          dx=dy=0;
+          move();
+        },
         'pointerdown': (e) {
           final event = e as web.PointerEvent;
-          if (!event.isPrimary || event.button != 0) return;
+          if(!event.isPrimary) return;
+          if(view.walkKey!=null) _viewport.currentNode?.focus();
+          if((event.button==2 || event.button==0 && view.walkKey!=null) && (view.rotate!=null || view.orbit!=null)) {
+            event.preventDefault();
+            (event.currentTarget as web.Element).setPointerCapture(event.pointerId);
+            final box=(event.currentTarget as web.Element).getBoundingClientRect();
+            final point=_Coordinates(event);
+            view.grabAt((point.clientX-box.left-dx)/scale,(point.clientY-box.top-dy)/scale,
+              box.width,box.height,scale*web.window.devicePixelRatio);
+            turn.begin(event.pointerId,_Coordinates(event).clientX,(d)=>component.data.rotate?.call(d),
+                y:_Coordinates(event).clientY,orbit:view.orbit);
+            return;
+          }
+          if(event.button!=0) return;
           pointer = event.pointerId;
+          travel = 0;
           (e.currentTarget as web.Element).setPointerCapture(event.pointerId);
           final point = _Coordinates(event);
           lastX = point.clientX;
@@ -330,18 +523,34 @@ class _BrowserTerrainState extends State<BrowserTerrain> {
         },
         'pointermove': (e) {
           final event = e as web.PointerEvent;
+          if(turn.pointer==event.pointerId) {
+            turn.move(event.pointerId,_Coordinates(event).clientX,view.rotate,y:_Coordinates(event).clientY);
+            return;
+          }
+          if (pointer == null) {
+            this.point(e,false);
+            return;
+          }
           if (pointer != event.pointerId) return;
           final point = _Coordinates(event);
+          travel += (point.clientX-lastX).abs()+(point.clientY-lastY).abs();
           dx += point.clientX - lastX;
           dy += point.clientY - lastY;
           lastX = point.clientX;
           lastY = point.clientY;
           move();
         },
-        'lostpointercapture': (_) => pointer = null,
+        'pointerup': (e) {
+          turn.release((e as web.PointerEvent).pointerId,view.rotate);
+          if (e.pointerId != pointer) return;
+          pointer = null;
+          if (travel < 4) point(e,true);
+        },
+        'lostpointercapture': (_) {turn.end();pointer=null;},
+        'pointercancel': (_) {turn.end();pointer=null;},
       },
       key: _viewport,
-      attributes: {'role': 'img', 'aria-label': view.label},
+      attributes: {'role': 'img', 'aria-label': view.label, 'tabindex':'0'},
     );
   }
 }

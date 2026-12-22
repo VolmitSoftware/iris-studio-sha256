@@ -8,6 +8,7 @@ import 'package:image/image.dart' as im;
 import 'package:iris_studio/atlas.dart';
 import 'package:iris_studio/creation.dart';
 import 'package:iris_studio/landscapes.dart';
+import 'package:iris_studio/mojang_io.dart';
 import 'package:iris_studio/pack.dart';
 import 'package:iris_studio/preview.dart';
 import 'package:iris_studio/revisions.dart';
@@ -15,14 +16,14 @@ import 'package:iris_studio/region.dart';
 import 'package:iris_studio/samples.dart';
 
 /// Build the small offline gallery after desktop/check_foundations.dart --samples.
-void main(List<String> args) {
+Future<void> main(List<String> args) async {
   const path = '../build/foundations';
   final file = File('lib/assets/samples.zip');
   final iconsOnly = args.contains('--regions-only');
   final archive = iconsOnly
       ? ZipDecoder().decodeBytes(file.readAsBytesSync())
       : Archive();
-  final atlas = Atlas(File('lib/assets/VolmitAtlas.zip').readAsBytesSync());
+  final Atlas atlas = await repositoryAtlas('..');
   final catalog = LandscapeCatalog(
     File('lib/assets/landscapes.zip').readAsBytesSync(),
   );

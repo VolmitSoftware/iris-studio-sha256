@@ -38,11 +38,11 @@ extension _Picks on _Studio {
   double inspectorWidth(double width) {
     final free = width - (showSide && !narrow ? panelWidth : 0);
     if (!legend || free < 610 || narrow) return 0;
-    return pickView ? math.min(330, free * .42) : 250;
+    return paneWidth('Legend',pickView ? math.min(330, free * .42) : 250,240,free-350);
   }
 
   void highlight(String? next) {
-    if (world == null || generating) return;
+    if (world == null || generating && (view != 'Rivers' || world!.complete)) return;
     highlighted = highlighted == next ? null : next;
     renderMap();
   }
@@ -265,9 +265,75 @@ extension _Picks on _Studio {
     ], gap: 0);
   }
 
+  Uint8List mapPixels(WorldMap map) =>
+      showSurfaceMaterials(map, riverMaterialOverride)
+          ? waterMaterialImage(map, widget.atlas)
+          : map.image;
+
+  Widget waterMaterialsBar(
+    MapStats stats, bool active, void Function() toggle, {bool legend = false}
+  ) {
+    final rows = stats.materials.entries.toList()
+      ..sort((a, b) => b.value.compareTo(a.value));
+    final button = tool(
+      active ? 'Show water features' : 'Show surface materials', toggle,
+      icon: ArcaneIcon.palette, active: active,
+      tip: 'Switch between block colors and water feature colors',
+    );
+    Widget item(MapEntry<String, int> row) {
+      final name = words(row.key.split('[').first.replaceFirst('minecraft:', ''));
+      return Row(
+        mainAxisSize: legend ? MainAxisSize.max : MainAxisSize.min,
+        spacing: 5,
+        children: [
+          blockIcon(row.key, 17),
+          if (legend) Expanded(child: label(name, size: 12))
+          else label(name, size: 11),
+          label(_percent(row.value / stats.box.samples), size: 11, muted: legend),
+        ],
+      );
+    }
+    if (!legend) return bar([button, ...rows.map(item)], gap: 10);
+    return stack([
+      Row(children: [Expanded(child: group('Surface materials')), button]),
+      if (rows.isEmpty) hint('No surface material in this selection.'),
+      for (final row in rows) inset(item(row), x: 6, y: 2),
+    ], gap: 3);
+  }
+
   Widget mapInspector(WorldMap map, double height) {
-    final shares = map.shares;
+    final stats=measured??map.visible;
+    final shares = stats.shares;
+    final selection=measured!=null;
+    final box=stats.box,r=map.request;
+    final dx=(box.x1-box.x0)*r.scale,dz=(box.z1-box.z0)*r.scale;
+    final levels=stats.levels.keys.toList()..sort();
+    final range=levels.isEmpty ? 0 : levels.last-levels.first+1;
+    final step=math.max(1,(range/6).ceil());
+    final header=selection || levels.isNotEmpty;
+    final headerHeight=header ? (selection ? 68.0 : 39.0) +
+        (levels.isEmpty ? 0 : 24.0+20*(range/step).ceil()) : 0.0;
+    Widget summary()=>inset(stack([
+      if(selection)...[
+        Row(children:[
+          Expanded(child:label('Selection   ·   ${box.samples} samples',bold:true,size:12)),
+          tool('Clear selection',()=>setState(()=>measured=null),icon:ArcaneIcon.x,
+            height:24,tip:'Clear selection · Right-click the map'),
+        ]),
+        label('${dx.toStringAsFixed(1)} × ${dz.toStringAsFixed(1)} blocks',size:12),
+      ],
+      if(levels.isNotEmpty)...[
+        label('Y ${levels.first} to ${levels.last}   ·   Mean ${stats.mean.toStringAsFixed(1)}',size:12,bold:true),
+        for(int low=levels.first;low<=levels.last;low+=step)
+          _heightBand(stats,low,math.min(low+step-1,levels.last)),
+      ],
+      if(!selection) label('Drag to measure an area',size:11,muted:true),
+      rule(),
+    ],gap:3),y:6);
+    final summarySpace=math.min(headerHeight,math.max(0.0,height-110));
     if (view == 'Rivers') {
+      final (rx, rz) = map.regionAt(measured?.box);
+      final byBlock = showSurfaceMaterials(map, riverMaterialOverride);
       final fractions = {
         for (final row in shares) row.subject.path: row.fraction,
       };
@@ -277,6 +343,7 @@ extension _Picks on _Studio {
         child: scroll(
           inset(
             stack([
+              if(header) summary(),
               Row(
                 children: [
                   Expanded(child: group('Water features')),
@@ -287,11 +354,13 @@ extension _Picks on _Studio {
                   ),
                 ],
               ),
+              hint('Seed $worldSeed   ·   ${_percent(shares.fold<double>(0, (total, row) => total + row.fraction))} ${map.complete ? "coverage" : "so far"}'),
+              if (generating) hint(activity),
               for (final subject in map.subjects.values)
                 rowItem(
                   subject.name,
                   () => highlight(subject.path),
-                  leading: swatch(subject.color),
+                  leading: byBlock ? null : swatch(subject.color),
                   height: 26,
                   active: highlighted == subject.path,
                   trailing: label(
@@ -300,20 +369,29 @@ extension _Picks on _Studio {
                     muted: true,
                   ),
                 ),
-              if (!map.complete)
-                hint(
-                  'Coverage is still loading. Refresh to pick up new plans.',
+              if (map.visible.materials.isNotEmpty) ...[
+                rule(),
+                waterMaterialsBar(
+                  stats, byBlock,
+                  () => setState(() => riverMaterialOverride = !byBlock),
+                  legend: true,
                 ),
+              ],
+              if (!map.complete && !generating)
+                hint('Partial coverage. Refresh to continue planning.'),
               if (map.request.scale > 16)
                 hint('Zoom to 16 blocks per pixel or closer to see water.'),
               if (!map.exact) hint('Approximate water sketch.'),
               rule(),
               bar([
+                tool('View in 3D', () => inspectRiverRegion(map, measured?.box),
+                    icon: ArcaneIcon.box,
+                    tip: 'Open r.$rx.$rz at the selection or map center'),
                 action('Edit hydrology', () {
                   closePanel();
                   editWaterAt(pack.dimension);
                 }),
-                tool('Refresh water', renderMap, icon: ArcaneIcon.rotateCw),
+                tool('Refresh water', () => renderMap(force: true), icon: ArcaneIcon.rotateCw),
               ]),
             ], gap: 4),
           ),
@@ -321,10 +399,10 @@ extension _Picks on _Studio {
         ),
       );
     }
-    final summaryHeight = !pickView || height < 312
+    final summaryHeight = !pickView || selection || height < 312
         ? 0.0
-        : (height * .53).roundToDouble();
-    final bottom = height - summaryHeight;
+        : paneWidth('Map picks',(height*.53).roundToDouble(),138,height-144);
+    final bottom = height - summaryHeight - summarySpace;
     final seen = <String>{}, duplicates = <String>{};
     for (final row in shares) {
       if (!seen.add(row.subject.name)) duplicates.add(row.subject.name);
@@ -333,11 +411,14 @@ extension _Picks on _Studio {
       color: paint.panel,
       height: height,
       child: stack([
-        if (summaryHeight > 0) _picks(map, summaryHeight),
-        rule(),
+        if(header) scroll(summary(),summarySpace),
+        if (summaryHeight > 0) ...[
+          _picks(map, summaryHeight-6),
+          rowDivider('Map picks',summaryHeight,138,height-144),
+        ] else rule(),
         Row(
           children: [
-            Expanded(child: group('${shares.length} in view')),
+            Expanded(child: group('${shares.length} in ${selection ? "selection" : "view"}')),
             if (highlighted != null)
               tool('Clear highlight', () => highlight(null)),
             if (summaryHeight == 0)
@@ -349,7 +430,8 @@ extension _Picks on _Studio {
           ],
         ),
         if (shares.isEmpty)
-          inset(hint('This layer has no labeled samples in view.'))
+          if(levels.isEmpty) inset(hint('No labeled samples in this area.'))
+          else const SizedBox.shrink()
         else ...[
           ListView.builder(
             height: math.max(24.0, bottom - 61),
@@ -390,11 +472,28 @@ extension _Picks on _Studio {
             },
           ),
           inset(
-            label('Click to highlight  ·  Esc clears', size: 11, muted: true),
+            label(selection ? 'Right-click to clear' : 'Drag to measure   ·   Middle-drag to pan', size: 11, muted: true),
             y: 7,
           ),
         ],
       ], gap: 0),
     );
+  }
+
+  Widget _heightBand(MapStats stats,int low,int high) {
+    int count=0;
+    for(int y=low;y<=high;y++) {
+      count+=stats.levels[y]??0;
+    }
+    final fraction=count/stats.box.samples;
+    return SizedBox(height:17,child:Row(children:[
+      SizedBox(width:83,child:label(low==high?'Y $low':'$low – $high',mono:true,size:11)),
+      Expanded(child:LayoutBuilder(builder:(_,bounds)=>Stack(children:[
+        Container(width:bounds.maxWidth,height:6,color:paint.divider),
+        if(fraction>0) Container(width:bounds.maxWidth*fraction,height:6,color:paint.accent),
+      ]))),
+      const SizedBox(width:8),
+      SizedBox(width:46,child:label(_percent(fraction),size:11)),
+    ]));
   }
 }

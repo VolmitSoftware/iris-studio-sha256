@@ -2,7 +2,6 @@ package art.arcane.iris.studio.map;
 
 import art.arcane.iris.configuration.IrisSettings;
 import art.arcane.iris.generation.runtime.Engine;
-import art.arcane.iris.spi.IrisPlatforms;
 import art.arcane.iris.studio.view.GuiHost;
 
 import javax.imageio.ImageIO;
@@ -45,13 +44,12 @@ public final class StudioWindow {
         GuiHost.set(new GuiHost.Provider() {
             public Engine findActiveEngine() { return engine; }
         });
-        var cache = IrisPlatforms.get().dataFolder().toPath().resolve("cache/VolmitAtlas.zip");
-        Files.createDirectories(cache.getParent());
-        try (var input = getClass().getResourceAsStream("/volmit-atlas/VolmitAtlas.zip")) {
-            if (input == null) throw new IOException("Missing bundled VolmitAtlas");
-            Files.write(cache, VolmitAtlasSource.readVerified(input));
-        }
-        VolmitAtlas.requireLoaded();
+        String source = System.getProperty("iris.studio.textures");
+        java.util.Map<String, byte[]> images = source == null ? java.util.Map.of()
+                : StudioTexturePack.read(Path.of(source));
+        BlockTextures.initializePreview(new StudioAssets(images, () -> {
+            throw new IOException("Studio received no Minecraft textures");
+        }));
         IrisSettings.get().getGui().setTheme((dark ? StudioTheme.Mode.DARK : StudioTheme.Mode.LIGHT).settingName());
         try {
             MapWindow.openStudio(new PaletteExplorerStart(engine, null, null, null, x, z));

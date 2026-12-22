@@ -53,6 +53,46 @@ Uint8List volume(String material, {bool terrace = false}) {
 }
 
 void main() {
+  test('isolating cave fluids preserves buried pools and omits dry openings and the sea', () async {
+    final terrain = await RegionVolume.estimate(
+      -32,
+      0,
+      -64,
+      16,
+      [
+        'stone',
+        'air',
+        'water',
+        'lava',
+        'minecraft:oak_fence[waterlogged=true]',
+        'kelp_plant',
+        'lily_pad',
+      ],
+      (x, z, emit) {
+        emit(0, 0);
+        if (x == 0 && z < 4) {
+          emit(1, 2 + z);
+          emit(2, 1);
+          emit(6, 0);
+        }
+        emit(7, 2);
+        emit(8, 6);
+        emit(9, 1);
+      },
+      () => true,
+    );
+    final fluids = terrain.caveFluids;
+    expect(fluids.limits, terrain.limits);
+    expect(fluids.busiestLayer, -63);
+    for (int z = 0; z < 4; z++) {
+      expect(fluids.block(0, z, -63), z == 1 ? 'lava' : 'water');
+      expect(fluids.block(0, z, -62), 'air');
+      expect(fluids.block(0, z, -57), 'air');
+      expect(terrain.cavities.block(0, z, -62), 'opening');
+    }
+    expect(terrain.caveFluids, same(fluids));
+  });
+
   final samples = TerrainSamples(
     File('lib/assets/samples.zip').readAsBytesSync(),
   );

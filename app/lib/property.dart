@@ -10,10 +10,10 @@ class _Cursor {
   late final dynamic value;
   late final Json schema;
   late final Json available;
-  _Cursor(this.app, this.document)
+  _Cursor(this.app, this.document, [List<dynamic>? branch])
     : path = app.path,
       type = app.fileType,
-      trail = List.of(app.crumbs) {
+      trail = List.of(branch ?? app.crumbs) {
     final schemas = app.widget.schemas;
     dynamic target = document;
     var node = schemas.root(type);
@@ -67,12 +67,18 @@ class _Cursor {
     final root = jsonDecode(utf8.decode(pack.files[path]!));
     dynamic owner = root;
     for (final step in trail) {
+      if (!(owner is Map && owner.containsKey(step) ||
+          owner is List && step is int && step >= 0 && step < owner.length)) {
+        return;
+      }
       owner = owner[step];
     }
     apply(owner);
     app.change(() {
       app.history!.edit(pack.write(path, root));
+      app.activateBranch(trail);
       after?.call();
+      app.activateBranch(validTrail(root, app.crumbs));
     });
   }
 
@@ -112,7 +118,7 @@ class _Cursor {
         app.selectedKey = '$key';
         if (!has(key) && app.filter.isNotEmpty) app.filter = '$key';
         if (enter) {
-          app.crumbs.add(key);
+          app.activateBranch([...trail, key]);
           app.filter = app.selectedKey = '';
           app.allKeys = true;
         }
@@ -146,15 +152,60 @@ class _Cursor {
   );
 }
 
+class _SettingRow extends StatefulWidget {
+  final Widget child;
+  final Color background;
+  final String help;
+  const _SettingRow(this.background, this.help, this.child, {super.key});
+  @override
+  State<_SettingRow> createState() => _SettingRowState();
+}
+
+class _SettingRowState extends State<_SettingRow> {
+  bool hover = false;
+  @override
+  Widget build(BuildContext context) => OnHover(
+    action: (v) {
+      if (mounted && v != hover) setState(() => hover = v);
+    },
+    child: Tooltip(
+      message: widget.help,
+      child: Container(
+        color: hover ? StudioColors(context.isDark).hover : widget.background,
+        child: widget.child,
+      ),
+    ),
+  );
+}
+
 extension _Properties on _Studio {
-  void descend(dynamic key) => setState(() {
-    crumbs.add(key);
-    filter = selectedKey = '';
-    allKeys = true;
+  Set<String> get expanded => expandedSettings.putIfAbsent(path, () => {});
+  void activateBranch(List<dynamic> trail) {
+    crumbs
+      ..clear()
+      ..addAll(trail);
+    for (int i = 1; i <= trail.length; i++) {
+      expanded.add(jsonEncode(trail.take(i).toList()));
+    }
+  }
+
+  void descend(_Cursor c, dynamic key) => setState(() {
+    final next = [...c.trail, key];
+    if (expanded.remove(jsonEncode(next))) {
+      activateBranch(c.trail);
+      selectedKey = '$key';
+    } else {
+      activateBranch(next);
+      selectedKey = '';
+    }
+    filter = '';
   });
   void selectKey(_Cursor c, dynamic key) {
-    setState(() => selectedKey = '$key');
-    if (winWidth - (showSide && !narrow ? panelWidth : 0) < 820) {
+    setState(() {
+      activateBranch(c.trail);
+      selectedKey = '$key';
+    });
+    if (!settingsSide) {
       panel('Setting details', (w, h) => scroll(detail(c, key), h));
     }
   }
@@ -198,11 +249,12 @@ extension _Properties on _Studio {
           ? c.document
           : pack.read(pack.dimension);
       final hydro = objectOrEmpty(dimension['hydrology']);
+      final shared = key == 'seam' ? null : index.sharedFluids(c.path);
       final ids = activeFluids(hydro);
       pickValue(
         key == 'seam' ? 'Seam profile' : 'Fluid profile',
         existing is String ? existing : '',
-        [
+        shared != null ? [for (final id in shared) _Option(id, '')] : [
           for (final item in waterRows(hydro, 'fluids'))
             if (item['name'] is String &&
                 (key == 'seam'
@@ -348,7 +400,7 @@ extension _Properties on _Studio {
       (value) {
         final schema = options.firstWhere((o) => o['x-label'] == value);
         if (!adding && current['x-label'] == schema['x-label'] && c.has(key)) {
-          if (c.get(key) is List || c.get(key) is Map) descend(key);
+          if (c.get(key) is List || c.get(key) is Map) descend(c, key);
           return;
         }
         chooseProperty(c, key, schema);
@@ -438,10 +490,15 @@ extension _Properties on _Studio {
     });
   }
 
-  Widget properties(double width, double h, dynamic doc) {
+  Widget properties(
+    double width,
+    double h,
+    dynamic doc, {
+    required bool preview,
+  }) {
+    activateBranch(validTrail(doc, crumbs));
     final c = _Cursor(this, doc);
-    final side = width >= 820 ? (width * .29).clamp(250.0, 342.0) : 0.0;
-    final w = width - side;
+    final maxSide = width - 490;
     final list = c.value is List;
     final keys = <dynamic>[
       if (list)
@@ -464,13 +521,36 @@ extension _Properties on _Studio {
             .contains(q);
     final visible = keys.where(matches).toList();
     final possible = absent.where(matches).toList();
-    final rows = <dynamic>[
-      ...visible,
-      if ((allKeys || q.isNotEmpty) && possible.isNotEmpty) ...[
-        null,
-        ...possible,
-      ],
-    ];
+    final rows = <(_Cursor, dynamic)>[];
+    void append(_Cursor branch) {
+      final active = jsonEncode(branch.trail) == jsonEncode(crumbs);
+      final entries = active
+          ? visible
+          : branch.value is Map
+          ? (branch.value as Map).keys
+          : Iterable.generate(branch.value.length as int);
+      for (final key in entries) {
+        rows.add((branch, key));
+        final value = branch.get(key);
+        if (value is! Map && value is! List) continue;
+        final next = [...branch.trail, key];
+        if (expanded.contains(jsonEncode(next))) {
+          append(_Cursor(this, doc, next));
+        }
+      }
+      if (active && (allKeys || q.isNotEmpty) && possible.isNotEmpty) {
+        rows.add((branch, null));
+        for (final key in possible) {
+          rows.add((branch, key));
+        }
+      }
+      if (branch.trail.isNotEmpty &&
+          branch.value.isEmpty == true &&
+          (!active || possible.isEmpty || !allKeys)) {
+        rows.add((branch, null));
+      }
+    }
+
     final selected =
         [
           ...visible,
@@ -478,43 +558,57 @@ extension _Properties on _Studio {
         ].where((k) => '$k' == selectedKey).firstOrNull ??
         visible.firstOrNull ??
         possible.firstOrNull;
+    final details = selected != null && (selectedKey.isNotEmpty || q.isNotEmpty);
+    final side = width >= 760 && (preview || details)
+        ? paneWidth('Inspector', (width * .29).clamp(260.0, 342.0),250,maxSide) : 0.0;
+    settingsSide = side > 0;
+    final w = width - side;
     if (c.value is! List && c.value is! Map) {
       return scalarRoot(w, h, doc);
     }
+    append(q.isEmpty ? _Cursor(this, doc, []) : c);
     final tall = w < 525;
-    final barHeight = tall ? 128.0 : 91.0;
+    if (revealBranch || q.isNotEmpty) {
+      final first = rows.indexWhere((r)=>jsonEncode(r.$1.trail)==jsonEncode(crumbs));
+      branchOffset = math.max(0,first-2) * (tall ? 68.0 : 36.0);
+      revealBranch = false;
+    }
     final add = list ? 'Add item' : 'Add property';
     final allowed =
         !list || c.value.length < (c.schema['maxItems'] ?? double.infinity);
-    final addButton = action(
-      add,
-      !allowed
-          ? null
-          : () {
-              if (list) {
-                final key = c.value.length;
-                final kinds = c.choices(key);
-                if (kinds.length == 1 ||
-                    (kinds.length == 2 && kinds.last['x-snippet'] == true)) {
-                  chooseProperty(c, key, kinds.first);
-                } else {
-                  changeForm(c, key, adding: true);
-                }
-              } else {
-                addKey(c);
-              }
-            },
-      primary: true,
-    );
+    void insert() {
+      if (list) {
+        final key = c.value.length;
+        final kinds = c.choices(key);
+        if (kinds.length == 1 ||
+            (kinds.length == 2 && kinds.last['x-snippet'] == true)) {
+          chooseProperty(c, key, kinds.first);
+        } else {
+          changeForm(c, key, adding: true);
+        }
+      } else {
+        addKey(c);
+      }
+    }
+
     final crumbBar = Row(
       children: [
         if (crumbs.isNotEmpty)
-          tool('Up one level', up, icon: ArcaneIcon.arrowUp),
+          tool(
+            'Up one level',
+            () => setState(() {
+              expanded.remove(jsonEncode(crumbs));
+              selectedKey = '${crumbs.removeLast()}';
+              filter = '';
+            }),
+            icon: ArcaneIcon.arrowUp,
+          ),
         if (crumbs.isNotEmpty && w > 400)
           tool(
             'Root',
             () => setState(() {
               crumbs.clear();
+              expanded.clear();
               filter = selectedKey = '';
             }),
           ),
@@ -527,7 +621,15 @@ extension _Properties on _Studio {
             bold: true,
           ),
         ),
-        if (!tall) ...[tool('Search nested', searchNested), addButton],
+        tool(
+          'Search nested',
+          searchNested,
+          icon: tall ? ArcaneIcon.search : null,
+        ),
+        if (tall)
+          tool(add, allowed ? insert : null, icon: ArcaneIcon.plus)
+        else
+          action(add, allowed ? insert : null, primary: true),
       ],
     );
     final controls = Row(
@@ -561,22 +663,28 @@ extension _Properties on _Studio {
           ),
       ],
     );
-    final area = math.max(1.0, h - barHeight);
+    final area = math.max(1.0, h - _filterHeight);
+    Widget inspector(double width,double height) {
+      final previewHeight=paneWidth('Preview height',math.min(details ? height*.5 : height-8,width*.95+76),
+          165,math.max(165,height-(details ? 152 : 8)));
+      return Container(
+      color: paint.panel,
+      child:scroll(stack([
+        if (preview) ...[
+          resourcePreview(previewHeight,small:true),
+          if(details && height>317) rowDivider('Preview height',previewHeight,165,height-152),
+        ],
+        if (details)
+          inset(detail(c, selected),x:12,y:10),
+      ],gap:0),height,id:'resource-side-$path'),
+    );
+    }
     return Row(
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
         Expanded(
           child: stack([
-            Container(
-              height: barHeight - 1,
-              padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
-              child: stack([
-                crumbBar,
-                if (tall) bar([addButton, tool('Search nested', searchNested)]),
-                controls,
-              ], gap: 5),
-            ),
-            rule(),
+            filterHeader(crumbBar, controls),
             if (rows.isEmpty)
               inset(
                 stack([
@@ -592,55 +700,56 @@ extension _Properties on _Studio {
               )
             else
               ListView.builder(
-                key: ValueKey('$path-${jsonEncode(crumbs)}-$q-$allKeys'),
+                key: ValueKey('$path-$q-$allKeys'),
                 itemCount: rows.length,
-                itemExtent: tall ? 82 : 46,
+                scrollTop: branchOffset,
+                itemExtent: tall ? 68 : 36,
                 height: area,
                 itemBuilder: (_, i) {
-                  final key = rows[i];
+                  final (branch, key) = rows[i];
                   if (key == null) {
-                    return inset(
-                      group('Available settings   ·   ${possible.length}'),
+                    final pad = math.min(
+                      10.0 + branch.trail.length * 14,
+                      w * .25,
+                    );
+                    return Container(
+                      alignment: Alignment.centerLeft,
+                      padding: EdgeInsets.only(left: pad),
+                      child: label(
+                        branch.value.isEmpty == true &&
+                                (possible.isEmpty ||
+                                    !allKeys ||
+                                    jsonEncode(branch.trail) !=
+                                        jsonEncode(crumbs))
+                            ? 'Empty'
+                            : 'Available settings   ·   ${possible.length}',
+                        size: 12,
+                        muted: true,
+                      ),
                     );
                   }
-                  return propertyRow(c, key, w, selected == key);
+                  final focused =
+                      selectedKey == '$key' &&
+                      jsonEncode(branch.trail) == jsonEncode(crumbs);
+                  return propertyRow(branch, key, w, focused, i.isOdd);
                 },
               ),
           ], gap: 0),
         ),
-        if (side > 0)
-          SizedBox(
-            width: side,
-            height: h,
-            child: Container(
-              color: paint.panel,
-              child: scroll(
-                inset(
-                  selected == null
-                      ? hint('Select a setting to view its details.')
-                      : detail(c, selected),
-                  x: 14,
-                  y: 14,
-                ),
-                h,
-                id: 'detail-$path-$crumbs-$selected',
-              ),
-            ),
-          ),
+        if (side > 0) ...[
+          paneDivider('Inspector',side,h,250,maxSide),
+          SizedBox(width:side-6,height:h,child:inspector(side-6,h)),
+        ],
       ],
     );
   }
 
-  Widget propertyRow(_Cursor c, dynamic key, double w, bool focused) {
+  Widget propertyRow(_Cursor c, dynamic key, double w, bool focused, bool odd) {
     final has = c.has(key);
     final schema = has ? c.selected(key) : c.choices(key).first;
     final value = c.get(key);
     final summaryText = summary(value);
-    final title = key is int
-        ? 'Item ${key + 1}'
-        : advanced
-        ? '$key'
-        : words('$key');
+    final title = key is int ? 'Item ${key + 1}' : '$key';
     final titleKey = key is int ? '#${key + 1}' : '$key';
     final listed = (schema['enum'] as List? ?? []).isNotEmpty;
     final isComplex = !listed && (value is Map || value is List);
@@ -670,12 +779,31 @@ extension _Properties on _Studio {
         target != null ||
         schema['x-registry'] != null;
     final multi = c.choices(key).length > 1;
-    final colWidth = (w * .29).clamp(126.0, 285.0);
+    final colWidth = (w * .35).clamp(170.0, 310.0);
+    final depth = c.trail.length;
+    final pointer = settingPointer([...c.trail, key]);
+    final open = isComplex && expanded.contains(jsonEncode([...c.trail, key]));
+    final description = Schemas.description(schema);
+    final help = [
+      pointer,
+      if (description.isNotEmpty) description,
+      [
+        if (schema['x-label'] != null) schema['x-label'],
+        c.required(key) ? 'Required' : 'Optional',
+        if (schema['default'] != null)
+          'Default   ${summary(schema['default'])}',
+      ].join('   ·   '),
+    ].join('\n');
     void control() {
       if (has && isComplex) {
-        descend(key);
+        descend(c, key);
+      } else if (has && value is bool && !listed) {
+        c.put(key, !value);
       } else if (has && !pick) {
-        selectKey(c, key);
+        setState(() {
+          activateBranch(c.trail);
+          selectedKey = '$key';
+        });
       } else {
         chooseProperty(c, key, schema);
       }
@@ -685,24 +813,30 @@ extension _Properties on _Studio {
       titleKey,
       control,
       fill: true,
-      height: 40,
-      padding: 5,
+      flat: true,
+      height: 36,
+      padding: 0,
       child: Row(
         spacing: 6,
         children: [
-          if (isComplex) ArcaneIcon.chevronRight(size: IconSize.xs),
-          if (!has) ArcaneIcon.plus(size: IconSize.xs),
+          SizedBox(width: math.min(6, depth) * 14.0 + 4),
+          SizedBox(
+            width: 14,
+            child: isComplex
+                ? (open ? ArcaneIcon.chevronDown : ArcaneIcon.chevronRight)(
+                    size: IconSize.xs,
+                  )
+                : !has
+                ? ArcaneIcon.plus(size: IconSize.xs)
+                : null,
+          ),
           Expanded(
-            child: stack([
-              label(
-                title,
-                mono: advanced,
-                size: advanced ? 12 : 13,
-                muted: !has && !c.required(key),
-              ),
-              if (!advanced && titleKey != title && key is! int)
-                label(titleKey, mono: true, muted: true, size: 10),
-            ], gap: 1),
+            child: label(
+              title,
+              mono: true,
+              size: 12,
+              muted: !has && !c.required(key),
+            ),
           ),
         ],
       ),
@@ -713,8 +847,9 @@ extension _Properties on _Studio {
         'Add $titleKey',
         control,
         fill: true,
-        padding: 4,
-        height: 36,
+        flat: true,
+        padding: 10,
+        height: w < 525 ? 32 : 36,
         child: Row(
           spacing: 6,
           children: [
@@ -736,26 +871,27 @@ extension _Properties on _Studio {
         ),
       );
     } else if (value is bool && !listed) {
-      editor = Row(
-        children: [
-          tool('On', () => c.put(key, true), active: value, height: 25),
-          tool('Off', () => c.put(key, false), active: !value, height: 25),
-        ],
+      editor = _switch(
+        label: titleKey,
+        inline: true,
+        value: value,
+        onChanged: (v) => c.put(key, v),
       );
     } else if (isComplex || pick || value == null) {
       editor = _Press(
         'Edit $titleKey',
         value == null ? () => changeForm(c, key) : control,
         fill: true,
-        height: 36,
-        padding: 5,
+        flat: true,
+        height: w < 525 ? 32 : 36,
+        padding: 10,
         child: Row(
           spacing: 6,
           children: [
             if (image != null)
               blockIcon(
                 image,
-                30,
+                26,
                 value is Json && value['data'] is Map
                     ? {
                         for (final e in value['data'].entries)
@@ -776,10 +912,7 @@ extension _Properties on _Studio {
                     : paint.link,
               ),
             ),
-            if (isComplex)
-              ArcaneIcon.chevronRight(size: IconSize.xs)
-            else
-              ArcaneIcon.chevronDown(size: IconSize.xs),
+            if (!isComplex) ArcaneIcon.chevronDown(size: IconSize.xs),
           ],
         ),
       );
@@ -790,7 +923,7 @@ extension _Properties on _Studio {
         value: value,
         schema: schema,
         write: (v) => c.put(key, v),
-        focus: () => setState(() => selectedKey = '$key'),
+        focus: control,
       );
     }
     final buttons = Row(
@@ -830,12 +963,23 @@ extension _Properties on _Studio {
               padding: 3,
             ),
         ],
-        tool(
-          'Details $titleKey',
-          () => selectKey(c, key),
-          icon: ArcaneIcon.info,
-          padding: 4,
-        ),
+        if (multi || (!settingsSide && (value is num || schema['default'] is num ||
+            key == 'dimensionHeight' || (key is String && !c.available.containsKey(key)))))
+          tool(
+            'Details $titleKey',
+            () => selectKey(c, key),
+            icon: ArcaneIcon.slidersHorizontal,
+            tip: 'Value controls and formats',
+            padding: 4,
+          ),
+        if (value is String &&
+            !pick &&
+            (value.length > 60 || value.contains('\n')))
+          tool(
+            'Edit text',
+            () => editText(c, key, value),
+            icon: ArcaneIcon.maximize,
+          ),
         if (has)
           tool(
             'Remove $titleKey',
@@ -845,27 +989,57 @@ extension _Properties on _Studio {
           ),
       ],
     );
-    return Container(
-      color: focused ? paint.selected : paint.editor,
-      padding: const EdgeInsets.symmetric(horizontal: 6),
-      child: w < 525
-          ? stack([
-              Row(
+    final field = !has || isComplex || pick || value == null
+        ? editor
+        : Row(
+            children: [
+              const SizedBox(width: 8),
+              if (value is bool)
+                editor
+              else if (value is num)
+                SizedBox(width: math.min(150.0, w * .26), child: editor)
+              else
+                Expanded(child: editor),
+              if (value is bool || value is num)
+                Expanded(
+                  child: _Press(
+                    'Select $pointer',
+                    control,
+                    fill: true,
+                    flat: true,
+                    height: w < 525 ? 32 : 36,
+                    padding: 0,
+                    child: const SizedBox.shrink(),
+                  ),
+                ),
+            ],
+          );
+    return _SettingRow(
+      focused ? paint.selected : paint.propertyBackground(depth, odd),
+      help,
+      Container(
+        height: w < 525 ? 68 : 36,
+        padding: const EdgeInsets.only(right: 6),
+        child: w < 525
+            ? stack([
+                Row(
+                  children: [
+                    Expanded(child: name),
+                    buttons,
+                  ],
+                ),
+                SizedBox(height: 32, child: field),
+              ], gap: 0)
+            : Row(
                 children: [
-                  Expanded(child: name),
+                  SizedBox(width: colWidth + 14, child: name),
+                  Container(width: 1, height: 36, color: paint.divider),
+                  Expanded(child: field),
                   buttons,
                 ],
               ),
-              SizedBox(height: 38, child: editor),
-            ], gap: 0)
-          : Row(
-              spacing: 5,
-              children: [
-                SizedBox(width: colWidth, child: name),
-                Expanded(child: editor),
-                buttons,
-              ],
-            ),
+      ),
+      key: ValueKey('$path/$pointer'),
     );
   }
 
@@ -873,9 +1047,7 @@ extension _Properties on _Studio {
     final has = c.has(key);
     final value = c.get(key);
     final schema = has ? c.selected(key) : c.choices(key).first;
-    final explanation = Schemas.description(schema);
     final choices = c.choices(key);
-    final object = value is Map || value is List;
     final target = schema['x-target'] as String?;
     final dest = target != null && value is String
         ? targetPath(target, value)
@@ -897,38 +1069,20 @@ extension _Properties on _Studio {
             key,
             schema,
             c.document,
-            advanced: advanced,
+            advanced: true,
             pack: pack,
           )
         : null;
     final fallback = schema['default'];
-    final properties = [
-      schema['x-label'],
-      c.required(key) ? "Required" : "Optional",
-      if (advanced) has ? "Set" : "Unset",
-    ];
     return stack([
-      heading(
-        key is int
-            ? 'Item ${key + 1}'
-            : advanced
-            ? '$key'
-            : words('$key'),
-      ),
-      label(
-        advanced
-            ? settingPointer([...c.trail, key])
-            : key is int
-            ? crumbs.join(' / ')
-            : '$key',
-        mono: true,
-        size: 12,
-        selectable: true,
-        wrap: true,
-      ),
-      if (explanation.isNotEmpty) label(explanation, wrap: true, size: 12),
-      rule(),
-      label(properties.join('   ·   '), muted: true, size: 12),
+      heading(key is int ? 'Item ${key + 1}' : '$key'),
+        label(
+          settingPointer([...c.trail, key]),
+          mono: true,
+          size: 12,
+          selectable: true,
+          wrap: true,
+        ),
       if (c.type == 'dimensions' &&
           c.trail.isEmpty &&
           const {
@@ -953,9 +1107,9 @@ extension _Properties on _Studio {
             ),
           ),
         ]),
-      if (advanced && choices.length > 1)
+      if (choices.length > 1)
         hint('Formats   ${choices.map((e) => e["x-label"]).join(" / ")}'),
-      if (advanced && schema['x-registry'] != null)
+      if (schema['x-registry'] != null)
         label(
           'Registry   ${schema["x-registry"]}',
           mono: true,
@@ -1036,18 +1190,6 @@ extension _Properties on _Studio {
           bar([action('Open resource', () => openResource(dest))]),
       ],
       bar([
-        if (object)
-          action('Open', () {
-            closePanel();
-            descend(key);
-          }, primary: true),
-        if (!has &&
-            scale == null &&
-            !(numeric && options is List && options.isNotEmpty))
-          action('Add setting', () {
-            closePanel();
-            chooseProperty(c, key, schema);
-          }, primary: true),
         if (snippet != null && value is Json)
           action('Extract snippet', () {
             newResource(
@@ -1087,15 +1229,7 @@ extension _Properties on _Studio {
               custom: true,
             );
           }),
-        if (value is String &&
-            target == null &&
-            schema['enum'] == null &&
-            schema['x-block'] != true &&
-            schema['x-registry'] == null)
-          action('Edit text', () => editText(c, key, value)),
-        if (choices.length > 1)
-          action('Value format', () => changeForm(c, key)),
-        if (has && key is int) ...[
+        if (!settingsSide && has && key is int) ...[
           if (key > 0)
             tool('Move up', () {
               closePanel();
@@ -1114,39 +1248,7 @@ extension _Properties on _Studio {
         ],
         if (has && key is String && !c.available.containsKey(key))
           action('Rename key', () => addKey(c, rename: key)),
-        if (has)
-          action('Remove', () {
-            closePanel();
-            c.remove(key);
-          }, quiet: true),
       ]),
-      if (object && value.isNotEmpty) ...[
-        group('Contents'),
-        for (final child
-            in (value is Map
-                    ? value.keys
-                    : List.generate(value.length, (i) => i))
-                .take(16))
-          rowItem(
-            '$child',
-            () {
-              closePanel();
-              setState(() {
-                crumbs.add(key);
-                filter = '';
-                selectedKey = '$child';
-                if (value[child] is Map || value[child] is List) {
-                  crumbs.add(child);
-                  selectedKey = '';
-                }
-              });
-            },
-            text: child is int ? summary(value[child]) : words('$child'),
-            leading: value[child] is Map && value[child]['block'] is String
-                ? blockIcon(value[child]['block'], 24)
-                : null,
-          ),
-      ],
     ], gap: 10);
   }
 
@@ -1187,7 +1289,7 @@ extension _Properties on _Studio {
         stack([
           heading(path),
           if (value is bool)
-            Checkbox(
+            _switch(
               label: 'Value',
               value: value,
               onChanged: (v) =>
@@ -1311,7 +1413,7 @@ class _ScalarState extends State<_Scalar> {
             spacing: 4,
             children: [
               Container(
-                constraints: const BoxConstraints(maxWidth: 112),
+                constraints: const BoxConstraints(maxWidth: 70),
                 child: label(error!, size: 11, color: const Color(0xffe66870)),
               ),
               ArcaneIcon.undo2(size: IconSize.xs),

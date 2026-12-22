@@ -4,6 +4,7 @@ import 'atlas.dart';
 import 'caves.dart';
 import 'components.dart';
 import 'creation.dart';
+import 'host.dart';
 import 'materials.dart';
 import 'iob.dart';
 import 'noise.dart';
@@ -304,9 +305,18 @@ extension Geography on Pack {
   }
 }
 
-Model biomeSketch(Pack pack, Json doc, int seed) {
+Model biomeSketch(Pack pack, Json doc, int seed, {NoiseAtlas? noise}) {
   final layers = layersFor(doc, 'layers');
-  final ground = PaletteSample(pack, layers, seed).model;
+  final ground = PaletteSample(
+    pack,
+    layers,
+    seed,
+    relief: noise == null ? null : biomeRelief(pack, doc, noise, seed),
+  ).model;
+  final surface = <(int, int), int>{};
+  for (final v in ground.voxels) {
+    surface.putIfAbsent((v.x, v.z), () => v.y);
+  }
   final rng = math.Random(seed);
   final placements = doc['objects'];
   final recipes = resolveMaterial(pack, doc['proceduralObjects'])?['recipes'];
@@ -325,7 +335,7 @@ Model biomeSketch(Pack pack, Json doc, int seed) {
           if (pick is Json && pick['block'] is String) {
             ground.voxels.add((
               x: x,
-              y: 1,
+              y: 1 + (surface[(x, z)] ?? 0),
               z: z,
               block: resolveBlock(pack, blockWithState(pick)).key,
             ));
@@ -336,7 +346,9 @@ Model biomeSketch(Pack pack, Json doc, int seed) {
   }
   for (final collection in [recipes, placements]) {
     if (collection is! List) continue;
-    for (final row in collection.whereType<Json>()) {
+    for (final entry in collection) {
+      final row = resolveMaterial(pack, entry);
+      if (row == null || row['chance'] == 0) continue;
       final keys = row['place'];
       if (keys is! List) continue;
       for (final key in keys.whereType<String>()) {
@@ -344,13 +356,13 @@ Model biomeSketch(Pack pack, Json doc, int seed) {
         final file = '$id.json';
         final bytes = pack.files['objects/$id.iob'];
         final Model object;
-        int lift = 1;
+        int lift = 1 + (surface[(11, 7)] ?? 0);
         if (file.startsWith('procedural/') && pack.files.containsKey(file)) {
           object = Growth(pack, Recipe(pack.read(file)), seed, 0).model();
         } else if (bytes != null) {
           object = FixedObject.read(bytes).model;
           if (object.voxels.isEmpty) continue;
-          lift -= object.voxels.first.y;
+          lift -= object.voxels.map((v) => v.y).reduce(math.min);
         } else {
           continue;
         }
@@ -367,4 +379,38 @@ Model biomeSketch(Pack pack, Json doc, int seed) {
     }
   }
   return ground;
+}
+
+/// Sample the linked generators over the same footprint as the material
+/// swatch. Center the relief at the object anchor so absolute height offsets
+/// do not leave a large empty margin around the model.
+int Function(int, int)? biomeRelief(
+  Pack pack,
+  Json doc,
+  NoiseAtlas noise,
+  int seed,
+) {
+  final heights = List.filled(22 * 14, 0.0);
+  for (final entry in layersFor(doc, 'generators')) {
+    final row = resolveMaterial(pack, entry);
+    if (row == null) continue;
+    final path = 'generators/${row['generator']}.json';
+    if (!pack.files.containsKey(path)) continue;
+    final range = numberOr(row['max'], 0) - numberOr(row['min'], 0);
+    try {
+      final grid = NoiseSketch(
+        pack,
+        noise,
+        seed,
+      ).sample(NoiseRequest(path, size: 22, span: 22));
+      for (int i = 0; i < heights.length; i++) {
+        final value = grid.at(i % 22, i ~/ 22 + 4);
+        if (value.isFinite) heights[i] += value * range;
+      }
+    } on FormatException {
+      // A missing engine-only noise style still allows a material preview.
+    }
+  }
+  return (x, z) =>
+      (heights[z * 22 + x] - heights[7 * 22 + 11]).clamp(-12, 12).round();
 }

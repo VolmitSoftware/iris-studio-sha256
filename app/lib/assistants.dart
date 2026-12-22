@@ -30,16 +30,18 @@ extension _Assistants on _Studio {
     ]..sort();
     return stack([
       bar([
-        action('Create spawn group', () => newPopulation(owner: path)),
-        action('Entities and loot', () => showView('Entities and loot')),
+        tool('Create spawn group', () => newPopulation(owner: path)),
+        tool('Entities and loot', () => showView('Entities and loot')),
       ]),
       if (type == 'regions' || type == 'biomes') ...[
         heading(type == 'regions' ? 'Create a land biome' : 'Grow a tree'),
-        TextInput(
-          label: type == 'regions' ? 'Biome key' : 'Tree key',
+        _FieldFrame(TextInput(
+          name: type == 'regions' ? 'Biome key' : 'Tree key',
+          placeholder: type == 'regions' ? 'Biome key' : 'Tree key',
+          size:ComponentSize.sm,borderless:true,
           value: newKey,
           onChanged: (v) => setState(() => newKey = v),
-        ),
+        )),
         if (type == 'regions')
           bar([
             for (final style in Foundation.values)
@@ -69,16 +71,14 @@ extension _Assistants on _Studio {
       ],
       if (destinations.isNotEmpty) ...[
         heading('Add a placement'),
-        TextInput(
-          label: 'Search models, caves and spawners',
-          value: placementQuery,
-          onChanged: (v) => setState(() => placementQuery = v),
-        ),
-        bar([
+        searchBox('Search models, caves and spawners',placementQuery,
+          (v) => setState(() => placementQuery = v)),
+        stack([
           for (final dest
               in destinations.where((p) => p.contains(placementQuery)).take(8))
-            action(dest, () => insert(() => pack.attach(path, dest), path)),
-        ]),
+            rowItem(dest, () => insert(() => pack.attach(path, dest), path),
+              text:loadKey(dest),leading:fileIcon(dest),tip:dest,trailing: ArcaneIcon.plus(size:IconSize.xs)),
+        ],gap:0),
       ],
     ]);
   }

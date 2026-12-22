@@ -153,18 +153,74 @@ class WaterPolicy {
   }
 }
 
-/// Compile the decorators once per profile. Floor, surface and shore have
-/// independent placement chances. Keep one full fluid block above plants.
+typedef _PlantBlock<T> = ({T base, T? upper});
+typedef _PlantPicker<T> = _PlantBlock<T> Function(math.Random);
+
+/// Compile states and palette indices before the volume freezes its palette.
+/// Floor, surface and shore have independent placement chances.
 class WaterPlants<T> {
   final _groups =
       <
         String,
         List<
-          ({num chance, int min, int max, T Function() pick, T Function()? tip})
+          ({
+            num chance,
+            int min,
+            int max,
+            num threshold,
+            _PlantPicker<T> pick,
+            _PlantPicker<T>? tip,
+          })
         >
       >{};
 
-  WaterPlants(Pack pack, List rows, T Function() Function(List) palette) {
+  WaterPlants(Pack pack, List rows, T Function(String) register) {
+    _PlantPicker<T>? palette(List items, String part) {
+      final choices = <(int, _PlantBlock<T>)>[];
+      int total = 0;
+      for (final item in items) {
+        final raw = resolveMaterial(pack, item);
+        if (raw == null || raw['block'] is! String) continue;
+        final block = resolveBlock(pack, blockWithState(raw));
+        final name = block.id.split(':').last;
+        final states = {...block.states};
+        if (part == 'SEA_FLOOR' && states.containsKey('waterlogged')) {
+          states['waterlogged'] = 'true';
+        }
+        T state(String half) =>
+            register(BlockAppearance(block.id, {...states, 'half': half}).key);
+        final pair =
+            const {'upper', 'lower'}.contains(states['half']) ||
+            const {
+              'tall_seagrass',
+              'large_fern',
+              'tall_grass',
+              'sunflower',
+              'lilac',
+              'rose_bush',
+              'peony',
+              'pitcher_plant',
+              'small_dripleaf',
+            }.contains(name);
+        total += weightOf(raw);
+        choices.add((
+          total,
+          (
+            base: pair
+                ? state('lower')
+                : register(BlockAppearance(block.id, states).key),
+            upper: pair ? state('upper') : null,
+          ),
+        ));
+      }
+      if (choices.isEmpty) return null;
+      if (choices.length == 1) return (_) => choices.first.$2;
+      return (rng) {
+        final roll = rng.nextInt(total);
+        return choices.firstWhere((item) => item.$1 > roll).$2;
+      };
+    }
+
     for (final raw in rows) {
       final row = resolveMaterial(pack, raw);
       if (row == null) continue;
@@ -172,13 +228,16 @@ class WaterPlants<T> {
           blocks = row['palette'],
           tip = row['topPalette'];
       if (part is! String || blocks is! List || blocks.isEmpty) continue;
+      final pick = palette(blocks, part);
+      if (pick == null) continue;
       final min = numberOr(row['stackMin'], 1).round().clamp(1, 4096);
       (_groups[part] ??= []).add((
         chance: numberOr(row['chance'], .1),
         min: min,
         max: numberOr(row['stackMax'], 1).round().clamp(min, 4096),
-        pick: palette(blocks),
-        tip: tip is List && tip.isNotEmpty ? palette(tip) : null,
+        threshold: numberOr(row['topThreshold'], 1).clamp(0, 1),
+        pick: pick,
+        tip: tip is List ? palette(tip, part) : null,
       ));
     }
   }
@@ -199,16 +258,30 @@ class WaterPlants<T> {
     }
     if (chosen < 0) return y;
     final row = rows[chosen];
+    final first = row.pick(rng);
+    if (first.upper case final upper?) {
+      // One half alone is invalid. The limit already reserves the water cap.
+      if (limit - y < 2) return y;
+      put(y, first.base);
+      put(y + 1, upper);
+      return y + 2;
+    }
     final height = row.min == row.max
         ? row.min
         : row.min + rng.nextInt(row.max - row.min + 1);
-    final end = math.min(limit, y + height);
-    while (y < end) {
-      final block = y == end - 1 ? row.tip ?? row.pick : row.pick;
-      put(y++, block());
+    final count = math.min(limit - y, height);
+    final tip = row.tip?.call(rng).base ?? first.base;
+    for (int i = 0; i < count; i++) {
+      final top = count == 1 || i / (count - 1) >= row.threshold;
+      put(y + i, top ? tip : first.base);
     }
-    return end;
+    return y + count;
   }
+}
+
+bool isWaterSource(String key) {
+  if (key.split('[').first.split(':').last != 'water') return false;
+  return (inlineStates(key)['level'] ?? '0') == '0';
 }
 
 /// Textured construction section of a channel or pond, independent of the
@@ -277,12 +350,7 @@ Model waterSection(
   final slope = numberOr(objectOrEmpty(hydro['deformation'])['bankSlope'], .2);
   final rows = policy['decorators'] ?? section['decorators'];
   final plants = rows is List && d['decorate'] != false
-      ? WaterPlants<String>(
-          pack,
-          rows,
-          (list) =>
-              () => pick(list, 'minecraft:air'),
-        )
+      ? WaterPlants<String>(pack, rows, (key) => key)
       : null;
   final soilDepth = numberOr(mats['shoreDepth'], 2).round().clamp(1, 8);
   void put(int x, int y, int z, String id) =>
@@ -319,9 +387,7 @@ Model waterSection(
       void emit(int y, String block) => put(x, y, z, block);
       if (submerged) {
         final liquid = pick(profile?['palette'], 'minecraft:water');
-        final aquatic = liquid.split('[').first.split(':').last == 'water'
-            ? plants
-            : null;
+        final aquatic = isWaterSource(liquid) ? plants : null;
         final start =
             aquatic?.place('SEA_FLOOR', rng, ground + 1, 0, emit) ?? ground + 1;
         for (int y = start; y <= 0; y++) {

@@ -77,8 +77,13 @@ async function check() {
     }
     await click('Night spawner with zombie drops');
     await click('Review');
+    if (process.env.IRIS_FROM_BLANK) {
+      await page.getByRole('img',{name:'Review region',exact:true}).first().waitFor({timeout:15000});
+      await page.getByText(/512 × 512 blocks.*Seed 1337/).first().waitFor();
+    }
     await click('Create project');
-    await click('World settings');
+    await choose('Search everywhere').waitFor();
+    await page.keyboard.press('Control+e');
     await submit('name','Renamed');
     await click('Undo');
     assert.equal(await field('name').inputValue(), 'Test Valley');
@@ -86,7 +91,7 @@ async function check() {
     assert.equal(await field('name').inputValue(), 'Renamed');
     await find('fullbright');
     await choose('Add fullbright').click();
-    await click('On');
+    await page.getByRole('switch',{name:'fullbright',exact:true}).check({position:{x:22,y:12}});
     await find('regions');
     await choose('regions').click();
     await choose('Open regions/starter.json').click();
@@ -100,7 +105,7 @@ async function check() {
     await choose('layers').click();
     await choose('#1').click();
     await choose('palette').click();
-    await choose('#1').click();
+    await page.getByRole('button',{name:'#1',exact:true}).nth(1).click();
     await choose('Edit block').click();
     await fill('Find a block','oak_stairs');
     await click('oak_stairs');
@@ -112,16 +117,70 @@ async function check() {
     await click('Root');
     await click('History');
     await click('Overview');
+    if (process.env.IRIS_FROM_BLANK) {
+      await click('Views');
+      await click('Hydrology');
+      await click('dimensions/test-valley.json');
+      await click('Ponds');
+      await submit('Natural minArea','65537');
+      await click('Export dimension');
+      await choose('Review issues').waitFor();
+      assert.equal(await choose('Save ZIP').count(),0);
+      await click('Review issues');
+      await field('Filter results').fill('Ponds minimum area');
+      assert.equal(await choose('Ignore warning').count(),0);
+      await page.getByText(/Ponds minimum area exceeds the maximum/).last().click();
+      assert.equal(await field('Find a setting').inputValue(),'minArea');
+      await submit('minArea','256');
+      await click('Export dimension');
+      await choose('Save ZIP').waitFor();
+      await click('Undo');
+      await choose('Review issues').waitFor();
+      await click('Redo');
+      await choose('Save ZIP').waitFor();
+    }
     await click('Export dimension');
     fs.mkdirSync('build',{recursive:true});
+    if (process.env.IRIS_FROM_BLANK) {
+      await click('Region screenshot');
+      const terrain=page.locator('[aria-label^="Iris region at"] canvas').first();
+      await terrain.waitFor({timeout:15000});
+      await page.waitForFunction(()=>document.querySelector('[aria-label^="Iris region at"] canvas')?.width===1024);
+      async function saveImage(name) {
+        const download=page.waitForEvent('download');
+        await click('Save region PNG');
+        const png=await download;
+        assert.equal(png.suggestedFilename(),'test-valley-1337-r.0.0.png');
+        await png.saveAs('build/'+name+'.png');
+        return fs.readFileSync('build/'+name+'.png');
+      }
+      const full=await saveImage('valley-export');
+      assert.equal(full.readUInt32BE(16),1024);
+      assert(await terrain.evaluate(async (canvas,data)=>{
+        const img=new Image();
+        img.src='data:image/png;base64,'+data;
+        await img.decode();
+        const copy=document.createElement('canvas');
+        copy.width=img.width; copy.height=img.height;
+        copy.getContext('2d').drawImage(img,0,0);
+        return canvas.toDataURL()===copy.toDataURL();
+      },full.toString('base64')),'PNG does not match the region preview');
+      await terrain.hover();
+      await page.mouse.wheel(0,-700);
+      await page.waitForFunction(()=>document.querySelector('[aria-label^="Iris region at"] canvas')?.style.clipPath);
+      const zoomed=await saveImage('valley-detail');
+      assert(!full.equals(zoomed),'Zoomed export reused the overview');
+      await page.screenshot({path:'build/valley-screenshot.png'});
+      await page.getByRole('button',{name:'Close',exact:true}).last().click();
+    }
     const download = page.waitForEvent('download');
     await click('Save ZIP');
-    await (await download).saveAs('build/browser.zip');
+    await (await download).saveAs(process.env.IRIS_EXPORT_PATH || 'build/browser.zip');
     await page.reload();
     await page.getByText(/test-valley/).first().click();
-    await click('World settings');
+    await choose('Search everywhere').waitFor();
+    await page.keyboard.press('Control+e');
     assert.equal(await field('name').inputValue(),'Renamed');
-    await click('Project menu');
     await click('Projects');
     await click('Browse blocks');
     await fill('Find a block','oak_stairs');

@@ -1,32 +1,44 @@
 part of 'studio.dart';
 
 class _WaterState {
-  String tab = 'Climate', file = '', view = 'Channel', point = '';
-  int tier = 1, turn = 0;
+  String tab = 'Climate', file = '', view = 'Channel';
+  int tier = 1, revision = 0;
   final via = <String, String>{};
-  Object? key, imageKey;
-  Uint8List? image;
-  WorldMap? map;
+  Object? key, modelKey;
+  Model? model;
+  Pixels? frame;
+  _FieldArea? area;
+  (int, int)? measuredRegion;
+  Pack? _source;
+  Pack get source => _source!;
+  late final terrain = _DraftTerrain();
+  bool fluidsOnly = false;
+  bool get underground => view == 'Region caves';
+  bool get volume => view == '3D' || underground;
+  String get imageName => '${source.key}-${underground ? "cave-fluids" : "water"}.png';
+  bool get material => view == 'Channel' || view == 'Pond';
+  PreviewLink? link;
+  late final cameras = <String, SliceCamera>{};
   WaterPolicy? resolved;
-  void prepare(_Studio app) {
-    if (file != app.path) {
-      file = app.path;
+  _FieldArea currentArea(int cx, int cz) => area ??= (
+    x: (cx - cx % 32) * 16 + 256,
+    z: (cz - cz % 32) * 16 + 256,
+    span: 512,
+  );
+  void prepare(_Studio app, String target) {
+    if (file != target) {
+      file = target;
       if (!file.startsWith('dimensions/')) tab = 'Policy';
     }
-    final revision = (
-      app.pack,
-      app.path,
-      app.seed,
-      jsonEncode(via),
-      app.mapX,
-      app.mapZ,
-      app.mapScale,
-    );
-    if (key == revision) return;
-    key = revision;
+    final next = (app.pack, file, app.seed, jsonEncode(via));
+    if (key == next && _source != null) return;
+    if (volume) frame = null;
+    key = next;
     resolved = WaterPolicy(app.index, file, via);
-    point = '';
-    map = null;
+    final root = resolved!.path.last;
+    _source = root.startsWith('dimensions/') && root != app.pack.dimension
+        ? terrainSource(app.pack, root)
+        : app.pack;
   }
 }
 
@@ -49,7 +61,7 @@ extension _WaterEditor on _Studio {
             'Tidal caves' => 'Coasts',
             _ => 'Channels',
           };
-          ui.view = ui.tab == 'Ponds' ? 'Pond' : 'Channel';
+          if (ui.material) ui.view = ui.tab == 'Ponds' ? 'Pond' : 'Channel';
           if (ui.tab == 'Channels') {
             final tiers = waterRows(
               objectOrEmpty(pack.read(hydro.file)['hydrology']),
@@ -68,34 +80,147 @@ extension _WaterEditor on _Studio {
     );
   }
 
-  void sampleWater() {
-    final ui = waterUI, key = ui.key;
-    final request = MapRequest(
-      'RIVER',
-      x: mapX,
-      z: mapZ,
-      scale: mapScale.clamp(.25, 16),
-      size: 384,
-      borders: false,
-      shading: shading,
-    );
-    setState(() => ui.view = 'Map');
-    generateView<WorldMap>((report) => sampleMap(request, report), (next) {
-      if (ui.key == key) {
-        ui.map = next;
-        ui.point = '';
-      }
+  void sampleWater(_WaterState ui) {
+    setState(() {
+      ui.view = 'Map';
+      ui.link = previewLink?.supportsMaps == true ? previewLink : null;
+      ui.revision++;
     });
   }
 
+  Widget waterScene(_WaterState ui, double height) {
+    final policy = ui.resolved!;
+    final dim = policy.path.last.startsWith('dimensions/')
+        ? policy.path.last
+        : pack.dimension;
+    final data = objectOrEmpty(pack.read(dim)['hydrology']);
+    if (ui.volume) {
+      final area = ui.currentArea(cx, cz);
+      return _DraftWorld(
+        this, ui.source, seed, (area.x / 512).floor(), (area.z / 512).floor(),
+        host.hasEngine && !ui.underground ? terrainRoofCut(ui.source) : null,
+        cavities: ui.underground,
+        height: height,
+        water: ui,
+        detached: waterWindows.containsValue(ui),
+        key: ValueKey((ui.file, dim)),
+      );
+    }
+    if (ui.view == 'Map') {
+      final link = dim == pack.dimension && previewLink == ui.link ? ui.link : null;
+      final size = link == null ? 512 : 384;
+      final area = ui.currentArea(cx, cz);
+      return _DraftField(
+        this,
+        ui.source,
+        seed,
+        height,
+        MapRequest(
+          'RIVER',
+          x: area.x,
+          z: area.z,
+          size: size,
+          scale: (area.span / size).clamp(.25, 16.0),
+          borders: false,
+          shading: shading,
+        ),
+        editor: ui,
+        revision: ui.revision,
+        link: link,
+        key: ValueKey(ui.file),
+      );
+    }
+    final tiers = waterRows(data, 'tiers');
+    ui.tier = ui.tier.clamp(0, math.max(0, tiers.length - 1));
+    final tier = tiers.isEmpty ? riverTiers.first : tiers[ui.tier];
+    final pond = ui.view == 'Pond';
+    final key = (ui.key, ui.tier, pond);
+    if (ui.modelKey != key) {
+      ui.model = waterSection(
+        ui.source,
+        data,
+        policy.values,
+        tier,
+        seed,
+        pond: pond,
+      );
+      ui.modelKey = key;
+    }
+    final mode = ui.view;
+    return _TerrainView(
+      key: ValueKey((ui.file, mode)),
+      model: ui.model,
+      savedCamera: ui.cameras[mode],
+      saveCamera: (value) => ui.cameras[mode] = value,
+      atlas: widget.atlas,
+      height: height,
+      caption: 'Water section',
+      example: false,
+      minimal: true,
+      capture: (frame) => ui.frame = frame,
+      save: (bytes) => run(() async {
+        await host.save('${pack.key}-water.png', bytes);
+      }),
+    );
+  }
+
+  Widget detachedWater(String key, double height) {
+    final ui = waterWindows[key]!;
+    final available = pack.files.containsKey(ui.file);
+    if (available) ui.prepare(this, ui.file);
+    final map = ui.view == 'Map';
+    return stack([
+      Container(
+        height: 34,
+        color: paint.panel,
+        padding: const EdgeInsets.symmetric(horizontal: 6),
+        child: Row(
+          children: [
+            Expanded(
+              child: label(
+                '${loadKey(ui.file)}  /  ${ui.view}',
+                bold: true,
+                size: 12,
+              ),
+            ),
+            tool('Dock Preview', () => dock(key), icon: ArcaneIcon.panelRight),
+          ],
+        ),
+      ),
+      if (!available)
+        hint('This resource is missing from the draft.')
+      else if (height > 140)
+        if (map)
+          scroll(
+            waterScene(ui, math.max(96, height - 150)),
+            height - 35,
+            id: key,
+          )
+        else
+          waterScene(ui, height - 35),
+    ], gap: 0);
+  }
+
   void editWaterAt(String file) {
+    if (view == 'Rivers') {
+      final ui = waterWindows['Hydrology/$file'] ?? waterUI;
+      if (ui.file == file || !waterWindows.containsValue(ui)) {
+        ui.area = (x: mapX, z: mapZ, span: mapScale * 512);
+      }
+    }
     openTool('Hydrology');
     selectToolFile(file);
   }
 
   Widget waterDesigner(double w, double h, Json doc) {
+    final detached = waterWindows['Hydrology/$path'];
+    if (detached != null) {
+      waterUI = detached;
+    } else if (waterWindows.containsValue(waterUI)) {
+      waterUI = _WaterState();
+    }
     final ui = waterUI;
-    ui.prepare(this);
+    ui.prepare(this, path);
     final policy = ui.resolved!;
     final dim = policy.path.last.startsWith('dimensions/')
         ? policy.path.last
@@ -107,25 +232,14 @@ extension _WaterEditor on _Studio {
     ui.tier = ui.tier.clamp(0, math.max(0, tiers.length - 1));
     final tier = tiers.isEmpty ? riverTiers.first : tiers[ui.tier];
     final pond = ui.view == 'Pond';
-    final key = (ui.key, ui.tier, ui.turn, pond);
-    if (ui.view != 'Map' && ui.imageKey != key) {
-      ui.image = waterSection(
-        pack,
-        data,
-        policy.values,
-        tier,
-        seed,
-        pond: pond,
-      ).render(widget.atlas, angle: ui.turn);
-      ui.imageKey = key;
-    }
     final issues = waterIssues(data, policy.values);
-    final map = ui.map;
     final isDim = fileType == 'dimensions';
     void select(String name) => setState(() {
       ui.tab = name;
-      if (name == 'Channels') ui.view = 'Channel';
-      if (name == 'Ponds') ui.view = 'Pond';
+      if (ui.material) {
+        if (name == 'Channels') ui.view = 'Channel';
+        if (name == 'Ponds') ui.view = 'Pond';
+      }
     });
     final tabs = isDim
         ? [
@@ -138,178 +252,126 @@ extension _WaterEditor on _Studio {
             'Policy',
           ]
         : ['Policy'];
+    final actions = stack([
+      previewToolbar(
+        [
+          if (isDim) action('Water templates', () => waterTemplate(hydro)),
+          if (!isDim) action('Dimension water', () => selectToolFile(dim)),
+          if (dim == pack.dimension) action('Rivers map', () {
+            if (!ui.material && ui.area != null) {
+              mapX = ui.area!.x;
+              mapZ = ui.area!.z;
+              mapScale = (ui.area!.span / 512).clamp(.25, 16.0);
+            }
+            showView('Rivers');
+          }),
+          if (dim == pack.dimension && previewLink?.supportsMaps == true)
+            action('Sample water', () => sampleWater(ui)),
+        ],
+        available: dim == pack.dimension,
+        maps: true,
+      ),
+      bar([
+        for (final name in ['Channel', 'Pond', 'Map', '3D', 'Region caves'])
+          tool(
+            name,
+            () => setState(() {
+              if (ui.view == name) return;
+              if (name == '3D' || name == 'Region caves') {
+                final (x, z) = ui.measuredRegion ?? (
+                  ((ui.area?.x ?? cx * 16) / 512).floor(),
+                  ((ui.area?.z ?? cz * 16) / 512).floor(),
+                );
+                ui.area = (x: x * 512 + 256, z: z * 512 + 256, span: 512);
+              }
+              ui.frame = null;
+              ui.measuredRegion = null;
+              ui.view = name;
+            }),
+            tip: switch (name) {
+              '3D' => 'Preview terrain at the selection or map center',
+              'Region caves' => 'Inspect enclosed water and lava in this region',
+              _ => name,
+            },
+            active: ui.view == name,
+            tab: true,
+          ),
+        if (ui.underground)
+          tool(
+            'Fluids only',
+            () => setState(() {
+              ui.fluidsOnly = !ui.fluidsOnly;
+              ui.frame = null;
+            }),
+            icon: ArcaneIcon.waves,
+            active: ui.fluidsOnly,
+            tip: ui.fluidsOnly ? 'Show cave openings' : 'Hide dry openings to isolate water and lava',
+          ),
+        if (ui.view == 'Map')
+          tool(
+            'Fit current region',
+            () => setState(() {
+              final area = ui.area;
+              final (rx, rz) = ui.measuredRegion ?? (
+                ((area?.x ?? mapX) / 512).floor(),
+                ((area?.z ?? mapZ) / 512).floor(),
+              );
+              ui.measuredRegion = null;
+              ui.area = (x: rx * 512 + 256, z: rz * 512 + 256, span: 512);
+            }),
+            icon: ArcaneIcon.focus,
+          )
+        else
+          tool(
+            'Save water image',
+            () => run(() async {
+              final frame = ui.frame;
+              if (frame == null) return;
+              await host.save(ui.imageName, frame.png());
+            }),
+            icon: ArcaneIcon.download,
+          ),
+      ], gap: 3),
+      if (data['enabled'] != true)
+        bar([
+          hint('Hydrology is off in ${loadKey(dim)}.'),
+          action(
+            'Enable hydrology',
+            () => hydro.set('enabled', true),
+            primary: true,
+          ),
+        ]),
+      if (viewError.isNotEmpty) hint(viewError),
+      if (ui.view == 'Channel' || ui.tab == 'Channels')
+        bar([
+          for (final (i, row) in tiers.indexed)
+            tool(
+              '${row["name"] ?? "Tier ${i + 1}"}',
+              () => setState(() => ui.tier = i),
+              active: i == ui.tier,
+            ),
+        ]),
+    ], gap: 7);
     final scene = inset(
       stack([
-        previewToolbar(
-          [
-            if (isDim) action('Water templates', () => waterTemplate(hydro)),
-            if (!isDim) action('Dimension water', () => selectToolFile(dim)),
-            action('Rivers map', () => showView('Rivers')),
-            if (dim == pack.dimension)
-              action(
-                canRenderMaps ? 'Sample water' : 'Sketch water',
-                generating ? null : sampleWater,
-                primary: canRenderMaps,
-              ),
-          ],
-          available: dim == pack.dimension,
-          maps: true,
-        ),
-        bar([
-          for (final name in [
-            'Channel',
-            'Pond',
-            if (dim == pack.dimension) 'Map',
-          ])
-            tool(
-              name,
-              () => setState(() => ui.view = name),
-              active: ui.view == name,
-              tab: true,
-            ),
-          if (ui.view != 'Map')
-            tool(
-              'Rotate section',
-              () => setState(() => ui.turn = (ui.turn + 1) % 4),
-              icon: ArcaneIcon.rotateCw,
-            ),
-          if (ui.view != 'Map' || map != null)
-            tool(
-              'Save water image',
-              () => run(() async {
-                await host.save(
-                  '${pack.key}-water.png',
-                  ui.view == 'Map' ? map!.image : ui.image!,
-                );
-              }),
-              icon: ArcaneIcon.download,
-            ),
-        ], gap: 3),
-        if (data['enabled'] != true)
-          bar([
-            hint('Hydrology is off in ${loadKey(dim)}.'),
-            action(
-              'Enable hydrology',
-              () => hydro.set('enabled', true),
-              primary: true,
-            ),
-          ]),
-        if (viewError.isNotEmpty) hint(viewError),
-        if (ui.view == 'Map') ...[
-          bar([
-            tool(
-              'Closer',
-              mapScale <= .25
-                  ? null
-                  : () {
-                      mapScale = (mapScale * .5).clamp(.25, 16);
-                      ui.prepare(this);
-                      sampleWater();
-                    },
-              icon: ArcaneIcon.plus,
-            ),
-            tool(
-              'Wider',
-              mapScale >= 16
-                  ? null
-                  : () {
-                      mapScale = (mapScale * 2).clamp(.25, 16);
-                      ui.prepare(this);
-                      sampleWater();
-                    },
-              icon: ArcaneIcon.minus,
-            ),
+        if (detached == null) ...[
+          actions,
+          waterScene(ui, math.max(190.0, h * .53)),
+          if (ui.material)
             hint(
-              '$mapX, $mapZ   ·   ${mapScale.clamp(.25, 16)} blocks / pixel',
+              'Material sketch   ·   ${pond ? "Pond" : "${tier["name"] ?? "Stream"} bank"}   ·   Iris determines the watercourse and depth from terrain.',
             ),
-          ]),
-          if (map == null)
-            hint(
-              generating ? activity : 'Sample water at the current map center to inspect this revision.',
-            )
-          else ...[
-            LayoutBuilder(
-              builder: (_, bounds) {
-                final side = math.min(
-                  bounds.maxWidth,
-                  math.max(200.0, h * .47),
-                );
-                void point(double u, double v) {
-                  final r = map.request;
-                  final x = (u * r.size / side).floor(),
-                      z = (v * r.size / side).floor();
-                  final px = (r.x + (x - r.size / 2) * r.scale).floor(),
-                      pz = (r.z + (z - r.size / 2) * r.scale).floor();
-                  final message = '$px, $pz   ${map.at(x, z)?.name ?? ""}';
-                  if (ui.point != message) setState(() => ui.point = message);
-                }
-
-                return Center(
-                  child: Surface(
-                    map.image,
-                    side,
-                    side,
-                    'Water map',
-                    hover: point,
-                    pick: point,
-                    drag: (dx, dy) {
-                      mapX =
-                          (map.request.x -
-                                  dx *
-                                      map.request.size *
-                                      map.request.scale /
-                                      side)
-                              .round()
-                              .clamp(-30000000, 30000000);
-                      mapZ =
-                          (map.request.z -
-                                  dy *
-                                      map.request.size *
-                                      map.request.scale /
-                                      side)
-                              .round()
-                              .clamp(-30000000, 30000000);
-                      ui.prepare(this);
-                      sampleWater();
-                    },
-                  ).widget(),
-                );
-              },
-            ),
-            hint(
-              '${map.exact ? "Iris" : "Approximate water sketch"}   ${ui.point}',
-            ),
-            if (!map.complete)
-              hint(
-                'Some water plans are still loading. Sample again to refresh.',
-              ),
-            waterLegend(map),
-          ],
-        ] else ...[
-          if (!pond)
-            bar([
-              for (final (i, row) in tiers.indexed)
-                tool(
-                  '${row["name"] ?? "Tier ${i + 1}"}',
-                  () => setState(() => ui.tier = i),
-                  active: i == ui.tier,
-                ),
-            ]),
-          Image.memory(
-            ui.image!,
-            alt: 'Water section',
-            height: math.min(360.0, math.max(160.0, h * .42)),
-            fillWidth: true,
-          ),
-          hint(
-            'Material sketch   ·   ${pond ? "Pond" : "${tier["name"] ?? "Stream"} bank"}   ·   Iris determines the watercourse and depth from terrain.',
-          ),
         ],
         for (final issue in issues) hint(issue),
         waterSummary(policy, data),
       ], gap: 7),
     );
     final controls = stack([
+      if (detached != null) ...[
+        actions,
+        waterSummary(policy, data),
+        for (final issue in issues) hint(issue),
+      ],
       if (isDim)
         bar([
           for (final t in tabs)
@@ -346,15 +408,6 @@ extension _WaterEditor on _Studio {
       id: 'water-$path-${ui.tab}',
     );
   }
-
-  Widget waterLegend(WorldMap map) => bar([
-    for (final s in map.subjects.values)
-      Row(
-        mainAxisSize: MainAxisSize.min,
-        spacing: 5,
-        children: [swatch(s.color), label(s.name, size: 11)],
-      ),
-  ], gap: 12);
 
   Widget waterSummary(WaterPolicy policy, Json hydro) {
     final climate = objectOrEmpty(hydro['climate']);
@@ -533,7 +586,10 @@ extension _WaterEditor on _Studio {
     String? title,
     void Function(String)? onSelect,
   }) {
-    final fluids = activeFluids(hydro);
+    final fluids = index.sharedFluids(field.file) ?? activeFluids(hydro);
+    if (fluids.isEmpty) {
+      return hint('Add a common fluid profile to the dimensions using this resource.');
+    }
     return enumRow(
       field.name(key),
       '${field.get(key, fallback)}',
@@ -824,7 +880,7 @@ extension _WaterEditor on _Studio {
         ),
       ],
       group('Wall springs'),
-      Checkbox(
+      _switch(
         label: 'Generate springs',
         value: spring.get('enabled') == true,
         onChanged: (v) => spring.update((d) {

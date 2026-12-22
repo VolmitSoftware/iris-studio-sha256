@@ -2,6 +2,7 @@ import 'dart:io';
 
 import 'package:iris_studio/atlas.dart';
 import 'package:iris_studio/creation.dart';
+import 'package:iris_studio/mojang_io.dart';
 import 'package:iris_studio/resources.dart';
 import 'package:iris_studio/schema.dart';
 import 'package:test/test.dart';
@@ -58,8 +59,8 @@ void main() {
     }
   });
 
-  test('finds state-only properties, typed arrays, registries and curves', () {
-    final atlas = Atlas(File('lib/assets/VolmitAtlas.zip').readAsBytesSync());
+  test('finds state-only properties, typed arrays, registries and curves', () async {
+    final Atlas atlas = await repositoryAtlas('..');
     final block = schemas.resolve('blocks', schemas.root('blocks'));
     expect(block['properties']['data']['x-states'], isTrue);
     expect(

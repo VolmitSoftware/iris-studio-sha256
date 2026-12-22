@@ -5,6 +5,7 @@ import 'dart:typed_data';
 
 import 'package:arcane_ui_jaspr/arcane_ui_jaspr.dart';
 import 'package:iris_studio/atlas.dart';
+import 'package:iris_studio/mojang_assets.dart';
 import 'package:iris_studio/landscapes.dart';
 import 'package:iris_studio/samples.dart';
 import 'package:iris_studio/host.dart';
@@ -14,8 +15,11 @@ import 'package:iris_studio/schema.dart';
 import 'package:iris_studio/studio.dart';
 import 'package:iris_studio/surface.dart';
 
+import 'mojang_web.dart';
 import 'surface.dart';
 import 'region_download.dart';
+import 'region_window.dart';
+import 'texture_cache.dart';
 
 import 'package:jaspr/client.dart';
 import 'package:web/web.dart' as web;
@@ -23,8 +27,8 @@ import 'package:web/web.dart' as web;
 @JS('irisCheckpoint')
 external set irisCheckpoint(JSFunction callback);
 
-@JS('volmitAtlas')
-external String get atlasData;
+@JS('irisShapes')
+external String get shapeData;
 @JS('irisNoise')
 external String get noiseData;
 @JS('irisRegistry')
@@ -36,17 +40,39 @@ external String get sampleData;
 @JS('irisSchemas')
 external String get schemaData;
 
-void main() {
+Future<void> main() async {
   Jaspr.initializeApp();
+  final host = Browser();
+  Map<String, Uint8List> images = const <String, Uint8List>{};
+  String label = 'Minecraft ${MojangAssets.studioVersion}';
+  try {
+    images = Atlas.blockImages(await fileTextures(
+      host, MojangAssets.studioVersion, browserBlockTextures,
+    ));
+  } catch (error) {
+    web.console.warn('Mojang block textures unavailable: $error'.toJS);
+    label = 'Textures offline · Reconnect and reload to restore Minecraft textures';
+  }
+  Map<String, String> models = const {};
+  if (images.isNotEmpty) {
+    try {
+      models = await browserModels(host);
+    } catch (error) {
+      web.console.warn('Using bundled shapes: $error'.toJS);
+    }
+  }
   runApp(
     ArcaneApp(
       slots: webSlots()
+        ..registerLayout(paneSlot,(pane,render)=>BrowserPane(pane.window as BrowserPaneWindow,render(pane.child)))
+        ..registerLayout(editorTabSlot, (tab, render) =>
+            browserEditorTab(tab, render(tab.child)))
         ..register(surfaceSlot, BrowserSurface.new)
         ..register(terrainSlot, BrowserTerrain.new),
       child: Studio(
-        Atlas(base64Decode(atlasData)),
+        Atlas(base64Decode(shapeData), images, sourceLabel: label, modelFiles: models),
         Schemas(base64Decode(schemaData), base64Decode(registryData)),
-        Browser(),
+        host,
         noise: base64Decode(noiseData),
         catalog: LandscapeCatalog(base64Decode(landscapeData)),
         samples: TerrainSamples(base64Decode(sampleData)),
@@ -59,6 +85,12 @@ void main() {
 external JSPromise<JSUint8Array> _region(JSString name);
 
 class Browser extends StudioHost {
+  @override
+  PaneWindow createPaneWindow() => BrowserPaneWindow();
+  @override
+  bool get canDetachRegion => true;
+  @override
+  RegionWindow createRegionWindow() => BrowserRegionWindow();
   @override
   RegionDownload get regionDownload => downloadRegion;
 
@@ -121,6 +153,13 @@ class Browser extends StudioHost {
   }
 
   Browser() {
+    web.window.addEventListener('mouseup', ((web.MouseEvent event) {
+      if (event.button != 3 && event.button != 4) return;
+      if (onKey?.call(event.button == 3 ? 'MOUSEBACK' : 'MOUSEFORWARD',
+          false, false) == true) {
+        event.preventDefault();
+      }
+    }).toJS, true.toJS);
     if (localPreview) irisCheckpoint = (() => onCheckpoint?.call()).toJS;
     preference.addEventListener(
       'change',
@@ -167,15 +206,28 @@ class Browser extends StudioHost {
             ),
           )
           .toDart;
-      final size = int.tryParse(response.headers.get('Content-Length') ?? '');
-      if (size == null || size < 0 || size > directResponseLimit(uri)) {
-        stop.abort();
-        throw const FormatException('Unexpected Studio response size.');
-      }
-      return (response.status, (await response.text().toDart).toDart);
+      return (response.status, await _limited(response, directResponseLimit(uri)));
+    } catch (_) {
+      stop.abort();
+      rethrow;
     } finally {
       timer.cancel();
     }
+  }
+
+  // A proxy may drop Content-Length, so the limit applies while reading.
+  static Future<String> _limited(web.Response response, int limit) async {
+    final reader = response.body?.getReader() as web.ReadableStreamDefaultReader?;
+    final bytes = BytesBuilder(copy: false);
+    while (reader != null) {
+      final part = await reader.read().toDart;
+      if (part.done) break;
+      bytes.add((part.value as JSUint8Array).toDart);
+      if (bytes.length > limit) {
+        throw const FormatException('Unexpected Studio response size.');
+      }
+    }
+    return utf8.decode(bytes.takeBytes());
   }
 
   Future<List<web.File>> files(String extension, {bool folder = false}) {

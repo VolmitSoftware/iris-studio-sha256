@@ -29,12 +29,17 @@ import 'package:iris_studio/preview.dart';
 import 'package:iris_studio/caves.dart';
 import 'package:iris_studio/schema.dart';
 import 'package:iris_studio/studio.dart';
+import 'package:iris_studio/sketch.dart';
 import 'package:path_provider/path_provider.dart';
 
 import 'engine.dart';
+import 'mcp_port.dart';
 import 'pairing_launch.dart';
 import 'preview_share.dart';
+import 'region_window.dart';
 import 'river_jobs.dart';
+import 'texture_setup.dart';
+import 'textures.dart';
 
 Future<void> main() async {
   WidgetsFlutterBinding.ensureInitialized();
@@ -42,7 +47,7 @@ Future<void> main() async {
     await rootBundle.load('packages/iris_studio/assets/$file'),
   );
   final noise = await bytes('noise.zip');
-  final atlas = Atlas(await bytes('VolmitAtlas.zip'));
+  final Uint8List shapes = await bytes('shapes.zip');
   final schemas = Schemas(
     await bytes('schemas.zip'),
     await bytes('registry.zip'),
@@ -52,9 +57,11 @@ Future<void> main() async {
     '1',
     'ui',
     'pack',
+    'water',
     'window',
     'pair',
     'gallery',
+    'panes',
   ].contains(check);
   final host = checking
       ? _CheckedDesktop(await Directory.systemTemp.createTemp('studio-check-'))
@@ -65,13 +72,49 @@ Future<void> main() async {
       stderr.writeln(details.stack);
       exit(1);
     };
+    if (check == 'panes') {
+      try {
+        await checkPaneWindows();
+      } catch (error, stack) {
+        stderr.writeln('$error\n$stack');
+        exitCode = 1;
+      } finally {
+        await host.support.delete(recursive:true);
+      }
+      exit(exitCode);
+    }
   }
+  final DesktopTextures textures;
+  if (checking) {
+    // Checks share the real texture cache so they stay offline after one fetch.
+    textures = await TextureSource(await getApplicationSupportDirectory()).automatic();
+  } else {
+    final Completer<DesktopTextures> ready = Completer<DesktopTextures>();
+    String? look;
+    try {
+      look = await host.read('appearance');
+    } on FileSystemException {
+      // The editor can still start if preferences are unavailable.
+    }
+    runApp(TextureSetup(TextureSource(host.support), ready.complete,
+        dark: look == 'Match system' ? host.systemDark : look != 'Light'));
+    textures = await ready.future;
+  }
+  host.engine.textureArchive = textures.file;
+  final Atlas atlas = Atlas(shapes, textures.images, sourceLabel: textures.label, modelFiles: textures.models);
   final slots = nativeSlots()
+    ..registerLayout(paneSlot,(pane,render)=>nativePane(pane,render(pane.child)))
+    ..registerLayout(editorTabSlot, (tab, render) =>
+        nativeEditorTab(tab, render(tab.child)))
+    ..registerLayout(previewCanvasSlot, (canvas, render) =>
+        NativePreviewCanvas(canvas.label, child: render(canvas.child)))
+    ..register(switchSlot, NativeSwitch.new)
     ..register(surfaceSlot, desktopSurface)
     ..register(terrainSlot, NativeTerrain.new);
   WidgetsBinding.instance.addObserver(host);
   HardwareKeyboard.instance.addHandler((event) {
     if (event is! KeyDownEvent) return false;
+    if (FocusManager.instance.primaryFocus?.debugLabel=='Iris walk') return false;
     final key = event.logicalKey.keyLabel.toUpperCase();
     final context = FocusManager.instance.primaryFocus?.context;
     if (key != 'ESCAPE' &&
@@ -90,7 +133,7 @@ Future<void> main() async {
         false;
   });
   final capture = GlobalKey();
-  final visual = check == 'ui' || check == 'pack' || check == 'gallery';
+  final visual = check == 'ui' || check == 'pack' || check == 'gallery' || check == 'water';
   final sample = checking
       ? (Creation(Foundation.overworld)
               ..key = 'smoke'
@@ -98,7 +141,7 @@ Future<void> main() async {
               ..trees = true)
             .build()
       : null;
-  final initial = check == 'pack' || check == 'window'
+  final initial = check == 'pack' || check == 'window' || check == 'water'
       ? Pack.unzip(
           (await stdin.fold(
             BytesBuilder(copy: false),
@@ -120,7 +163,10 @@ Future<void> main() async {
       initialPack: visual ? initial : null,
     ),
   );
-  runApp(visual ? RepaintBoundary(key: capture, child: app) : app);
+  runApp(nativeMouseNavigation(
+    (key) => host.onKey?.call(key, false, false),
+    visual ? RepaintBoundary(key: capture, child: app) : app,
+  ));
   if (checking) {
     await WidgetsBinding.instance.endOfFrame;
     try {
@@ -147,7 +193,9 @@ Future<void> main() async {
         await (host as _CheckedDesktop).frames(
           capture,
           gallery: check == 'gallery',
+          water: check == 'water',
         );
+        await host._live.close();
         await host.engine.close();
         exit(0);
       }
@@ -167,7 +215,62 @@ Future<void> main() async {
   }
 }
 
+class _WaterWorker implements MapWorker {
+  final Engine parent;
+  late final engine = Engine(parent.home, sharedInputs: parent.inputs);
+  late final jobs = RiverJobs(engine);
+  _WaterWorker(this.parent);
+
+  @override
+  Future<WorldMap> map(Pack pack, int seed, MapRequest request, {Report? report}) async {
+    engine.reuseIdleFrom(parent, pack, seed);
+    final frame = request.layer == 'RIVER'
+        ? await jobs.map(pack, seed, request, report: report)
+        : await engine.map(pack, seed, request, report: report);
+    // Review and the world explorer can continue from the water plan.
+    if (frame.complete) parent.reuseIdleFrom(engine, pack, seed);
+    return frame;
+  }
+
+  @override
+  void cancel() {
+    jobs.cancelPreview();
+    engine.cancel();
+  }
+}
+
 class Desktop extends StudioHost with WidgetsBindingObserver {
+  @override
+  double get titleInset=>Platform.isMacOS ? 82 : 0;
+  @override
+  Future<WorldMap> localMap(Pack pack,int seed,MapRequest request) {
+    // Exclude objects and texture bytes from the isolate message.
+    final fields=Pack(pack.key,{
+      for(final e in pack.files.entries)
+        if(e.key.startsWith('dimensions/') || e.key.startsWith('regions/') ||
+           e.key.startsWith('biomes/') || e.key.startsWith('snippet/range/')) e.key:e.value,
+    });
+    return Isolate.run(()=>sketch(fields,request,seed));
+  }
+  @override
+  String? takeCheckpoint() {
+    String? resume;
+    assert(() {
+      final file=File('${support.path}/development-restart');
+      if(file.existsSync()) {
+        resume=file.readAsStringSync();
+        file.deleteSync();
+      }
+      return true;
+    }());
+    return resume;
+  }
+  @override
+  PaneWindow createPaneWindow() => MacPaneWindow();
+  @override
+  bool get canDetachRegion => Platform.isMacOS;
+  @override
+  RegionWindow createRegionWindow() => MacRegionWindow();
   @override
   Future<Uint8List> sampleRegion(String name) async {
     final bytes = Uint8List.sublistView(
@@ -193,7 +296,11 @@ class Desktop extends StudioHost with WidgetsBindingObserver {
   void didChangePlatformBrightness() => onAppearance?.call();
   @override
   void didChangeAppLifecycleState(AppLifecycleState state) {
-    if (state == AppLifecycleState.detached) unawaited(engine.close());
+    if (state == AppLifecycleState.detached) {
+      agent.stop();
+      unawaited(engine.close());
+      unawaited(_live.close());
+    }
   }
 
   @override
@@ -218,14 +325,16 @@ class Desktop extends StudioHost with WidgetsBindingObserver {
         request.add(bytes);
       }
       final response = await request.close();
-      if (response.contentLength < 0 ||
-          response.contentLength > directResponseLimit(uri)) {
-        throw const FormatException('Unexpected Studio response size.');
+      // A proxy may drop Content-Length, so the limit applies while reading.
+      final limit = directResponseLimit(uri);
+      final bytes = BytesBuilder(copy: false);
+      await for (final part in response) {
+        bytes.add(part);
+        if (bytes.length > limit) {
+          throw const FormatException('Unexpected Studio response size.');
+        }
       }
-      return (
-        response.statusCode,
-        await response.transform(utf8.decoder).join(),
-      );
+      return (response.statusCode, utf8.decode(bytes.takeBytes()));
     } finally {
       timer.cancel();
       client.close(force: true);
@@ -234,6 +343,8 @@ class Desktop extends StudioHost with WidgetsBindingObserver {
 
   final Directory support;
   Desktop(this.support);
+  @override
+  late final DesktopAgentPort agent = DesktopAgentPort(support, engine, terrainCaptures);
   final engine = Engine(
     Platform.environment['IRIS_STUDIO_ENGINE'] ??
         '${File(Platform.resolvedExecutable).parent.path}/${Platform.isMacOS ? '../Resources/' : ''}engine',
@@ -248,6 +359,28 @@ class Desktop extends StudioHost with WidgetsBindingObserver {
   bool get hasEngine => engine.installed;
   @override
   RegionWorker createBiomeWorker() => GeographyWorker(engine);
+  @override
+  MapWorker? createMapWorker() => hasEngine ? _WaterWorker(engine) : null;
+  @override
+  NoiseWorker? createNoiseWorker() =>
+      hasEngine ? Engine(engine.home, sharedInputs: engine.inputs) : null;
+  late final _live = Engine(engine.home, sharedInputs: engine.inputs);
+  late final _rivers = RiverJobs(engine);
+  int _liveRevision = 0;
+  @override
+  void releaseInputs() => unawaited(engine.inputs.clear());
+  @override
+  Future<Uint8List> liveRegion(Pack pack, int seed, int x, int z, Report report, {int chunks = 32}) async {
+    final revision = ++_liveRevision;
+    await _rivers.transferTo(_live, pack, seed, () => revision == _liveRevision);
+    if (revision != _liveRevision) throw const PreviewCancelled();
+    return _live.generateRegion(pack, seed, x, z, report: report, chunks: chunks);
+  }
+  @override
+  void cancelLiveRegion() {
+    _liveRevision++;
+    _live.cancel();
+  }
   @override
   Future<LocalPreview> sharePreview(Pack source, void Function() refresh) =>
       LocalPreview.start(engine.home, source, refresh);
@@ -284,14 +417,20 @@ class Desktop extends StudioHost with WidgetsBindingObserver {
   Future<List<Model>> models(Pack pack, String key, {Report? report}) =>
       engine.models(pack, key, report: report);
   @override
-  void cancelPreview() => engine.cancel();
+  void cancelPreview() => _rivers.cancelPreview();
   @override
   Future<WorldMap> map(
     Pack pack,
     int seed,
     MapRequest request, {
     Report? report,
-  }) => engine.map(pack, seed, request, report: report);
+  }) {
+    if (request.layer == 'RIVER' || request.layer == 'BIOME' &&
+        request.water && request.display == 'PICKS' && request.structure == null) {
+      return _rivers.map(pack, seed, request, report: report, terrain: _live);
+    }
+    return engine.map(pack, seed, request, report: report);
+  }
   @override
   Future<void> saveDraft(String key, Pack pack) async {
     final temp = File('${support.path}/$key.tmp');
@@ -349,7 +488,10 @@ class Desktop extends StudioHost with WidgetsBindingObserver {
         if (name.split('/').last == '.git') continue;
         checkPath(name);
         if (item is Directory) await visit(item);
-        if (item is File) input[name] = await item.readAsBytes();
+        if (item is File) {
+          final data = input[name] = await item.readAsBytes();
+          engine.inputs.reference(data, item.absolute.path);
+        }
         if (item is Link) {
           throw FormatException('Linked files are not supported: $name');
         }
@@ -414,22 +556,28 @@ class Desktop extends StudioHost with WidgetsBindingObserver {
 class _CheckedDesktop extends Desktop {
   _CheckedDesktop(super.support);
   final ready = Completer<WorldMap>();
+  final waterReady = Completer<WorldMap>();
+  final waterAfterTerrain = Completer<WorldMap>();
+  final regionReady = Completer<void>();
+  final _tiles = <(int, int)>{};
 
   @override
-  Future<WorldMap> map(
-    Pack pack,
-    int seed,
-    MapRequest request, {
-    Report? report,
-  }) async {
-    try {
-      final result = await super.map(pack, seed, request, report: report);
-      if (!ready.isCompleted) ready.complete(result);
-      return result;
-    } catch (e, stack) {
-      if (!ready.isCompleted) ready.completeError(e, stack);
-      rethrow;
+  Future<Uint8List> liveRegion(Pack pack, int seed, int x, int z, Report report, {int chunks = 32}) async {
+    final bytes = await super.liveRegion(pack, seed, x, z, report, chunks: chunks);
+    if (chunks == 8 && x >= 0 && x < 32 && z >= 0 && z < 32) {
+      _tiles.add((x, z));
+      if (_tiles.length == 16 && !regionReady.isCompleted) regionReady.complete();
     }
+    return bytes;
+  }
+
+  @override
+  void mapReady(WorldMap map) {
+    stdout.writeln('Map ready ${map.request.layer} (${map.shares.length} features)');
+    if (!ready.isCompleted) ready.complete(map);
+    if (map.request.layer != 'RIVER') return;
+    final pending = regionReady.isCompleted ? waterAfterTerrain : waterReady;
+    if (!pending.isCompleted) pending.complete(map);
   }
 
   Future<void> window(Pack project) async {
@@ -478,7 +626,7 @@ class _CheckedDesktop extends Desktop {
     stdout.writeln('Iris Studio window and resource selection passed');
   }
 
-  Future<void> frames(GlobalKey capture, {required bool gallery}) async {
+  Future<void> frames(GlobalKey capture, {required bool gallery, required bool water}) async {
     Future<void> saveFrame(String name) async {
       await Future<void>.delayed(const Duration(milliseconds: 420));
       await WidgetsBinding.instance.endOfFrame;
@@ -496,6 +644,31 @@ class _CheckedDesktop extends Desktop {
     if (gallery) return saveFrame('gallery');
     final map = await ready.future.timeout(const Duration(minutes: 6));
     if (map.subjects.isEmpty) throw StateError('No biome labels');
+    if (water) {
+      onKey!('4', false, false);
+      final rivers = await waterReady.future.timeout(const Duration(minutes: 5));
+      if (rivers.shares.isEmpty || rivers.regionAt(null) != (0, 0)) {
+        throw StateError('Expected a wet starting region');
+      }
+      await saveFrame('rivers');
+      onKey!('5', false, false);
+      await regionReady.future.timeout(const Duration(minutes: 5));
+      await saveFrame('world');
+      onKey!('4', false, false);
+      final refreshed = await waterAfterTerrain.future.timeout(const Duration(minutes: 2));
+      if (!refreshed.request.matches(rivers.request)) {
+        throw StateError('Lost the starting region on return to Rivers');
+      }
+      for (int i = 0; i < rivers.labels.lengthInBytes; i += 2) {
+        final id = rivers.labels.getInt16(i);
+        if (id >= 0 && refreshed.labels.getInt16(i) != id) {
+          throw StateError('Lost a planned feature on return to Rivers');
+        }
+      }
+      await saveFrame('rivers-return');
+      stdout.writeln('Captured ${rivers.shares.length} water features and ${_tiles.length} region tiles');
+      return;
+    }
     await saveFrame('biomes');
     onKey!('E', true, false);
     await saveFrame('settings');

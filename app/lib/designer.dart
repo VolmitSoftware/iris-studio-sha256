@@ -196,97 +196,165 @@ extension _Designer on _Studio {
     );
   }
 
-  Widget recipeHierarchy(Recipe recipe, RecipePart? selected) {
-    final hidden = <RecipePart>[];
-    final items = <Widget>[];
+  Widget recipeHierarchy(Recipe recipe, RecipePart? selected, double? height) {
+    final nodes = <RecipePart>[];
+    RecipePart? hidden;
     for (final node in recipe.nodes) {
-      if (hidden.any((p) => p.contains(node))) continue;
+      if (hidden?.contains(node) == true) continue;
+      hidden = designer.collapsed.contains(node.key) ? node : null;
+      nodes.add(node);
+    }
+    Widget part(int index) {
+      final node = nodes[index];
       final folded = designer.collapsed.contains(node.key);
-      if (folded) hidden.add(node);
       final hasChildren =
           node.shape.containsKey('part') ||
           (node.data['children'] is List && node.data['children'].isNotEmpty);
-      items.add(
-        Row(
+      return Container(
+        height: 28,
+        color: node == selected
+            ? paint.selected
+            : paint.propertyBackground(node.depth, index.isOdd),
+        padding: EdgeInsets.only(
+          left: 4 + math.min(72, node.depth * 14).toDouble(),
+        ),
+        child: Row(
           children: [
-            SizedBox(width: math.min(80, node.depth * 12).toDouble()),
-            if (hasChildren)
-              tool(
-                'Toggle ${node.key}',
-                () => setState(() {
-                  if (!designer.collapsed.remove(node.key)) {
-                    designer.collapsed.add(node.key);
-                  }
-                }),
-                icon: folded ? ArcaneIcon.chevronRight : ArcaneIcon.chevronDown,
-                padding: 3,
-              )
-            else
-              const SizedBox(width: 22),
+            SizedBox(
+              width: 24,
+              child: hasChildren
+                  ? tool(
+                      'Toggle ${node.key}',
+                      () => setState(() {
+                        if (!designer.collapsed.remove(node.key)) {
+                          designer.collapsed.add(node.key);
+                        }
+                      }),
+                      icon: folded
+                          ? ArcaneIcon.chevronRight
+                          : ArcaneIcon.chevronDown,
+                      padding: 3,
+                    )
+                  : null,
+            ),
             Expanded(
-              child: rowItem(
+              child: _Press(
                 'Select ${node.key}',
-                () {
-                  setState(() {
-                    designer.node = node.key;
-                    designer.section = 'Parts';
-                  });
-                },
-                text: node.title,
-                tip: node.key,
-                active: node == selected,
+                () => setState(() {
+                  designer.node = node.key;
+                  designer.section = 'Parts';
+                }),
+                fill: true,
+                padding: 3,
+                tip: '${node.title} · ${node.key}',
+                child: label(node.title, size: 12, bold: node == selected),
               ),
             ),
           ],
         ),
       );
     }
+
     final removable =
         selected != null &&
         !selected.isCopy &&
         (selected.parent != null || (recipe.doc['parts'] as List).length > 1);
-    return stack([
-      bar([
-        tool('Add root', () => insertPart(null)),
-        if (selected != null) tool('Add child', () => insertPart(selected)),
-      ], gap: 0),
-      rule(),
-      ...items,
-      rule(),
-      if (selected != null) ...[
-        bar([
-          tool(
-            'Move part',
-            removable ? () => movePart(recipe, selected) : null,
+    Widget scope(bool isolated) {
+      final active = designer.isolated == isolated;
+      return Expanded(
+        child: _Press(
+          isolated ? 'Only this subtree' : 'Whole model',
+          () => setState(() => designer.isolated = isolated),
+          active: active,
+          fill: true,
+          padding: 0,
+          height: 26,
+          tip: isolated
+              ? 'Preview the selected part and its children'
+              : 'Preview all parts',
+          child: Center(
+            child: label(
+              isolated ? 'Subtree' : 'Whole model',
+              size: 12,
+              bold: active,
+              muted: !active,
+            ),
           ),
-          tool(
-            'Duplicate part',
-            selected.isCopy
-                ? null
-                : () => recipeEdit(
-                    (r) => designer.node = r.duplicate(r.byKey(selected.key)),
-                  ),
-            icon: ArcaneIcon.copy,
-          ),
-          tool(
-            'Remove part',
-            removable
-                ? () => recipeEdit((r) {
-                    r.remove(r.byKey(selected.key));
-                    designer.node = selected.parent?.key ?? '';
-                  })
-                : null,
-            icon: ArcaneIcon.x,
-          ),
-        ], gap: 1),
-        bar([tool('Save part', () => savePart(recipe, selected))]),
-        Checkbox(
-          label: 'Only this subtree',
-          value: designer.isolated,
-          onChanged: (value) => setState(() => designer.isolated = value),
         ),
-      ],
-    ], gap: 3);
+      );
+    }
+
+    return stack([
+      Container(
+        height: 38,
+        color: paint.panel,
+        padding: const EdgeInsets.only(left: 10, right: 5),
+        child: Row(
+          children: [
+            Expanded(child: label('Hierarchy', size: 12, bold: true)),
+            tool('Add root', () => insertPart(null), icon: ArcaneIcon.plus),
+            tool(
+              'Add child',
+              selected == null ? null : () => insertPart(selected),
+              icon: ArcaneIcon.cornerDownRight,
+            ),
+          ],
+        ),
+      ),
+      rule(),
+      inset(Row(spacing: 2, children: [scope(false), scope(true)]), x: 6, y: 5),
+      rule(),
+      if (height == null)
+        for (int i = 0; i < nodes.length; i++) part(i)
+      else
+        ListView.builder(
+          key: ValueKey('tree-$path'),
+          height: math.max(1, height - 113),
+          itemExtent: 28,
+          itemCount: nodes.length,
+          itemBuilder: (_, i) => part(i),
+        ),
+      rule(),
+      Container(
+        color: paint.panel,
+        height: 36,
+        padding: const EdgeInsets.symmetric(horizontal: 5),
+        child: Row(
+          children: [
+            tool(
+              'Move part',
+              removable ? () => movePart(recipe, selected) : null,
+              icon: ArcaneIcon.move,
+            ),
+            tool(
+              'Duplicate part',
+              selected == null || selected.isCopy
+                  ? null
+                  : () => recipeEdit(
+                      (r) => designer.node = r.duplicate(r.byKey(selected.key)),
+                    ),
+              icon: ArcaneIcon.copy,
+            ),
+            tool(
+              'Save part',
+              selected == null ? null : () => savePart(recipe, selected),
+              icon: ArcaneIcon.save,
+            ),
+            const Spacer(),
+            tool(
+              'Remove part',
+              removable
+                  ? () => recipeEdit((r) {
+                      r.remove(r.byKey(selected.key));
+                      designer.node = selected.parent?.key ?? '';
+                    })
+                  : null,
+              icon: ArcaneIcon.trash2,
+            ),
+          ],
+        ),
+      ),
+    ], gap: 0);
   }
 
   void prepareRecipe(Recipe recipe, RecipePart? selected) {
@@ -307,14 +375,11 @@ extension _Designer on _Studio {
     ui.icons.clear();
     modelIndex = modelIndex.clamp(0, count - 1);
     ui.offset = (modelIndex ~/ 4) * 4;
-    progress = 1;
     models = List.generate(count, (_) => Model());
-    objectImage = null;
     if (recipe.issues.isNotEmpty) return;
     final growth = Growth(pack, recipe, base, modelIndex);
     models[modelIndex] = growth.model(source);
     ui.clipped = growth.clipped;
-    renderObject();
   }
 
   void variation(Recipe recipe, int number) {
@@ -342,9 +407,6 @@ extension _Designer on _Studio {
             'Variant $i',
             () => setState(() {
               modelIndex = i;
-              progress = 1;
-              replay?.cancel();
-              renderObject();
             }),
             fill: true,
             height: 108,
@@ -391,8 +453,7 @@ extension _Designer on _Studio {
 
   Widget recipeScene(Recipe recipe, RecipePart? selected, double h) {
     final ui = designer;
-    final ready =
-        recipe.issues.isEmpty && models.isNotEmpty && objectImage != null;
+    final ready = recipe.issues.isEmpty && models.isNotEmpty;
     return inset(
       stack([
         previewToolbar([
@@ -421,12 +482,12 @@ extension _Designer on _Studio {
         if (viewError.isNotEmpty) hint(viewError),
         for (final error in recipe.issues.take(8)) hint(error),
         if (ready) ...[
-          modelControls(),
-          Image.memory(
-            objectImage!,
-            alt: 'Procedural preview',
-            fillWidth: true,
-            height: (h * .47).clamp(205, 490).toDouble(),
+          objectViewport(
+            models[modelIndex],
+            math.max(205, h - 305),
+            'Procedural preview',
+            path,
+            variant: modelIndex,
           ),
           Row(
             children: [
@@ -443,7 +504,6 @@ extension _Designer on _Studio {
                 ),
             ],
           ),
-          playback(),
           variations(recipe),
           if (!ui.exact)
             hint(
@@ -464,7 +524,7 @@ extension _Designer on _Studio {
     final ui = designer;
     if (ui.resource != path) {
       ui.reset(path);
-      modelIndex = angle = 0;
+      modelIndex = 0;
       objectUI.material = '';
       galleryPath = '';
     }
@@ -478,7 +538,7 @@ extension _Designer on _Studio {
     } catch (error) {
       recipe.issues.add('Could not sketch this recipe. $error');
     }
-    final tree = recipeHierarchy(recipe, selected);
+    final tree = recipeHierarchy(recipe, selected, w < 890 ? null : h);
     final detail = stack([
       bar([
         for (final name in ['Parts', 'Materials', 'Variants', 'Placement'])
@@ -505,33 +565,26 @@ extension _Designer on _Studio {
     ], gap: 7);
     final scene = recipeScene(recipe, selected, h);
     if (w < 890) {
-      return splitView(
-        w,
-        h,
-        stack([scene, rule(), inset(tree)]),
-        detail,
-        width: 332,
-      );
+      return splitView(w, h, scene, stack([tree, detail]), width: 332);
     }
+    final treeWidth = paneWidth('Parts tree', 210, 183, w - 660);
     return Row(
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
         Container(
-          width: 205,
+          width: treeWidth - 6,
           height: h,
           color: paint.inset,
-          child: scroll(inset(tree, x: 5, y: 8), h, id: 'tree-$path'),
+          child: tree,
         ),
-        Container(width: 1, height: h, color: paint.divider),
-        Expanded(child: scroll(scene, h, id: 'recipe-scene-$path')),
-        Container(width: 1, height: h, color: paint.divider),
-        Container(
-          width: 335,
-          height: h,
-          color: paint.panel,
-          child: scroll(
-            inset(detail, x: 10, y: 8),
+        paneDivider('Parts tree', treeWidth, h, 183, w - 660, left: true),
+        Expanded(
+          child: splitView(
+            w - treeWidth,
             h,
+            scene,
+            detail,
+            width: 341,
             id: 'recipe-$path-${ui.node}-${ui.section}',
           ),
         ),

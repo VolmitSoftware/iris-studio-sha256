@@ -1,7 +1,7 @@
 import 'dart:io';
 
 import 'package:iris_studio/creation.dart';
-import 'package:iris_studio/atlas.dart';
+import 'package:iris_studio/mojang_io.dart';
 import 'package:iris_studio/landscapes.dart';
 import 'package:iris_studio/pack.dart';
 import 'package:iris_studio/preview.dart';
@@ -19,9 +19,7 @@ Future<void> main(List<String> args) async {
     File('../app/lib/assets/registry.zip').readAsBytesSync(),
   );
   final inspector = PackInspector(schemas);
-  final atlas = Atlas(
-    File('../app/lib/assets/VolmitAtlas.zip').readAsBytesSync(),
-  );
+  final atlas = await repositoryAtlas('..');
   final preview = Landscape(atlas);
   final dir = Directory('../build/foundations')..createSync();
   final failures = <String>[];

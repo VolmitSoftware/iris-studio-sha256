@@ -18,3 +18,4 @@ for file in Path('../app/lib/assets/regions').glob('*.gz'):
         b'document.currentScript.receive("' + base64.b64encode(file.read_bytes()) + b'");')
 PY
 cat ../tool/regions.js >> build/assets.js
+cat web/region_window.js >> build/assets.js

@@ -7,11 +7,23 @@ extension _RecipeControls on _Studio {
     Iterable<String> choices,
     void Function(String) update, {
     String? title,
-  }) => rowItem(
-    'Choose $name',
+  }) => choiceButton(
+    name,
+    value,
     () => pickValue(words(name), value, [
       for (final s in choices) _Option(s),
     ], update),
+    title: title,
+  );
+
+  Widget choiceButton(
+    String name,
+    String value,
+    void Function() open, {
+    String? title,
+  }) => rowItem(
+    'Choose $name',
+    open,
     text: title ?? words(name),
     trailing: Row(
       mainAxisSize: MainAxisSize.min,
@@ -189,7 +201,7 @@ extension _RecipeControls on _Studio {
             decimal: true,
             min: .01,
           ),
-        Checkbox(
+        _switch(
           label: 'Open shell',
           value: shape['open'] == true,
           onChanged: (v) => edit('open', v),
@@ -244,7 +256,7 @@ extension _RecipeControls on _Studio {
           min: 1,
           max: 6,
         ),
-        Checkbox(
+        _switch(
           label: 'Relative to parent',
           value: shape['relative'] == true,
           onChanged: (v) => edit('relative', v),
@@ -532,12 +544,12 @@ extension _RecipeControls on _Studio {
         tool('Unlock all', () => setState(ui.locked.clear)),
       ]),
       rule(),
-      Checkbox(
+      _switch(
         label: 'Leaf decay',
         value: doc['leafDecay'] != false,
         onChanged: (v) => mutate((d) => d['leafDecay'] = v),
       ),
-      Checkbox(
+      _switch(
         label: 'Waterlogged',
         value: doc['waterlogged'] == true,
         onChanged: (v) => mutate((d) => d['waterlogged'] = v),

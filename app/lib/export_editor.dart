@@ -1,6 +1,71 @@
 part of 'studio.dart';
 
 extension _ExportEditor on _Studio {
+  Widget issueIndicator() {
+    final errors = index.exportErrors.length;
+    final count = index.warnings.length -
+        ignoredWarnings.where(index.warnings.contains).length;
+    if (errors == 0 && count == 0) return const SizedBox.shrink();
+    return _Press('Project issues', reviewIssues,
+      tip: '$errors errors · $count warnings',
+      padding: 6,
+      child: issueIcon(errors != 0),
+    );
+  }
+
+  Widget issueIcon(bool error) => Icon.catalogue(
+    error ? ArcaneIcon.octagonAlert : ArcaneIcon.triangleAlert,
+    size: IconSize.sm,
+    tint: error ? Color(dark ? 0xffff7777 : 0xffb52525)
+        : Color(dark ? 0xffedbe56 : 0xff885600),
+  );
+
+  void reviewIssues() {
+    var term = '';
+    var showIgnored = false;
+    panel('Project issues', (w, h) {
+      final errors = index.exportErrors;
+      final warnings = index.warnings;
+      final ignored = warnings.where(ignoredWarnings.contains).length;
+      final rows = [
+        ...errors,
+        ...warnings.where((s) => showIgnored || !ignoredWarnings.contains(s)),
+      ].where((s) => s.toLowerCase().contains(term.toLowerCase())).toList();
+      return stack([
+        searchBox('Filter results', term, (s) => setState(() => term = s)),
+        bar([
+          label('${errors.length} errors · ${warnings.length - ignored} warnings'),
+          if (ignored > 0)
+            tool(showIgnored ? 'Hide ignored' : 'Show ignored ($ignored)',
+              () => setState(() => showIgnored = !showIgnored)),
+        ]),
+        if (rows.isEmpty)
+          hint(term.isEmpty ? 'No active issues.' : 'No matching issues.')
+        else
+          ListView.builder(
+            key: ValueKey((term, showIgnored, ignored)),
+            height: math.max(32, h - 112),
+            itemCount: rows.length,
+            itemExtent: 34,
+            itemBuilder: (_, i) {
+              final detail = rows[i];
+              final error = errors.contains(detail);
+              final ignored = ignoredWarnings.contains(detail);
+              return Row(spacing: 5, children: [
+                issueIcon(error),
+                Expanded(child: healthRow(detail)),
+                if (!error)
+                  tool(ignored ? 'Restore warning' : 'Ignore warning', () => setState(() {
+                    if (!ignoredWarnings.remove(detail)) ignoredWarnings.add(detail);
+                  }), icon: ignored ? ArcaneIcon.undo2 : ArcaneIcon.eyeOff,
+                    tip: ignored ? 'Restore warning' : 'Ignore warning for this session'),
+              ]);
+            },
+          ),
+      ]);
+    });
+  }
+
   Widget healthRow(String detail) {
     final link = index.broken[detail];
     final location = index.locations[detail];
@@ -29,7 +94,7 @@ extension _ExportEditor on _Studio {
                     : trail.take(trail.length - 1).toList(),
               );
               if (trail.lastOrNull is String) {
-                setState(() => filter = trail.last);
+                setState(() => selectedKey = filter = trail.last);
               }
             }
           : () => panel(
@@ -214,50 +279,46 @@ extension _ExportEditor on _Studio {
         'Minecraft datapack',
         !ready || generating ? null : () => configureBuild(true),
       ),
-      action(
-        'Generate screenshot',
-        !ready || generating ? null : generateScreenshot,
-      ),
     ]),
     if (viewError.isNotEmpty) Text(viewError, color: TextColor.error),
   ]);
 
-  void generateScreenshot() {
-    final source = pack;
-    final x = cx, z = cz, s = seed;
-    generateView((report) => host.generate(source, s, x, z, report: report), (
-      result,
-    ) {
-      final bytes = landscape.surface(result);
-      panel(
-        'Generated chunk',
-        (w, h) => scroll(
-          stack([
-            Center(
-              child: Image.memory(
-                bytes,
-                alt: 'Generated terrain',
-                width: math.min(w, h * .75),
-                height: h * .75,
-              ),
-            ),
-            hint(
-              'Seed $s   ·   Chunk $x, $z   ·   Set the location in 3D world.',
-            ),
-            bar([
-              action(
-                'Save PNG',
-                () => run(() async {
-                  await host.save('${source.key}-$s-$x-$z.png', bytes);
-                }),
-                primary: true,
-              ),
-              action('Close', closePanel),
-            ]),
-          ]),
-          h,
-        ),
-      );
+  void regionScreenshot() {
+    final session = explorer ??= LiveRegion(host, refresh, noise: noiseAtlas);
+    panel('Region screenshot', (width, height) {
+      session.follow(pack, seed, cx, cz, link: previewLink);
+      final input = session.input!;
+      final region = 'r.${input.x ~/ 32}.${input.z ~/ 32}';
+      final area = session.area;
+      final size = math.max(96.0, height - 96);
+      return stack([
+        bar([
+          label(region, bold: true),
+          hint('Seed ${input.seed}   ·   512 × 512 blocks'),
+          hint(session.error ?? session.status),
+          if (session.error != null)
+            action('Retry', () => setState(() => session.follow(
+              pack, seed, cx, cz, link: previewLink, force: true,
+            ))),
+        ]),
+        if (area == null)
+          _RegionLoader(session.status, size, failed: session.error != null)
+        else
+          _TerrainView(
+            area: area,
+            atlas: widget.atlas,
+            height: size,
+            caption: '',
+            live: session,
+            example: false,
+            save: (bytes) => run(() async {
+              if (!session.ready || session.input != input) {
+                throw const FormatException('Wait for the current region to finish.');
+              }
+              await host.save('${input.pack.key}-${input.seed}-$region.png', bytes);
+            }),
+          ),
+      ]);
     });
   }
 
@@ -301,7 +362,7 @@ extension _ExportEditor on _Studio {
             ),
             if (!valid)
               hint('Use lowercase letters, numbers, underscores or hyphens.'),
-            Checkbox(
+            _switch(
               label: 'Include objects',
               value: objects,
               onChanged: (v) => setState(() => objects = v),
@@ -314,7 +375,7 @@ extension _ExportEditor on _Studio {
             hint(
               '${source.files.length} resource files selected from ${pack.files.length}. Includes linked resources, snippets and libraries with indirect lookups. Keeps original object keys.',
             ),
-            Checkbox(
+            _switch(
               label: 'Minify JSON',
               value: minify,
               onChanged: (v) => setState(() => minify = v),

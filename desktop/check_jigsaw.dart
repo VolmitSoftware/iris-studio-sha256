@@ -5,14 +5,12 @@ import 'package:iris_studio/creation.dart';
 import 'package:iris_studio/jigsaw_kits.dart';
 
 import 'package:iris_studio/jigsaw.dart';
-import 'package:iris_studio/atlas.dart';
+import 'package:iris_studio/mojang_io.dart';
 
 import 'lib/engine.dart';
 
 Future<void> main() async {
-  final atlas = Atlas(
-    File('../app/lib/assets/VolmitAtlas.zip').readAsBytesSync(),
-  );
+  final atlas = await repositoryAtlas('..');
   final engine = Engine(File('../build/engine-path').readAsStringSync().trim());
   var pack =
       (Creation(Foundation.overworld)

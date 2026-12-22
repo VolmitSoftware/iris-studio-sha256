@@ -1,0 +1,106 @@
+const { chromium } = require('playwright');
+const { pathToFileURL } = require('node:url');
+const assert = require('node:assert/strict');
+async function check() {
+  const browser = await chromium.launch({executablePath:process.env.BROWSER});
+  const p = await browser.newPage({offline:true,viewport:{width:1580,height:1010}});
+  const errors=[];
+  p.on('pageerror',e=>{errors.push(e.message);console.log(e.message)});
+  p.setDefaultTimeout(6000);
+  const slider=name=>p.getByRole('slider',{name,exact:true}).first();
+  const button=name=>p.getByRole('button',{name,exact:true}).first();
+  const canvas=p.locator('canvas').first();
+  const shot=name=>p.screenshot({path:'build/walk-'+name+'.png'});
+  const pixels=()=>canvas.evaluate(c=>c.toDataURL());
+  const drag=async(x,y,a,b,button='left')=>{
+    await p.mouse.move(x,y);
+    await p.mouse.down({button});
+    await p.mouse.move(a,b,{steps:7});
+    await p.mouse.up({button});
+    await p.waitForTimeout(220);
+  };
+  const range=async slider=>(await slider.getAttribute('aria-valuetext')).split('range ')[1].split(' to ').map(Number);
+  try {
+    await p.goto(pathToFileURL('build/preview/index.html').href);
+    await slider('Sample slice').waitFor();
+    await p.waitForFunction(()=>document.querySelector('canvas')?.width===1024);
+    await shot('home');
+    const base=await pixels(), box=await canvas.boundingBox(), x=box.x+box.width/2,y=box.y+box.height/2;
+    await p.mouse.click(x,y,{button:'right'});
+    await p.waitForTimeout(580);
+    assert.equal((await pixels())===base,true,'right click snapped');
+    await drag(x,y,x+8,y-4,'right');
+    assert.equal((await pixels())!==base,true,'small orbit drag');
+    await button('Fit view').click();
+    for(const name of ['X range','Z range','Sample slice']){
+      const bar=slider(name), b=await bar.boundingBox(), horizontal=name==='X range';
+      const point=t=>horizontal ? [b.x+t*b.width,b.y+b.height/2] : [b.x+b.width/2,b.y+(1-t)*b.height];
+      const offset=(horizontal?15:12)/(horizontal?b.width:b.height);
+      const limits=await range(bar);
+      await drag(...point(1-offset),...point(.7));
+      await drag(...point(offset),...point(.2));
+      const [l,h]=await range(bar);
+      assert(l>limits[0] && h<limits[1] && h>l,JSON.stringify({name,l,h,limits}));
+      await drag(...point(.45),...point(.5),'middle');
+      const [a,c]=await range(bar);
+      assert(a>l && c>h && c-a===h-l,JSON.stringify({name,a,c,l,h}));
+      await bar.press('Space');
+      await bar.press('ArrowDown');
+      await p.waitForTimeout(150);
+      assert.deepEqual(await range(bar),[a,c-1]);
+    }
+    await button('Frame selection').click();
+    await shot('crop');
+    await button('Surface').click();
+    for(const name of ['X range','Z range','Sample slice']){
+      const bar=slider(name), b=await bar.boundingBox(), horizontal=name==='X range';
+      const point=t=>horizontal ? [b.x+t*b.width,b.y+b.height/2] : [b.x+b.width/2,b.y+(1-t)*b.height];
+      const [min,max]=await range(bar);
+      await drag(...point(0.5),...point(0.6),'middle');
+      assert.deepEqual(await range(bar),[min,max],'the full interval cannot move');
+      await drag(...point(0.5),...point(0.45));
+      const [lo,hi]=await range(bar);
+      assert.equal(lo,min);
+      assert(hi<max);
+      await drag(...point(.85),...point(.9),'middle');
+      assert.deepEqual(await range(bar),[lo,hi],'drag outside the blue interval');
+      await drag(...point(.25),...point(1.02),'middle');
+      assert.deepEqual(await range(bar),[max-(hi-lo),max],'keep size against maximum');
+      await drag(...point(.8),...point(-.02),'middle');
+      assert.deepEqual(await range(bar),[lo,hi],'keep size against minimum');
+      await bar.press('Home');
+      await p.waitForTimeout(160);
+      assert.deepEqual(await range(bar),[min,min]);
+      await drag(...point(.04),...point(.54),'middle');
+      const [a,c]=await range(bar);
+      assert(a>min && a<max && a===c,'move a single-block slice on '+name);
+      await button('Surface').click();
+    }
+    await button('Walk around').click();
+    await slider('Field of view').waitFor();
+    await p.waitForTimeout(350);
+    await shot('center');
+    const before=await pixels();
+    await p.keyboard.down('w');
+    await p.waitForTimeout(650);
+    await p.keyboard.up('w');
+    await p.waitForTimeout(450);
+    assert((await pixels())!==before,'W should move the player');
+    const rect=await canvas.boundingBox();
+    await drag(rect.x+120,rect.y+90,rect.x+280,rect.y+150,'right');
+    const prior=await pixels();
+    await slider('Field of view').fill('100');
+    await p.waitForTimeout(350);
+    assert((await pixels())!==prior,'FOV changes perspective');
+    await shot('moved');
+    await button('Exit walk').click();
+    await button('Pick starting block').click();
+    await p.mouse.click(x,y);
+    await slider('Field of view').waitFor();
+    await p.keyboard.press('Escape');
+    await button('Walk around').waitFor();
+    assert.deepEqual(errors,[]);
+    console.log('Three independent rulers, interval translation, orbit, click spawn, movement, FOV and escape passed.');
+  }catch(e){await shot('error');throw e}finally{await browser.close()}
+}
+check().catch(e=>{console.error(e);process.exitCode=1});

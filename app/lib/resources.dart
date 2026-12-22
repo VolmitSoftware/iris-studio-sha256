@@ -219,14 +219,16 @@ class PackInspector {
         }
         if (node['enum'] case final List options
             when options.isNotEmpty && !options.contains(value)) {
-          facts.observations.add(
-            '${location()} has an unlisted value “$value”',
-          );
+          final issue = '${location()} has an unlisted value “$value”';
+          facts.observations.add(issue);
+          facts.locations[issue] = (file: path, trail: List.of(trace));
         }
       } else if (value is num &&
           (value < (node['minimum'] ?? -double.infinity) ||
               value > (node['maximum'] ?? double.infinity))) {
-        facts.observations.add('${location()} is outside the suggested range');
+        final issue = '${location()} is outside the suggested range';
+        facts.observations.add(issue);
+        facts.locations[issue] = (file: path, trail: List.of(trace));
       }
     }
 
@@ -293,16 +295,31 @@ class ResourceIndex {
   final Map<String, Link> broken = {};
   final locations = <String, SettingLocation>{};
   late final exportErrors = {...pack.health.configurationErrors, ...errors};
+  late final warnings = <String>{
+    ...compatibility, ...notes, ...pack.health.designNotes,
+    for (final entry in unrecognized.entries)
+      '${entry.key}   Unlisted keys: ${entry.value.map((s) => s.split("/").last).toSet().join(", ")}',
+  }..removeAll(exportErrors);
   final reachable = <String>{};
   final _waterOwners = <String, Set<String>>{};
   final _waterMaps = <String, Set<(String, String)>>{};
   final _dimensionFluids = <String, Set<String>>{};
   final unrecognized = <String, Set<String>>{};
   final List<String> files;
+  // Navigation is a view of the pack. Preserve metadata bytes on export.
+  late final visibleFiles = files.where((path) {
+    final parts = path.toLowerCase().split('/');
+    if (parts.any((part)=>part.startsWith('.') || part=='__macosx')) return false;
+    final name = parts.last;
+    if (name.endsWith('.code-workspace') || name.endsWith('.iml')) return false;
+    if (parts.length > 1) return true;
+    return !name.endsWith('.md') && name!='schema.json' &&
+        !{'license','license.txt','readme','readme.txt','thumbs.db','desktop.ini'}.contains(name);
+  }).toList(growable:false);
   late final Map<String, List<String>> children = _tree();
   Map<String, List<String>> _tree() {
     final tree = <String, Set<String>>{};
-    for (final path in files) {
+    for (final path in visibleFiles) {
       var parent = '';
       for (final name in path.split('/')) {
         final child = parent.isEmpty ? name : '$parent/$name';
@@ -389,7 +406,10 @@ class ResourceIndex {
     }
     for (final path in usedBy.keys.where((p) => !pack.files.containsKey(p))) {
       if (usedBy[path]!.every((e) => !reachable.contains(e.from))) {
-        notes.add('Unused resources refer to $path');
+        final issue = 'Unused resources refer to $path';
+        notes.add(issue);
+        final source = usedBy[path]!.first;
+        locations[issue] = (file: source.from, trail: source.trail);
       }
     }
   }

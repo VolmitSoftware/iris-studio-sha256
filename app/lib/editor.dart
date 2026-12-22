@@ -35,10 +35,11 @@ extension _Editor on _Studio {
         backStack.add((path: path, trail: List.of(crumbs)));
       }
       path = file;
+      revealBranch = safeTrail.isNotEmpty;
+      branchOffset = 0;
       pane = section;
       allKeys = true;
       referenceQuery = '';
-      sideViews = false;
       mobileMenu = false;
       tab = 'Resources';
       crumbs
@@ -53,7 +54,6 @@ extension _Editor on _Studio {
           drawer = '';
       dialog = null;
       rememberEditor();
-      replay?.cancel();
       if (galleryPath != file) {
         models = [];
         galleryPath = '';
@@ -65,6 +65,7 @@ extension _Editor on _Studio {
   void up() {
     if (crumbs.isNotEmpty) {
       setState(() {
+        expanded.remove(jsonEncode(crumbs));
         selectedKey = '${crumbs.removeLast()}';
         filter = '';
       });
@@ -84,7 +85,7 @@ extension _Editor on _Studio {
     final q = browserQuery.toLowerCase().trim();
     final rows = <({String path, int level, bool folder})>[];
     if (q.isNotEmpty) {
-      for (final p in index.files) {
+      for (final p in index.visibleFiles) {
         if (p.toLowerCase().contains(q)) {
           rows.add((path: p, level: 0, folder: false));
         }
@@ -101,39 +102,34 @@ extension _Editor on _Studio {
       visit('', 0);
     }
     return stack([
-      inset(
-        searchBox(
-          'Search pack',
-          browserQuery,
-          (s) => setState(() => browserQuery = s),
-        ),
-        x: 5,
-        y: 6,
+      Container(
+        color: paint.panel,
+        height: 44,
+        padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 8),
+        child: Row(spacing: 3, children: [
+          Expanded(child: searchBox(
+            'Search pack',
+            browserQuery,
+            (s) => setState(() => browserQuery = s),
+          )),
+          tool('Collapse folders', () => setState(folders.clear),
+              icon: ArcaneIcon.chevronsUp, padding: 5),
+          tool('New resource', () => newResource(), icon: ArcaneIcon.plus, padding: 5),
+        ]),
       ),
-      Row(
-        children: [
-          Expanded(
-            child: tool('World settings', () => openResource(pack.dimension)),
-          ),
-          tool(
-            'Collapse folders',
-            () => setState(folders.clear),
-            icon: ArcaneIcon.chevronsUp,
-          ),
-        ],
-      ),
+      rule(),
       if (rows.isEmpty)
         inset(hint('No files match this path.'))
       else
         ListView.builder(
           key: ValueKey('files-$q'),
-          height: math.max(1, h - 81),
-          itemExtent: 28,
+          height: math.max(1, h - 45),
+          itemExtent: 30,
           itemCount: rows.length,
           itemBuilder: (_, i) {
             final row = rows[i], file = row.path;
             final isOpen = folders.contains(file);
-            return rowItem(
+            return inset(rowItem(
               file,
               row.folder
                   ? () => setState(() {
@@ -156,7 +152,7 @@ extension _Editor on _Studio {
                       muted: true,
                     )
                   : null,
-            );
+            ), x: 6, y: 1);
           },
         ),
     ], gap: 0);
@@ -167,7 +163,8 @@ extension _Editor on _Studio {
       'Maps' => worldView(w, h),
       'Resources' when editors.length > 1 && h > 335 => stack([
         editorTabs(w),
-        resource(w, h - 32),
+        rule(),
+        resource(w, h - _editorRow),
       ], gap: 0),
       'Resources' => resource(w, h),
       'References' => references(w, h, global: true),
@@ -191,9 +188,13 @@ extension _Editor on _Studio {
     }
     final isJson = path.endsWith('.json') && parseError == null;
     final isModel = path.endsWith('.iob');
+    final preview = isModel || path.endsWith('.png') || isJson && doc is Json &&
+        (widget.schemas.types.contains(fileType) || fileType.startsWith('snippet/'));
+    final compact = w < (preview ? 709 : 615);
     final sections = [
       if (isJson) 'Settings',
-      if (crumbs.isEmpty &&
+      if (preview && !previewDetached) 'Preview',
+      if (isJson &&
           [
             'dimensions',
             'regions',
@@ -226,6 +227,8 @@ extension _Editor on _Studio {
     final actions = Row(
       mainAxisSize: MainAxisSize.min,
       children: [
+        if (previewDetached)
+          tool('Dock Preview', () => dock(path), icon: ArcaneIcon.panelRight),
         if (isJson)
           tool('Find nested settings', searchNested, icon: ArcaneIcon.search),
         if (w >= 640)
@@ -243,7 +246,7 @@ extension _Editor on _Studio {
     );
     return stack([
       Container(
-        height: 39,
+        height: _editorHeader,
         color: paint.panel,
         padding: const EdgeInsets.symmetric(horizontal: 6),
         child: Row(
@@ -257,20 +260,21 @@ extension _Editor on _Studio {
                 child: label(w < 540 ? path.split('/').last : path, bold: true),
               ),
             ),
-            if (w >= 615)
+            if (!compact)
               for (final item in sections)
                 tool(
                   item,
                   () => setState(() => pane = item),
                   active: current == item,
                   tab: true,
-                  height: 32,
+                  height: _editorHeader,
                 ),
             actions,
           ],
         ),
       ),
-      if (w < 615)
+      rule(),
+      if (compact)
         Container(
           height: 32,
           color: paint.panel,
@@ -282,6 +286,8 @@ extension _Editor on _Studio {
                   () => setState(() => pane = item),
                   active: current == item,
                   tab: true,
+                  height: 32,
+                  padding: w < 390 ? 3 : 7,
                 ),
             ],
           ),
@@ -353,9 +359,12 @@ extension _Editor on _Studio {
             id: 'source/$path/$pane',
           );
         }
+        if (current == 'Preview') {
+          return resourcePreview(height);
+        }
         if (current == 'References') return references(w, height);
         if (current == 'Design' && doc is Json) return design(w, height, doc);
-        if (isJson) return properties(w, height, doc);
+        if (isJson) return properties(w, height, doc, preview:preview && !previewDetached);
         if (isModel) return fixedView(w, height);
         if (fileType == 'images' && path.endsWith('.png')) {
           return imageEditor(w, height, null);
@@ -394,7 +403,7 @@ extension _Editor on _Studio {
           height,
           id: path,
         );
-      })(h - (w < 615 ? 71 : 39)),
+      })(h - _editorRow - (compact ? 32 : 0)),
     ], gap: 0);
   }
 
@@ -484,14 +493,16 @@ extension _Editor on _Studio {
           Row(
             spacing: 6,
             children: [
+              label('Custom value',size:12,muted:true),
               Expanded(
-                child: TextInput(
-                  label: 'Custom value',
+                child: _FieldFrame(TextInput(
+                  name: 'Custom value',
+                  borderless:true,
                   size: ComponentSize.sm,
                   value: typed,
                   onChanged: (s) => setState(() => typed = s),
                   onSubmitted: select,
-                ),
+                )),
               ),
               action('Use value', () => select(typed)),
             ],
@@ -623,6 +634,7 @@ extension _Editor on _Studio {
         } else {
           change(() => history!.edit(next));
           if (tab == 'Tool' && toolFiles.contains(dest)) {
+            if (view=='Cave explorer') caveUI.region=false;
             selectToolFile(dest);
           } else {
             openResource(dest);
@@ -962,16 +974,7 @@ extension _Editor on _Studio {
                 ),
               action('Save as template', () => saveTemplate(pack.dimension)),
               action('Git handoff', ready ? gitExport : null),
-              if (picture != null || world != null)
-                action(
-                  'Save screenshot',
-                  () => run(() async {
-                    await host.save(
-                      '${pack.key}.png',
-                      picture?.png() ?? world!.image,
-                    );
-                  }),
-                ),
+              action('Region screenshot', ready ? regionScreenshot : null),
             ]),
             if (host.hasEngine)
               nativeExports(ready)
@@ -981,18 +984,12 @@ extension _Editor on _Studio {
               ),
           ] else ...[
             bar([
-              action(
-                'World settings',
-                () => openResource(pack.dimension),
-                primary: true,
-              ),
               action('New resource', () => newResource()),
               action('Geography', () => showView('Geography')),
               action('My templates', () => templateLibrary()),
               action('Pack references', () => navigateReferences()),
               action('History', () => navigate('History')),
               action('Export dimension', () => navigate('Export dimension')),
-              action('Projects', () => navigate('Projects')),
             ]),
             rule(),
             group('Resources'),
@@ -1002,7 +999,6 @@ extension _Editor on _Studio {
                 () {
                   setState(() {
                     browserQuery = '${entry.key}/';
-                    sideViews = false;
                     showSide = true;
                     mobileMenu = narrow;
                   });
@@ -1013,6 +1009,8 @@ extension _Editor on _Studio {
           ],
           rule(),
           heading('Project health'),
+          if (ignoredWarnings.isNotEmpty)
+            action('Manage ignored warnings', reviewIssues),
           if (ready)
             const Text(
               'Local reference checks passed.',

@@ -8,15 +8,7 @@ import 'package:iris_studio/water.dart';
 import 'package:iris_studio/water_sketch.dart';
 import 'package:test/test.dart';
 
-Creation waterDraft() => Creation(Foundation.blank)
-  ..key = 'inland'
-  ..name = 'Inland trial'
-  ..low = 16
-  ..high = 65
-  ..landShare = 1
-  ..rivers = true
-  ..waterDensity = 1
-  ..climateZones = false;
+import 'water_fixture.dart' show waterDraft;
 
 void main() {
   final inspector = PackInspector(

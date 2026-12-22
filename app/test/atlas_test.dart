@@ -3,18 +3,22 @@ import 'dart:typed_data';
 
 import 'package:iris_studio/atlas.dart';
 import 'package:iris_studio/region.dart';
+import 'region_test.dart' show volume;
+import 'package:iris_studio/mojang_io.dart';
 import 'package:test/test.dart';
 
-import 'region_test.dart' show volume;
-
-void main() {
-  final bytes = File('lib/assets/VolmitAtlas.zip').readAsBytesSync();
-  final atlas = Atlas(bytes);
+Future<void> main() async {
+  final Uint8List bytes = File('lib/assets/shapes.zip').readAsBytesSync();
+  final Atlas atlas = await repositoryAtlas('..');
   test('rejects modified archives', () {
     expect(
-      () => Atlas(Uint8List.fromList(bytes)..[5] ^= 1),
+      () => Atlas(Uint8List.fromList(bytes)..[5] ^= 1, const {}, sourceLabel: 'test'),
       throwsFormatException,
     );
+  });
+  test('missing images leave faces transparent', () {
+    final Atlas bare = Atlas(bytes, const {}, sourceLabel: 'test');
+    expect(bare.render('stone').any((p) => p.a > 0), isFalse);
   });
   test(
     'the Studio fluid renderer tints unmarked faces and preserves transparency',
@@ -50,7 +54,7 @@ void main() {
         );
       }
       expect(atlas.properties('oak_stairs')['facing'], contains('west'));
-      expect(atlas.render('glass').any((p) => p.a > 0 && p.a < 255), isTrue);
+      expect(atlas.render('white_stained_glass').any((p) => p.a > 0 && p.a < 255), isTrue);
       expect(
         atlas.render('grass_block').getPixel(34, 16).g,
         greaterThan(atlas.render('grass_block').getPixel(34, 16).r),

@@ -6,28 +6,99 @@ import 'package:archive/archive.dart';
 import 'package:crypto/crypto.dart';
 import 'package:image/image.dart' as im;
 
+import 'entity_textures.dart';
+
+part 'voxel_shape.dart';
+part 'entity_models.dart';
+part 'block_models.dart';
+
 typedef Json = Map<String, dynamic>;
 
-/// Reads the original Volmit archive. No CDN access or generated game files.
+/// Studio preview geometry with vanilla block images from Mojang or a resource pack.
 class Atlas {
-  static const digest =
-      'f54753a63d2b9568994ec9e0985de23e535441f6f8567b424161f05d2755f719';
+  static const String digest =
+      '4b696c6addd244784bd5bcbe6681456624792dcebe1523c8ac2e7395cb57052d';
+  static const String _blocks = 'assets/minecraft/textures/block/';
   final Archive _archive;
-  final _json = <String, Json>{};
-  final _textures = <String, im.Image>{};
-  final _icons = <String, Uint8List>{};
-  late final blocks = [
-    for (final f in _archive)
+  final Map<String, Uint8List> _images;
+  final String sourceLabel;
+  final Map<String, Json> _json = <String, Json>{};
+  final Map<String, im.Image> _textures = <String, im.Image>{};
+  final Map<String, Uint8List> _icons = <String, Uint8List>{};
+  late final List<String> blocks = <String>[
+    for (final ArchiveFile f in _archive)
       if (f.name.startsWith('studio/blockstates/') && f.name.endsWith('.json'))
         f.name.split('/').last.split('.').first,
   ]..sort();
 
-  Atlas._(this._archive);
-  factory Atlas(Uint8List bytes) {
-    if (bytes.length != 1777484 || sha256.convert(bytes).toString() != digest) {
-      throw const FormatException('VolmitAtlas verification failed');
+  final _BlockModels _library;
+  late final bool _hasGeometry = _library.files.isNotEmpty ||
+      entityFiles.any(_images.containsKey);
+  final _built = <String, _Geometry?>{};
+  Atlas._(this._archive, this._images, this.sourceLabel, this._library);
+  factory Atlas(
+    Uint8List shapes,
+    Map<String, Uint8List> images, {
+    required String sourceLabel,
+    Map<String, String> modelFiles = const {},
+  }) {
+    if (shapes.length != 911305 || sha256.convert(shapes).toString() != digest) {
+      throw const FormatException('Studio shapes verification failed');
     }
-    return Atlas._(ZipDecoder().decodeBytes(bytes));
+    return Atlas._(ZipDecoder().decodeBytes(shapes), images, sourceLabel, _BlockModels(modelFiles));
+  }
+
+  /// Usable block images from Mojang's client or a resource pack, keyed by
+  /// their vanilla path. Old `blocks/` folders and renamed blocks are aliased.
+  static Map<String, Uint8List> blockImages(Map<String, Uint8List> files) {
+    final RegExp pattern = RegExp(r'^assets/minecraft/textures/blocks?/([a-z0-9_]+)\.png$');
+    final Map<String, Uint8List> images = <String, Uint8List>{};
+    int remaining = 64 * 1024 * 1024;
+    for (final MapEntry<String, Uint8List> file in files.entries) {
+      final RegExpMatch? match = pattern.firstMatch(file.key);
+      final int size = file.value.length;
+      final entity = entityFiles.contains(file.key);
+      if ((!entity && match == null) || size < 24 || size > 4 * 1024 * 1024) continue;
+      remaining -= size;
+      if (remaining < 0) throw const FormatException('Block images exceed 64 MiB.');
+      if (_visible(file.value, sheet: entity ? file.key : null)) {
+        images[entity ? file.key : '$_blocks${match![1]}.png'] = file.value;
+      }
+    }
+    if (images.isEmpty) {
+      throw const FormatException('No usable Minecraft block textures found.');
+    }
+    void alias(String name, String other) {
+      final Uint8List? image = images['$_blocks$other.png'];
+      if (image != null) images['$_blocks$name.png'] ??= image;
+    }
+
+    alias('purpur_pillar', 'purpur_pillar_side');
+    alias('quartz_pillar', 'quartz_pillar_side');
+    alias('chain', 'iron_chain');
+    alias('iron_chain', 'chain');
+    return images;
+  }
+
+  // Let convert supply opaque alpha only for images that lack an alpha channel.
+  static im.Image? _decode(Uint8List data) =>
+      im.decodePng(data)?.convert(format: im.Format.uint8, numChannels: 4);
+
+  static bool _visible(Uint8List data, {required String? sheet}) {
+    final ByteData header = ByteData.sublistView(data);
+    final int w = header.getUint32(16), h = header.getUint32(20);
+    if (w == 0 || h == 0 || w * h > 4194304) return false;
+    if (sheet == null) {
+      if (h < w || h % w != 0) return false;
+    } else if (w != h * (wideEntityFiles.contains(sheet) ? 2 : 1)) {
+      return false;
+    }
+    try {
+      final im.Image? image = _decode(data);
+      return image != null && image.any((im.Pixel p) => p.y < w && p.a > 0);
+    } catch (_) {
+      return false;
+    }
   }
 
   Json _read(String path) => _json.putIfAbsent(
@@ -38,10 +109,11 @@ class Atlas {
   );
 
   im.Image texture(String id) => _textures.putIfAbsent(id, () {
-    final name = id.split(':').last;
-    return im.decodePng(
-      _archive.findFile('assets/minecraft/textures/$name.png')!.content,
-    )!;
+    final String name = id.split(':').last;
+    final Uint8List? image = _images['assets/minecraft/textures/$name.png'];
+    final im.Image? decoded = image == null ? null : _decode(image);
+    // A missing image leaves the face transparent instead of failing the preview.
+    return decoded ?? im.Image(width: 16, height: 16, numChannels: 4);
   });
 
   Json _state(String block) => _read('blockstates/$block');
@@ -130,73 +202,141 @@ class Atlas {
     };
   }
 
+  // Intrinsic water plants have no waterlogged property in Minecraft. Iris
+  // can also omit a property whose value is the block's default.
+  static bool containsWater(String block, String? waterlogged) {
+    if (const {
+      'water', 'bubble_column', 'kelp', 'kelp_plant', 'seagrass', 'tall_seagrass',
+    }.contains(block)) {
+      return true;
+    }
+    if (waterlogged != null) return waterlogged == 'true';
+    return block == 'sea_pickle' || block.endsWith('_coral') ||
+        block.endsWith('_coral_fan') || block.endsWith('_coral_wall_fan');
+  }
+
   /// Orthographic block view. Each face's basis rotates with the model so
   /// partial elements, crossed foliage and directional grain keep their UVs.
-  im.Image render(String block, [Map<String, String> state = const {}]) {
-    // Water fills the gaps, tints recessed faces and leaves flush solid
-    // faces exposed. Never modify the cached fluid sprite.
-    final water = state['waterlogged'] == 'true' && block != 'water'
-        ? (_water ??= render('water'))
-        : null;
-    final target = water == null
-        ? im.Image(width: 68, height: 68, numChannels: 4)
-        : im.Image.from(water);
-    final surfaces = <_Surface>[];
-    for (final spec in models(block, state)) {
-      final model = _read('models/${spec["model"].split(":").last}');
-      for (final element in model['elements']) {
-        final a = _Point.read(element['from']), b = _Point.read(element['to']);
-        _Point transform(_Point p) {
-          if (element['rotation'] case final Json rotation) {
-            p = p.rotate(rotation['axis'], rotation['angle']);
-          }
-          return p
-              .rotate('x', -(spec['x'] ?? 0))
-              .rotate('y', -(spec['y'] ?? 0));
-        }
+  im.Image render(String block, [Map<String, String> state = const {}, int density = 1]) {
+    if(density<1 || density>8) throw RangeError.range(density,1,8);
+    return _render(block, state, density);
+  }
 
-        for (final face in (element['faces'] as Json).entries) {
-          final (origin, right, bottom) = switch (face.key) {
-            'up' => (
-              _Point(a.x, b.y, a.z),
-              _Point(b.x, b.y, a.z),
-              _Point(a.x, b.y, b.z),
-            ),
-            'down' => (
-              _Point(a.x, a.y, b.z),
-              _Point(b.x, a.y, b.z),
-              _Point(a.x, a.y, a.z),
-            ),
-            'east' => (b, _Point(b.x, b.y, a.z), _Point(b.x, a.y, b.z)),
-            'west' => (_Point(a.x, b.y, a.z), _Point(a.x, b.y, b.z), a),
-            'south' => (_Point(a.x, b.y, b.z), b, _Point(a.x, a.y, b.z)),
-            'north' => (
-              _Point(b.x, b.y, a.z),
-              _Point(a.x, b.y, a.z),
-              _Point(b.x, a.y, a.z),
-            ),
-            _ => throw FormatException(face.key),
-          };
-          final plane = _Surface(
-            transform(origin),
-            transform(right),
-            transform(bottom),
-            texture(face.value['texture']),
-            _tint(block, state, face.value['tintindex']),
-            element['shade'] != false,
-          );
-          if (plane.det > 0.00001) surfaces.add(plane);
+  im.Image _render(String block, Map<String, String> state, int density, [_IconFrame? frame]) {
+    final wet = block != 'water' && block != 'bubble_column' &&
+        containsWater(block, state['waterlogged']);
+    final authored = _geometry(block, state);
+    final surfaces = <_Surface>[
+      if (authored != null)
+        for (final plane in authored.planes)
+          if (plane.det > 0.00001) plane,
+    ];
+    if (surfaces.isEmpty) {
+      for (final spec in models(block, state)) {
+        final model = _read('models/${spec["model"].split(":").last}');
+        for (final element in model['elements']) {
+          final a = _Point.read(element['from']), b = _Point.read(element['to']);
+          _Point transform(_Point p) {
+            if (element['rotation'] case final Json rotation) {
+              p = p.rotate(rotation['axis'], rotation['angle']);
+            }
+            return p
+                .rotate('x', -(spec['x'] ?? 0))
+                .rotate('y', -(spec['y'] ?? 0));
+          }
+
+          for (final face in (element['faces'] as Json).entries) {
+            final (origin, right, bottom) = _corners(face.key, a, b);
+            final plane = _Surface(
+              transform(origin),
+              transform(right),
+              transform(bottom),
+              texture(face.value['texture']),
+              _tint(block, state, face.value['tintindex']),
+              element['shade'] != false,
+            );
+            if (plane.det > 0.00001) surfaces.add(plane);
+          }
         }
       }
     }
+    // Fit oversized models in screen space. Water and solid share the
+    // same camera, and submerged faces keep their original coordinates.
+    if (authored != null && (block.endsWith('_banner') ||
+        block.endsWith('copper_golem_statue') ||
+        block == 'dragon_head' || block == 'dragon_wall_head')) {
+      final corners = [
+        for (final f in surfaces) ...[f.a, f.b, f.c, f.b + f.c - f.a],
+        if (wet) ...[const _Point(-8, 0, 8), const _Point(8, 0, -8),
+          const _Point(-8, 8, -8), const _Point(8, -8, 8)],
+      ];
+      if (corners.isNotEmpty) {
+        final us = corners.map((p) => p.u), vs = corners.map((p) => p.v);
+        final left = us.reduce(math.min), right = us.reduce(math.max);
+        final top = vs.reduce(math.min), bottom = vs.reduce(math.max);
+        frame = (u: (left + right) / 2, v: (top + bottom) / 2,
+            scale: math.min(1.0, 64 / math.max(right - left, bottom - top)));
+      }
+    }
+    final water = !wet ? null : frame == null
+        ? _water.putIfAbsent(density, () => render('water', const {}, density))
+        : _render('water', const {}, density, frame);
+    final target = water == null
+        ? im.Image(width: 68*density, height: 68*density, numChannels: 4)
+        : im.Image.from(water);
     surfaces.sort((a, b) => a.depth.compareTo(b.depth));
+    // A tilted handle can cross in front of its base. Sorting the centers
+    // alone puts the entire handle on one side of that surface.
+    final depths = authored?.shape != null && surfaces.length > 1
+        ? Float32List(target.width * target.height)
+        : null;
     for (final surface in surfaces) {
-      surface.draw(target, water);
+      surface.draw(target, water, density, depths, frame);
     }
     return target;
   }
 
-  im.Image? _water;
+  late final _water = <int,im.Image>{};
+
+  /// Resolve a voxel face from the same model and private texture cache used
+  /// by the sprite renderer. Overlay tints (including grass sides) compose
+  /// over the base layer. Cutout texels stay open to the ray behind them.
+  Uint32List face(String block, Map<String,String> state, String direction) =>
+      _face(block, state, direction, true);
+
+  Uint32List _face(String block, Map<String,String> state, String direction, bool fillWater) {
+    final pixels=Uint32List(256);
+    if(!blocks.contains(block)) return pixels;
+    if(fillWater && block!='water' && containsWater(block,state['waterlogged'])) {
+      pixels.setAll(0,face('water',const {},direction));
+    }
+    final geometry = _geometry(block, state);
+    if (geometry != null) {
+      geometry.project(_sides.indexOf(direction), pixels);
+      return pixels;
+    }
+    for(final spec in models(block,state)) {
+      final model=_read('models/${spec["model"].split(":").last}');
+      for(final element in model['elements']) {
+        final faces=element['faces'] as Json;
+        final face=faces[direction]??faces['north']??faces.values.firstOrNull;
+        if(face==null) continue;
+        final tile=texture(face['texture']);
+        final tint=_tint(block,state,face['tintindex']);
+        for(int i=0;i<256;i++){
+          final p=tile.getPixel((i%16)*tile.width~/16,(i~/16)*tile.width~/16);
+          if(p.a==0) continue;
+          final alpha=p.a.toInt(),old=pixels[i];
+          final weight=(old>>>24)*(255-alpha)~/255;
+          int blend(num value,int t,int shift)=>(
+            value*(t&255)*alpha/255+((old>>shift)&255)*weight)~/(weight+alpha);
+          pixels[i]=((alpha+weight)<<24)|blend(p.r,tint>>16,0)|
+            (blend(p.g,tint>>8,8)<<8)|(blend(p.b,tint,16)<<16);
+        }
+      }
+    }
+    return pixels;
+  }
 }
 
 class _Point {
@@ -207,58 +347,111 @@ class _Point {
   double get u => 34 + (x - z) * 2;
   double get v => 34 + (x + z) - y * 2;
   double get depth => x + y + z;
-  _Point rotate(String axis, num angle) {
+  _Point operator +(_Point p) => _Point(x + p.x, y + p.y, z + p.z);
+  _Point operator -(_Point p) => _Point(x - p.x, y - p.y, z - p.z);
+  _Point operator *(double n) => _Point(x * n, y * n, z * n);
+  double dot(_Point p) => x * p.x + y * p.y + z * p.z;
+  _Point cross(_Point p) => _Point(y*p.z-z*p.y, z*p.x-x*p.z, x*p.y-y*p.x);
+  _Point get inverse => this * (1 / dot(this));
+
+  _Point rotate(String axis, num angle, [bool rescale = false]) {
     if (angle == 0) return this;
     final c = math.cos(angle * math.pi / 180),
         s = math.sin(angle * math.pi / 180);
-    return axis == 'x'
-        ? _Point(x, y * c - z * s, y * s + z * c)
-        : _Point(x * c + z * s, y, z * c - x * s);
+    final scale = rescale ? 1 / c.abs() : 1.0;
+    return switch (axis) {
+      'x' => _Point(x, (y*c-z*s)*scale, (y*s+z*c)*scale),
+      'y' => _Point((x*c+z*s)*scale, y, (z*c-x*s)*scale),
+      'z' => _Point((x*c-y*s)*scale, (x*s+y*c)*scale, z),
+      _ => throw FormatException(axis),
+    };
   }
 }
+
+typedef _IconFrame = ({double u, double v, double scale});
 
 class _Surface {
   final _Point a, b, c;
   final im.Image texture;
   final int tint;
   final bool shade;
-  _Surface(this.a, this.b, this.c, this.texture, this.tint, this.shade);
+  final List<num> uv;
+  final int turns;
+  _Surface(this.a, this.b, this.c, this.texture, this.tint, this.shade,
+      [this.uv = const [0, 0, 16, 16], this.turns = 0]);
+
+  late final _Point origin = (a + const _Point(8,8,8)) * (1 / 16);
+  late final _Point horizontal = (b - a).inverse * 16;
+  late final _Point vertical = (c - a).inverse * 16;
+  late final _Point normal = vertical.cross(horizontal);
+  late final int side = _side(normal);
+
+  im.Pixel sample(double u, double v) {
+    final (x,y) = switch (turns) {
+      1 => (v, 1-u),
+      2 => (1-u, 1-v),
+      3 => (1-v, u),
+      _ => (u,v),
+    };
+    int coord(int i, double t) =>
+        ((uv[i] + (uv[i+2]-uv[i])*t) * texture.width / 16)
+            .floor().clamp(0, i == 0 ? texture.width-1 : texture.height-1);
+    return texture.getPixel(coord(0, x), coord(1, y));
+  }
+
   double get depth => (b.depth + c.depth) / 2;
   double get det => (b.u - a.u) * (c.v - a.v) - (c.u - a.u) * (b.v - a.v);
 
-  void draw(im.Image target, im.Image? water) {
-    final light =
-        !shade || (c.u - a.u).abs() > 0.001 && (b.u - a.u).abs() > 0.001
-        ? 1.0
-        : b.v < a.v
-        ? .70
-        : .86;
+  void draw(im.Image target, im.Image? water, int density, Float32List? depths, _IconFrame? frame) {
+    final light = shade ? const [1.0, .51, .67, .84, .78, .71][side] : 1.0;
     final d = det;
     final red = (tint >> 16) / 255,
         green = ((tint >> 8) & 255) / 255,
         blue = (tint & 255) / 255;
-    for (final pixel in target) {
-      final x = pixel.x + 0.5 - a.u, y = pixel.y + 0.5 - a.v;
+    final scale = frame?.scale ?? 1.0;
+    final du = (frame?.u ?? 34) - 34 / scale - a.u;
+    final dv = (frame?.v ?? 34) - 34 / scale - a.v;
+    final resolution = scale * density;
+    // Each face covers only part of the sprite, especially on articulated
+    // models. Visit its projected rectangle instead of scanning every pixel.
+    (int, int) span(double offset, double ab, double ac, int limit) {
+      final lo = (math.min(0.0, ab) + math.min(0.0, ac) - offset) * resolution;
+      final hi = (math.max(0.0, ab) + math.max(0.0, ac) - offset) * resolution;
+      return (lo.floor().clamp(0, limit), hi.ceil().clamp(0, limit));
+    }
+    final (x0, x1) = span(du, b.u-a.u, c.u-a.u, target.width);
+    final (y0, y1) = span(dv, b.v-a.v, c.v-a.v, target.height);
+    if (x1 <= x0 || y1 <= y0) return;
+    final pixels = target.getRange(x0, y0, x1-x0, y1-y0);
+    while (pixels.moveNext()) {
+      final pixel = pixels.current;
+      final x = (pixel.x + 0.5)/resolution + du, y = (pixel.y + 0.5)/resolution + dv;
       final u = (x * (c.v - a.v) - y * (c.u - a.u)) / d;
       final v = (y * (b.u - a.u) - x * (b.v - a.v)) / d;
       if (u < 0 || u >= 1 || v < 0 || v >= 1) continue;
-      final p = texture.getPixel(
-        (u * texture.width).floor(),
-        (v * texture.width).floor(),
-      );
+      final p = sample(u, v);
       final alpha = p.aNormalized;
       if (alpha == 0) continue;
+      if (depths != null) {
+        final i = pixel.y * target.width + pixel.x;
+        final depth = 128 + a.depth + u * (b.depth - a.depth) + v * (c.depth - a.depth);
+        if (depth < depths[i] - .0001) continue;
+        if (alpha == 1) depths[i] = depth;
+      }
       final back = pixel.aNormalized * (1 - alpha), out = alpha + back;
       im.Pixel? fluid;
+      double wet = 0;
       if (water != null) {
+        // The icon ray follows (1,1,1). Only the distance from the first
+        // water face to the model is submerged. Flush faces stay dry.
         double at(double x, double y, double z) => x + u * (y - x) + v * (z - x);
-        if (at(a.x, b.x, c.x) < 7.999 &&
-            at(a.y, b.y, c.y) < 7.999 &&
-            at(a.z, b.z, c.z) < 7.999) {
+        final entry = math.max(at(a.x, b.x, c.x),
+            math.max(at(a.y, b.y, c.y), at(a.z, b.z, c.z)));
+        if (entry < 7.999) {
           fluid = water.getPixel(pixel.x, pixel.y);
+          wet = fluid.aNormalized * math.min(1.0, (8 - entry) * math.sqrt(3) / 16);
         }
       }
-      final wet = fluid?.aNormalized ?? 0;
       num blend(num front, num base, double color, num tint) {
         final value = front * light * color * (1 - wet) + tint * wet;
         return (value * alpha + base * back) / out;

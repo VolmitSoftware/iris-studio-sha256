@@ -7,10 +7,15 @@ import 'package:arcane_ui/arcane_ui.dart';
 import 'package:image/image.dart' as im;
 
 import 'atlas.dart';
+import 'agent_port.dart';
 import 'creation.dart';
 import 'landscapes.dart';
 import 'samples.dart';
 import 'region.dart';
+import 'live_region.dart';
+import 'live_geography.dart';
+import 'live_noise.dart';
+import 'live_water.dart';
 import 'components.dart';
 import 'host.dart';
 import 'pack.dart';
@@ -35,27 +40,40 @@ import 'noise.dart';
 import 'image_map.dart';
 import 'caves.dart';
 import 'water.dart';
+import 'water_map.dart';
 import 'image_preview.dart';
 import 'expression.dart';
 import 'schema.dart';
 import 'setting_guide.dart';
 import 'resources.dart';
+import 'resource_render.dart';
 import 'studio_icons.dart';
+import 'studio_theme.dart';
 import 'surface.dart';
 import 'sketch.dart';
+import 'terrain_grid.dart';
+import 'placement.dart';
+import 'object_placement.dart';
 
 part 'chrome.dart';
+part 'agent_panel.dart';
 part 'resume.dart';
 part 'draft_recovery.dart';
 part 'history_editor.dart';
-part 'companion.dart';
 part 'connection.dart';
 part 'shell.dart';
 part 'views.dart';
+part 'field_view.dart';
 part 'region_view.dart';
+part 'model_preview.dart';
+part 'walk_view.dart';
+part 'live_panel.dart';
+part 'panes.dart';
 part 'picks.dart';
 part 'property.dart';
 part 'setting_preview.dart';
+part 'resource_preview.dart';
+part 'geography_preview.dart';
 part 'property_search.dart';
 part 'workspace_tools.dart';
 part 'color.dart';
@@ -67,12 +85,16 @@ part 'geography_editor.dart';
 part 'wizard.dart';
 part 'wizard_preview.dart';
 part 'lab.dart';
+part 'object_trial.dart';
 part 'compare.dart';
 part 'noise_editor.dart';
+part 'noise_graph_view.dart';
 part 'image_editor.dart';
 part 'fields.dart';
 part 'cave_editor.dart';
 part 'water_editor.dart';
+part 'water_view.dart';
+part 'placement_view.dart';
 part 'jigsaw_editor.dart';
 part 'curves.dart';
 part 'designer.dart';
@@ -111,7 +133,7 @@ class _Studio extends State<Studio> {
   StudioHost get host => widget.host;
   late final landscape = Landscape(widget.atlas);
   final thumbnails = <Foundation, Uint8List>{};
-  final biomeThumbnails = <(String, String), Uint8List>{};
+  (Foundation, Pack)? galleryPack;
   final foundationCounts = <Foundation, String>{};
   int galleryRegion = -2, galleryBiome = 0;
   final gallery = GalleryView();
@@ -129,8 +151,10 @@ class _Studio extends State<Studio> {
   bool editState = false, inspecting = false, packBlocksOnly = false;
   int templateIndex = Foundation.standard.index;
   String customState = '', customValue = '';
-  var busy = false, advanced = false;
+  var busy = false;
   var paletteUI = _PaletteState();
+  _ModelMonitor? currentModel;
+  late final modelWindows = <String,_ModelMonitor>{};
   var placementQuery = '';
   var tab = 'Overview', path = '', resourceType = 'biomes', newKey = '';
   final crumbs = <dynamic>[];
@@ -149,49 +173,49 @@ class _Studio extends State<Studio> {
     if (link != null) {
       unawaited(link.close());
       world = null;
-      waterUI.map = null;
+      waterUI.link = null;
       noiseUI.source = null;
       imageUI.clearSample();
       caveUI.revision = null;
       jigUI.revision = null;
       comparison.invalidate();
-      replay?.cancel();
       galleryPath = '';
       models = [];
       designer.exact = false;
       chunk = null;
       generatedArea = null;
       regionMode = false;
-      picture = null;
       hover = viewError = '';
     }
   }
 
-  Pixels? picture;
   var wizardUI = _WizardState();
   Creation? draft;
   String region = '', biome = '';
   Foundation biomePreset = Foundation.overworld;
   History? history;
+  LiveRegion? live;
+  LiveRegion? explorer;
+  bool get liveDetached => windows.containsKey(_liveWindow);
+  late final resourceCameras=<String,SliceCamera>{};
+  late final geographyPreviews = <String, LiveGeography>{};
   final geography = _GeographyState();
   var journal = RevisionJournal();
   String historyWarning = '';
-  Pack? windowPack;
   final objectUI = _ObjectState();
   final designer = _DesignerState();
   var comparison = _Comparison();
   late final noiseAtlas = NoiseAtlas(widget.noise);
   var noiseUI = _NoiseState();
+  late final noiseWindows = <String, _NoiseState>{};
   var imageUI = _ImageState();
   var caveUI = _CaveState();
   var jigUI = _JigsawState();
   var waterUI = _WaterState();
+  late final waterWindows = <String, _WaterState>{};
   List<Model> models = [];
   String galleryPath = '';
-  Uint8List? objectImage;
-  int modelIndex = 0, angle = 0;
-  double progress = 1;
-  Timer? replay;
+  int modelIndex = 0;
 
   late final inspector = PackInspector(widget.schemas);
   ResourceIndex get index => inspector.index(pack);
@@ -208,10 +232,13 @@ class _Studio extends State<Studio> {
   bool showSide = true,
       mobileMenu = false,
       allKeys = true,
-      sideViews = true,
       dirty = false;
+  bool get sideViews => tab == 'Maps' || tab == 'Tool' || tab == 'References';
+  String? lastToolFile;
   bool get narrow => winWidth < 760;
   double sideWidth = 270, winWidth = 1280, winHeight = 800;
+  late final paneWidths = <String,double>{};
+  late final windows = <String,PaneWindow>{};
   double get panelWidth => narrow
       ? math.min(306.0, winWidth - 12)
       : math.min(sideWidth, winWidth * .4);
@@ -222,15 +249,28 @@ class _Studio extends State<Studio> {
   int _writeRevision = 0;
   final folders = <String>{'dimensions'};
   final projectSearch = ProjectSearch();
+  late final visits = _Visits();
   final editors = <String, _Location>{};
+  // Keep activation order separate so a click never reorders the strip.
+  late final recentEditors = editors.keys.toSet();
+  late final expandedSettings = <String,Set<String>>{};
+  bool settingsSide = false;
+  bool toolListVisible=false;
+  bool revealBranch = false;
+  double branchOffset = 0;
   void Function(int)? moveSearch;
   int searchRows = 0;
   final backStack = <({String path, List<dynamic> trail})>[];
   WorldMap? world;
+  MapStats? measured;
+  bool useBundledMaps=false;
+  late final mapCache=<(Pack,int,bool),List<WorldMap>>{};
+  Timer? hoverFrame;
   int? worldSeed;
   String? highlighted, regionPreview;
   final expandedRegions = <String, bool>{};
-  bool shading = true, borders = true, water = true, grid = false;
+  bool? riverMaterialOverride;
+  bool shading = true, borders = true, water = true, grid = true;
   String display = 'PICKS';
   Timer? wheelTimer;
   int batchRadius = 1;
@@ -244,13 +284,22 @@ class _Studio extends State<Studio> {
   String referenceQuery = '';
   String get status => history == null
       ? 'Iris Studio'
-      : '${pack.key}   /   ${pack.files.length} files';
+      : '${pack.key}   /   ${index.visibleFiles.length} files';
   void refresh() {
-    if (mounted) setState(() {});
+    if (!mounted) return;
+    if (pendingWaterMap) renderMap();
+    setState(() {});
   }
 
   @override
   void dispose() {
+    wizardUI.releaseTerrain();
+    host.agent?.stop();
+    hoverFrame?.cancel();
+    dockAll();
+    resourceCameras.clear();
+    closeGeographyPreviews();
+    stopLive();
     stopSharing();
     wheelTimer?.cancel();
     tick?.cancel();
@@ -258,7 +307,6 @@ class _Studio extends State<Studio> {
     host.onCheckpoint = null;
     host.onKey = null;
     host.onAppearance = null;
-    replay?.cancel();
     host.cancelPreview();
     host.closeStudio();
     super.dispose();
@@ -271,6 +319,7 @@ class _Studio extends State<Studio> {
   Future<void> saving = Future.value();
   String? draftFailure;
   final invalid = <String>{};
+  late final ignoredWarnings = <String>{};
   final numbers = <String, String>{};
 
   @override
@@ -413,17 +462,25 @@ class _Studio extends State<Studio> {
   }
 
   void load(Pack input, [String? id, String? savedHistory]) {
+    wizardUI.releaseTerrain();
+    host.agent?.stop();
+    dockAll();
+    resourceCameras.clear();
+    closeGeographyPreviews();
+    stopLive();
+    if (history != null) host.releaseInputs();
     stopSharing();
     session = null;
     serverCopy = null;
     invalid.clear();
+    ignoredWarnings.clear();
     numbers.clear();
     placementQuery = '';
     newKey = '';
     draft = null;
     host.closeStudio();
-    windowPack = null;
     paletteUI = _PaletteState();
+    currentModel = null;
     objectUI.clear();
     comparison = _Comparison();
     noiseUI = _NoiseState();
@@ -445,12 +502,14 @@ class _Studio extends State<Studio> {
     }
     draftId = id ?? 'pack-${DateTime.now().microsecondsSinceEpoch}';
     cancelGeneration();
-    sideViews = true;
+    lastToolFile = null;
     tab = 'Maps';
     view = 'Biomes';
     mapX = mapZ = cx = cz = 0;
     mapScale = 4;
     display = 'PICKS';
+    measured=null;
+    mapCache.clear();
     world = null;
     highlighted = regionPreview = null;
     expandedRegions.clear();
@@ -462,7 +521,10 @@ class _Studio extends State<Studio> {
     mobileMenu = false;
     path = input.dimension;
     backStack.clear();
+    visits.clear();
     editors.clear();
+    recentEditors.clear();
+    expandedSettings.clear();
     folders
       ..clear()
       ..add('dimensions');
@@ -470,10 +532,8 @@ class _Studio extends State<Studio> {
       if (mounted && history?.current == input && tab == 'Maps') renderMap();
     });
     crumbs.clear();
-    picture = null;
     models = [];
     galleryPath = '';
-    replay?.cancel();
     chunk = null;
     generatedArea = null;
     regionMode = false;
@@ -485,7 +545,9 @@ class _Studio extends State<Studio> {
     cancelGeneration();
     setState(() {
       edit();
-      editors.removeWhere((file, _) => !pack.files.containsKey(file));
+      measured=null;
+      mapCache.clear();
+      forgetEditors(editors.keys.where((file) => !pack.files.containsKey(file)).toSet());
       world = null;
       highlighted = regionPreview = null;
       expandedRegions.clear();
@@ -497,14 +559,23 @@ class _Studio extends State<Studio> {
       }
       models = [];
       galleryPath = '';
-      replay?.cancel();
       chunk = null;
       generatedArea = null;
       regionMode = false;
-      picture = null;
       message = '';
     });
     persist();
+    // Undo, redo and agent edits can change a pack while a map is visible.
+    // Only resample the latest revision if the map is still on screen.
+    if (tab == 'Maps' && _tiles.containsKey(view)) {
+      final revision = history?.current;
+      scheduleMicrotask(() {
+        if (mounted && history?.current == revision && tab == 'Maps' &&
+            world == null && !generating) {
+          renderMap();
+        }
+      });
+    }
   }
 
   void browse(
@@ -532,6 +603,7 @@ class _Studio extends State<Studio> {
 
   void start(Foundation template) => setState(() {
     selectTemplate(template);
+    wizardUI.releaseTerrain();
     wizardUI = _WizardState();
     draft = Creation(template, catalog: widget.catalog);
     step = 0;
@@ -544,7 +616,7 @@ class _Studio extends State<Studio> {
 
   @override
   Widget build(BuildContext context) => ArcaneThemeProvider(
-    theme: _theme,
+    theme: studioTheme,
     brightness: dark ? Brightness.dark : Brightness.light,
     child: SafeArea(
       child: LayoutBuilder(

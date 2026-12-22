@@ -16,7 +16,7 @@ async function check() {
   const fill = (name,value) => page.getByLabel(name,{exact:true}).last().fill(value);
   const shot = name => page.screenshot({path:'build/landmark-'+name+'.png'});
   try {
-    await page.goto(pathToFileURL(resolve('build/hosting/index.html')).href);
+    await page.goto(pathToFileURL(resolve(process.env.IRIS_WEB_ROOT || 'build/preview','index.html')).href);
     await click('Create dimension');
     await fill('Dimension name','Old Roads');
     await click('Foundation');
@@ -24,17 +24,14 @@ async function check() {
     await click('Structures');
     await click('Browse landmarks');
     await click('Watchtowers');
-    const preview=page.locator('img[alt="Watchtowers preview"]').last();
-    const original=await preview.getAttribute('src');
+    const preview=page.locator('[aria-label="Watchtowers preview"] canvas').first();
+    await preview.waitFor();
+    const original=await preview.evaluate(c=>c.toDataURL());
     await click('Model 2');
-    assert.notEqual(await preview.getAttribute('src'),original);
-    await click('Rotate landmark');
-    assert(await preview.evaluate(async img=>{
-      await img.decode();
-      const canvas=document.createElement('canvas');
-      canvas.width=img.naturalWidth; canvas.height=img.naturalHeight;
+    await page.waitForFunction(data=>document.querySelector('[aria-label="Watchtowers preview"] canvas')?.toDataURL()!==data,original);
+    await preview.locator('..').click({button:'right'});
+    assert(await preview.evaluate(canvas=>{
       const ctx=canvas.getContext('2d');
-      ctx.drawImage(img,0,0);
       return ctx.getImageData(0,0,canvas.width,canvas.height).data.some((v,i)=>i%4===3 && v>0);
     }),'The landmark preview is transparent');
     await click('Add set');
@@ -53,10 +50,35 @@ async function check() {
     await button('Remove Soul crystals').waitFor();
     await fill('Spacing in chunks','19');
     await click('Distribution');
+    const field=page.locator('img[alt="Structure distribution field"]').first();
+    await field.waitFor();
+    const originalStarts=await field.getAttribute('src');
+    await fill('World seed','281');
+    await page.waitForFunction(src=>document.querySelector('img[alt="Structure distribution field"]')?.src!==src,originalStarts);
+    await button('Review region').waitFor();
+    const marker=await field.evaluate(async img=>{
+      await img.decode();
+      const c=document.createElement('canvas');
+      c.width=img.naturalWidth; c.height=img.naturalHeight;
+      const ctx=c.getContext('2d');
+      ctx.drawImage(img,0,0);
+      const {data}=ctx.getImageData(0,0,c.width,c.height);
+      for(let y=10;y<c.height-10;y++) for(let x=10;x<c.width/3;x++){
+        const index=4*(y*c.width+x);
+        if(data[index]===255 && data[index+1]===192 && data[index+2]===78) {
+          return {x:x/c.width,y:(y+3)/c.height};
+        }
+      }
+    });
+    assert(marker,'Expected a marker west of zero');
+    const bounds=await field.boundingBox();
+    await page.mouse.click(bounds.x+marker.x*bounds.width,bounds.y+marker.y*bounds.height);
+    const selection=await page.getByText(/^Chunk -[0-9]+, -?[0-9]+$/).first().innerText();
+    const [rx,rz]=selection.match(/-?\d+/g).map(n=>Math.floor(Number(n)/32));
     await shot('starts');
-    await click('Review');
+    await click('Review region');
+    await page.getByText(new RegExp('Region '+rx+', '+rz+'.*Seed 281')).first().waitFor();
     await click('Create project');
-    await click('World settings');
     await click('Overview');
     await click('My templates');
     await click('Browse Iris templates');
@@ -69,7 +91,7 @@ async function check() {
     await click('Export dimension');
     const download = page.waitForEvent('download');
     await click('Save ZIP');
-    const archive = 'build/old-roads.zip';
+    const archive = 'build/placement-roads.zip';
     await (await download).saveAs(archive);
     const read = path => JSON.parse(execFileSync('unzip',['-p',archive,'old-roads/'+path+'.json'],{encoding:'utf8'}));
     const group = read('dimensions/old-roads').structures[0];

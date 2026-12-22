@@ -1,58 +1,37 @@
 part of 'studio.dart';
 
-// Match Iris StudioTheme's editor, tool windows, borders and list states.
-// Give secondary text and the filled primary button extra contrast.
-const _theme = ArcaneTheme(
-  'Iris Studio',
-  columns: ArcaneTheme.grid,
-  surfaceStyle: SurfaceStyle.plain,
-  colors: Palette(
-    0xffffffff,
-    0xfff7f8fa,
-    0xff000000,
-    0xff515c6b,
-    0xff285fc4,
-    0xffffffff,
+/// Reuse the editor theme and static loader while the atlas is unavailable.
+Widget studioTextureSetup({
+  required bool dark,
+  required String status,
+  required String? error,
+  required void Function() choose,
+  required void Function() retry,
+}) => ArcaneThemeProvider(
+  theme: studioTheme,
+  brightness: dark ? Brightness.dark : Brightness.light,
+  child: Container(
+    color: StudioColors(dark).editor,
+    child: LayoutBuilder(builder: (_, bounds) {
+      final h = bounds.maxHeight;
+      if (error == null) return _RegionLoader(status, h);
+      final content = Center(
+        child: SizedBox(
+          width: math.min(390.0, bounds.maxWidth),
+          child: inset(stack([
+            heading('Block textures unavailable'),
+            hint(error),
+            bar([
+              action('Choose resource pack', choose, primary: true),
+              action('Retry', retry),
+            ]),
+          ], gap: 10), x: 16, y: 16),
+        ),
+      );
+      return h < 230 ? scroll(content, h) : content;
+    }),
   ),
-  darkColors: Palette(
-    0xff1e1f22,
-    0xff2b2d30,
-    0xffdfe1e5,
-    0xffb0b6c0,
-    0xff3164c6,
-    0xffffffff,
-  ),
-  radii: RadiusConfig(xs: 4, sm: 5, md: 7),
-  controls: ControlConfig(
-    heightSm: 28,
-    heightMd: 34,
-    fontSize: 13,
-    labelGap: 5,
-  ),
-  gap: 8,
-  bodySize: 13,
-  headingSize: 16,
-  targetSize: 28,
 );
-
-class _Paint {
-  final bool dark;
-  const _Paint(this.dark);
-  Palette get palette => dark ? _theme.darkColors : _theme.colors;
-  Color get editor => Color(palette.background);
-  Color get panel => Color(palette.surface);
-  Color get ink => Color(palette.ink);
-  Color get muted => Color(palette.muted);
-  Color get accent => Color(palette.accent);
-  Color get border => Color(dark ? 0xff4e5157 : 0xffc9ccd6);
-  Color get inset => Color(dark ? 0xff232529 : 0xfffafbfc);
-  Color get divider => Color(dark ? 0xff3e4146 : 0xffdfe3e9);
-  Color get selected => Color(dark ? 0xff2e436e : 0xffd4e2ff);
-  Color get toggle => Color(dark ? 0xff43454a : 0xffdfe1e5);
-  Color get pressed => Color(dark ? 0xff28438b : 0xff1e4fa8);
-  Color get hover => Color(dark ? 0xff393b40 : 0xffdfe1e5);
-  Color get link => Color(dark ? 0xff8bbaff : 0xff2456a9);
-}
 
 Widget label(
   String value, {
@@ -110,6 +89,7 @@ class _Press extends StatelessWidget {
   final void Function()? onTap;
   final Widget? child;
   final bool primary, outlined, fill, active, tab;
+  final bool flat;
   final double height, padding;
   final String? tip;
   const _Press(
@@ -121,13 +101,14 @@ class _Press extends StatelessWidget {
     this.active = false,
     this.fill = false,
     this.tab = false,
+    this.flat = false,
     this.height = 28,
     this.padding = 9,
     this.tip,
   });
   @override
   Widget build(BuildContext context) {
-    final colors = _Paint(context.isDark);
+    final colors = StudioColors(context.isDark);
     final enabled = onTap != null;
     Widget face(bool hover) {
       final contents =
@@ -144,19 +125,26 @@ class _Press extends StatelessWidget {
         decoration: BoxDecoration(
           color: primary && enabled
               ? (hover ? colors.pressed : colors.accent)
+              : tab && active
+              ? colors.panel
               : active && !tab
               ? (fill ? colors.selected : colors.toggle)
-              : hover
+              : hover && !flat
               ? colors.hover
               : null,
           border: outlined ? Border.all(color: colors.border) : null,
-          borderRadius: Radius.xs,
+          borderRadius: tab ? Radius.none : Radius.xs,
         ),
         child: Row(
           mainAxisSize: fill ? MainAxisSize.max : MainAxisSize.min,
           children: [
             SizedBox(width: 0, height: outlined ? height - 2 : height),
-            if (fill) Expanded(child: contents) else contents,
+            if (fill)
+              Expanded(child: contents)
+            else if (child == null)
+              Flexible(child: contents)
+            else
+              contents,
           ],
         ),
       );
@@ -183,7 +171,7 @@ class _Press extends StatelessWidget {
             fillWidth: fill,
             padding: EdgeInsets.zero,
             border: false,
-            borderRadius: 4,
+            borderRadius: tab || flat ? 0 : studioRadius,
             feedbackChild: () => face(true),
             child: face(false),
           )
@@ -213,6 +201,23 @@ Widget tool(
   child: icon == null ? null : icon(size: IconSize.sm),
 );
 
+Widget _switch({
+  required String label,
+  required bool value,
+  required void Function(bool) onChanged,
+  bool inline = false,
+}) => PlatformSlot(
+  switchSlot,
+  StudioSwitch(label, value, onChanged, inline),
+  fallback: ToggleSwitch(
+    label: inline ? '' : label,
+    ariaLabel: label,
+    size: ComponentSize.sm,
+    value: value,
+    onChanged: onChanged,
+  ),
+);
+
 Widget scroll(
   Widget child,
   double height, {
@@ -235,7 +240,7 @@ class _FieldFrame extends StatelessWidget {
   const _FieldFrame(this.child, {this.focused = false});
   @override
   Widget build(BuildContext context) {
-    final colors = _Paint(context.isDark);
+    final colors = StudioColors(context.isDark);
     return Container(
       height: 28,
       padding: const EdgeInsets.symmetric(horizontal: 7),
@@ -339,8 +344,24 @@ String summary(dynamic value) {
 final _icons = <String, Uint8List>{};
 
 extension _Chrome on _Studio {
-  _Paint get paint => _Paint(dark);
+  // Align both rows and the shared lower border across the split pane.
+  Widget filterHeader(Widget heading, Widget filter) => stack([
+    Container(
+      height: _filterHeight - 1,
+      padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
+      child: stack([
+        SizedBox(height: 28, child: heading),
+        SizedBox(height: 28, child: filter),
+      ], gap: 4),
+    ),
+    rule(),
+  ], gap: 0);
+  StudioColors get paint => StudioColors(dark);
   Widget art(String name, {double size = 16}) {
+    if (name == 'biomes') {
+      return Icon.catalogue(ArcaneIcon.trees, size: size <= 16 ? IconSize.sm : IconSize.md,
+          tint: Color(dark ? 0xff82bd83 : 0xff306f40));
+    }
     final id = '$name${dark ? "_dark" : ""}';
     final data = studioIcons[id];
     if (data == null) return ArcaneIcon.file(size: IconSize.sm);
@@ -371,7 +392,7 @@ extension _Chrome on _Studio {
     width: 1,
     height: 22,
     margin: const EdgeInsets.symmetric(horizontal: 5),
-    color: paint.editor,
+    color: paint.divider,
   );
   Widget island(Widget child, {bool border = false, double padding = 4}) =>
       Container(
@@ -429,3 +450,7 @@ extension _Chrome on _Studio {
     child: label(code, size: 11, muted: true),
   );
 }
+
+const _editorHeader = 38.0;
+const _editorRow = _editorHeader + 1;
+const _filterHeight = 73.0;

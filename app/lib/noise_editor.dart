@@ -3,10 +3,42 @@ part of 'studio.dart';
 class _NoiseState {
   String file = '', section = 'Layer', note = '', error = '', cacheKey = '';
   bool solo = false, exact = false, relief = false, fit = false;
-  bool more = false;
   int x = 0, z = 0, turn = 0, seed = 1337;
   double span = 512, elevation = 1;
   Pack? source;
+  NoiseInputs? inputs;
+  bool get provisional => !exact && grid?.size == 96;
+  bool connecting = false, measuring = false;
+  MapBounds? selection;
+  (int, int)? point;
+  String? sampleError;
+  NoiseStats? stats;
+  Object? _extent, _statsKey;
+  late final _thumbnails = <String, Uint8List?>{};
+  Object? _thumbnailKey;
+
+  Uint8List? thumbnail(List<int> node, NoiseGraph graph, NoiseAtlas atlas) {
+    final data = source;
+    if (data == null) return null;
+    final next = (inputs, file, seed, x, z, span, palette, fit);
+    if (_thumbnailKey != next) {
+      _thumbnailKey = next;
+      _thumbnails.clear();
+    }
+    return _thumbnails.putIfAbsent(node.join('.'), () {
+      try {
+        final grid = NoiseSketch(
+          data,
+          atlas,
+          seed,
+        ).sample(request(36), solo: node, override: graph.doc);
+        return (fit ? grid.fitted() : grid).image(colours: palette);
+      } on FormatException {
+        return null;
+      }
+    });
+  }
+
   List<int> node = [0];
   NoiseColours palette = NoiseColours.terrain;
   NoiseGrid? grid;
@@ -17,39 +49,73 @@ class _NoiseState {
     span = 512;
     elevation = 1;
     fit = false;
+    selection = null;
+    point = null;
     note = '';
   }
 
   String get key => '$file/$x/$z/$span/$seed/${solo ? node : "all"}';
   NoiseRequest request(int size) =>
       NoiseRequest(file, x: x, z: z, span: span, size: size);
-  void load(String path, Pack pack, NoiseAtlas atlas) {
+  void selectFile(String path) {
     if (path != file) {
       file = path;
-      more = false;
       node = [0];
       solo = false;
       section = 'Layer';
     }
-    if (source != pack || key != cacheKey) {
-      source = pack;
+  }
+
+  void load(String path, ResourceIndex index, NoiseAtlas atlas) {
+    final pack = index.pack;
+    selectFile(path);
+    final changed = source == null || inputs?.matches(pack, path) != true ||
+        sampleError != null && source != pack;
+    if (changed) inputs = NoiseInputs(index, path);
+    source = pack;
+    if (changed || key != cacheKey) {
+      connecting = false;
       cacheKey = key;
       error = note = '';
+      sampleError = null;
       exact = false;
       try {
         grid = NoiseSketch(
           pack,
           atlas,
           seed,
-        ).sample(request(256), solo: solo ? node : null);
+        ).sample(request(96), solo: solo ? node : null);
       } on FormatException catch (e) {
         grid = null;
         error = e.message;
       }
     }
+    final extent = (path, x, z, span);
+    if (_extent != extent) point = null;
+    if (_extent != extent || relief || !measuring) selection = null;
+    _extent = extent;
+    final statistics = (grid, palette, selection);
+    if (_statsKey != statistics) {
+      final field = grid;
+      // Selections and cursor coordinates stay on a fixed 512-cell grid
+      // when a quick sketch is replaced by a full or paired sample.
+      final box = selection;
+      stats = field == null || box == null
+          ? field?.stats
+          : NoiseStats(
+              field,
+              MapBounds(
+                box.x0 * field.size ~/ 512,
+                box.z0 * field.size ~/ 512,
+                (box.x1 * field.size / 512).ceil(),
+                (box.z1 * field.size / 512).ceil(),
+              ),
+            );
+      histogram = stats?.distribution(palette);
+      _statsKey = statistics;
+    }
     final next = (grid, palette, relief, turn % 4, elevation, fit);
     if (next != renderKey) {
-      histogram = grid?.distribution(palette);
       png = (fit ? grid?.fitted() : grid)?.image(
         colours: palette,
         relief: relief,
@@ -61,12 +127,133 @@ class _NoiseState {
   }
 }
 
+/// The mounted canvas owns the worker. Detaching a preview removes this
+/// canvas, leaving only the independent sampler in the new window.
+class _NoiseCanvas extends StatefulWidget {
+  final _Studio app;
+  final _NoiseState ui;
+  final Widget child;
+  const _NoiseCanvas(this.app, this.ui, this.child);
+  @override
+  State<_NoiseCanvas> createState() => _NoiseCanvasState();
+}
+
+class _NoiseCanvasState extends State<_NoiseCanvas> {
+  LiveNoise? live;
+  Object? refining;
+
+  void refine() {
+    final app = widget.app, ui = widget.ui;
+    final key = (ui, ui.inputs, ui.cacheKey, ui.grid);
+    if (refining == key || !ui.provisional) return;
+    refining = key;
+    final source = ui.source!, request = ui.request(512);
+    final sketch = NoiseSketch(source, app.noiseAtlas, ui.seed);
+    final solo = ui.solo ? List<int>.of(ui.node) : null;
+    bool active() =>
+        mounted &&
+        app.mounted &&
+        refining == key &&
+        widget.ui == ui &&
+        ui.provisional &&
+        ui.key == key.$3 &&
+        ui.inputs == key.$2 &&
+        app.history != null &&
+        ui.inputs!.matches(app.pack, ui.file);
+    Future<void>.delayed(const Duration(milliseconds: 75), () async {
+      if (!active()) return;
+      try {
+        final grid = await sketch.refine(request, active, solo: solo);
+        if (grid != null && active()) app.setState(() => ui.grid = grid);
+      } on FormatException catch (e) {
+        if (active()) {
+          app.setState(() {
+            ui.grid = null;
+            ui.error = e.message;
+          });
+        }
+      }
+    });
+  }
+
+  void follow() {
+    final app = widget.app, ui = widget.ui;
+    if (ui.solo || !app.host.hasEngine) {
+      live?.dispose();
+      live = null;
+      refine();
+      return;
+    }
+    if (ui.exact) return;
+    if (ui.sampleError != null) {
+      refine();
+      return;
+    }
+    if (live == null) {
+      final worker = app.host.createNoiseWorker();
+      if (worker == null) {
+        refine();
+        return;
+      }
+      live = LiveNoise(worker, refresh);
+    }
+    refining = null;
+    live!.follow(app.pack, ui.seed, ui.request(512), inputs: ui.inputs);
+  }
+
+  void refresh() {
+    final app = widget.app, ui = widget.ui;
+    if (!mounted ||
+        !app.mounted ||
+        app.history == null ||
+        ui.inputs?.matches(app.pack, ui.file) != true ||
+        ui.solo ||
+        ui.key != ui.cacheKey) {
+      return;
+    }
+    app.setState(() {
+      ui.sampleError = live!.error;
+      if (live!.grid case final grid?) {
+        ui.grid = grid;
+        ui.exact = true;
+        ui.error = '';
+      }
+    });
+  }
+
+  @override
+  void initState() {
+    super.initState();
+    follow();
+  }
+
+  @override
+  void didUpdateWidget(_NoiseCanvas oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (oldWidget.ui != widget.ui) {
+      live?.dispose();
+      live = null;
+      refining = null;
+    }
+    follow();
+  }
+
+  @override
+  void dispose() {
+    live?.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) => widget.child;
+}
+
 extension _NoiseEditor on _Studio {
   void sampleNoise() {
     final ui = noiseUI;
     setState(() => ui.solo = false);
-    ui.load(path, pack, noiseAtlas);
-    final key = ui.key, request = ui.request(480);
+    ui.load(path, index, noiseAtlas);
+    final key = ui.key, request = ui.request(480), source = pack;
     generateView<Float32List>(
       (report) => renderTool(
         NoiseTool(ui.seed, request),
@@ -74,9 +261,10 @@ extension _NoiseEditor on _Studio {
         () => host.noise(pack, ui.seed, request, report: report),
       ),
       (values) {
-        if (key != ui.key || path != request.path) return;
+        if (source != pack || key != ui.key || path != request.path) return;
         ui.grid = NoiseGrid(values, request.size);
         ui.exact = true;
+        ui.sampleError = null;
         ui.error = ui.note = '';
       },
     );
@@ -214,14 +402,168 @@ extension _NoiseEditor on _Studio {
     });
   }
 
+  Widget noiseViewport(_NoiseState ui, double h, {bool detached = false}) {
+    final data = ui.grid!, png = ui.png!;
+    if (ui.point case (final u, final v)) {
+      final i = u * data.size ~/ 512, j = v * data.size ~/ 512;
+      final sx = ui.x + (i - data.size ~/ 2) * ui.span / data.size;
+      final sz = ui.z + (j - data.size ~/ 2) * ui.span / data.size;
+      ui.note =
+          'X ${sx.toStringAsFixed(1)}   Z ${sz.toStringAsFixed(1)}   value ${data.at(i, j).toStringAsFixed(5)}';
+    }
+    return LayoutBuilder(
+      builder: (context, bounds) {
+        final width = bounds.maxWidth;
+        final height = detached
+            ? h
+            : math.min(width * .88, math.max(210.0, h * .55));
+        if (ui.relief) {
+          return TerrainFrame.png(
+            png,
+            height,
+            'Noise terrain',
+            ui.file,
+            rotate: (d) => setState(() => ui.turn = (ui.turn + d) % 4),
+          ).widget();
+        }
+        return _FieldView(
+          png,
+          'Noise samples',
+          width,
+          height,
+          (x: ui.x, z: ui.z, span: ui.span),
+          (area) => setState(() {
+            ui.x = area.x;
+            ui.z = area.z;
+            ui.span = area.span;
+          }),
+          size: 512,
+          overscan: 1.25,
+          key: ValueKey(ui.file),
+          selection: ui.selection,
+          select: ui.measuring
+              ? (box) => setState(() {
+                  ui.selection = box;
+                  ui.point = null;
+                  ui.note = '';
+                })
+              : null,
+          pick: (p) => setState(
+            () => ui.point = (
+              p.x.floor().clamp(0, 511),
+              p.z.floor().clamp(0, 511),
+            ),
+          ),
+        );
+      },
+    );
+  }
+
+  Widget detachedNoise(_NoiseState ui, double h) {
+    ui.load(ui.file, index, noiseAtlas);
+    final height = math.max(1.0, h - 35);
+    final error = ui.sampleError ?? ui.error;
+    final pending =
+        host.hasEngine && !ui.exact && !ui.solo && ui.sampleError == null;
+    final status = ui.exact
+        ? 'Iris'
+        : pending
+        ? 'Iris…'
+        : ui.solo
+        ? 'Solo'
+        : ui.provisional
+        ? 'Refining…'
+        : 'Sketch';
+    final surface = ui.png != null
+        ? noiseViewport(ui, height, detached: true)
+        : _RegionLoader(
+            pending ? 'Sampling with Iris…' : error,
+            height,
+            failed: !pending,
+          );
+    final stats = ui.stats;
+    final measurement = ui.selection != null && stats != null
+        ? '${stats.box.samples} selected · Mean ${stats.mean.toStringAsFixed(4)}'
+        : ui.note;
+    return _NoiseCanvas(
+      this,
+      ui,
+      stack([
+        Container(
+          height: 34,
+          color: paint.panel,
+          padding: const EdgeInsets.symmetric(horizontal: 8),
+          child: Row(
+            spacing: 5,
+            children: [
+              Expanded(
+                child: Tooltip(
+                  message:
+                      '${ui.file} · Seed ${ui.seed} · X ${ui.x} · Z ${ui.z} · ${ui.span.round()} blocks',
+                  child: label(
+                    measurement.isEmpty ? ui.file : measurement,
+                    size: 12,
+                    bold: true,
+                  ),
+                ),
+              ),
+              Tooltip(
+                message: error.isNotEmpty && !pending
+                    ? error
+                    : 'Seed ${ui.seed}',
+                child: label(status, muted: true, size: 11),
+              ),
+              tool(
+                ui.relief ? '2D' : '3D',
+                () => setState(() => ui.relief = !ui.relief),
+              ),
+              if (!ui.relief) measureNoise(ui),
+              tool(
+                'Reset view',
+                () => setState(ui.reset),
+                icon: ArcaneIcon.rotateCcw,
+              ),
+              if (!ui.provisional && ui.png != null)
+                tool(
+                  'Save noise image',
+                  () => run(() async {
+                    await host.save(
+                      '${loadKey(ui.file).split("/").last}-noise.png',
+                      ui.png!,
+                    );
+                  }),
+                  icon: ArcaneIcon.download,
+                ),
+              tool(
+                'Dock Preview',
+                () => dock(ui.file),
+                icon: ArcaneIcon.panelRight,
+              ),
+            ],
+          ),
+        ),
+        rule(),
+        surface,
+      ], gap: 0),
+    );
+  }
+
+  Widget measureNoise(_NoiseState ui) => tool(
+    'Measure area',
+    () => setState(() => ui.measuring = !ui.measuring),
+    icon: ArcaneIcon.squareDashed,
+    active: ui.measuring,
+    tip: 'Measure a rectangle · Left-drag to select · Middle-drag to pan · Right-click to clear',
+  );
+
   Widget noiseCanvas(double h) {
-    final ui = noiseUI, data = ui.grid, png = ui.png;
-    void zoom(double f) =>
-        setState(() => ui.span = (ui.span * f).clamp(4, 65536));
+    final ui = noiseUI, data = ui.grid, png = ui.png, stats = ui.stats;
+    final automatic = host.hasEngine && !ui.solo;
+    final sampling = automatic && !ui.exact && ui.sampleError == null;
     return stack([
       inset(
         previewToolbar([
-          if (canSampleTools)
+          if (canSampleTools && (!host.hasEngine || ui.sampleError != null))
             action(
               'Sample with Iris',
               generating ? null : sampleNoise,
@@ -239,22 +581,22 @@ extension _NoiseEditor on _Studio {
               () => setState(() => ui.relief = r),
               active: ui.relief == r,
             ),
-          if (ui.relief)
-            tool(
-              'Rotate terrain',
-              () => setState(() => ui.turn++),
-              icon: ArcaneIcon.rotateCw,
-            ),
           tool(
             'Fit range',
             () => setState(() => ui.fit = !ui.fit),
             active: ui.fit,
+            icon: ArcaneIcon.scan,
             tip: 'Stretch the sampled range for display only',
           ),
-          tool('Reset view', () => setState(ui.reset)),
-          if (data != null && data.invalid == 0)
+          if (!ui.relief) measureNoise(ui),
+          tool(
+            'Reset view',
+            () => setState(ui.reset),
+            icon: ArcaneIcon.rotateCcw,
+          ),
+          if (!ui.provisional && data != null && data.invalid == 0)
             tool('Create heightmap', imageFromNoise),
-          if (png != null)
+          if (!ui.provisional && png != null)
             tool(
               'Save noise image',
               () => run(() async {
@@ -270,52 +612,17 @@ extension _NoiseEditor on _Studio {
         y: 4,
       ),
       if (viewError.isNotEmpty) inset(hint(viewError)),
-      if (ui.error.isNotEmpty) inset(hint(ui.error)),
-      if (png != null && data != null) ...[
-        LayoutBuilder(
-          builder: (context, bounds) {
-            final width = bounds.maxWidth;
-            final height = math.min(width * .88, math.max(210.0, h * .55));
-            if (ui.relief) {
-              return Image.memory(
-                png,
-                alt: 'Noise terrain',
-                height: height,
-                fillWidth: true,
-              );
-            }
-            final side = math.max(width, height);
-            return Surface(
-              png,
-              width,
-              height,
-              'Noise samples',
-              pick: (x, y) {
-                final i = ((x - width / 2) / side * data.size + data.size / 2)
-                    .floor();
-                final j = ((y - height / 2) / side * data.size + data.size / 2)
-                    .floor();
-                final sx = ui.x + (i - data.size ~/ 2) * ui.span / data.size;
-                final sz = ui.z + (j - data.size ~/ 2) * ui.span / data.size;
-                setState(
-                  () => ui.note =
-                      'X ${sx.toStringAsFixed(1)}   Z ${sz.toStringAsFixed(1)}   value ${data.at(i, j).toStringAsFixed(5)}',
-                );
-              },
-              drag: (dx, dz) => setState(() {
-                ui.x = (ui.x - (dx * ui.span / side)).round().clamp(
-                  -30000000,
-                  30000000,
-                );
-                ui.z = (ui.z - (dz * ui.span / side)).round().clamp(
-                  -30000000,
-                  30000000,
-                );
-              }),
-              wheel: (dy) => zoom(dy > 0 ? 1.18 : 1 / 1.18),
-            ).widget();
-          },
-        ),
+      if (ui.sampleError case final error?) inset(hint('Iris · $error')),
+      if (sampling && data == null)
+        _RegionLoader(
+          'Sampling with Iris…',
+          math.max(210.0, h * .55),
+          failed: false,
+        )
+      else if (ui.error.isNotEmpty && ui.sampleError == null)
+        inset(hint(ui.error)),
+      if (png != null && data != null && stats != null) ...[
+        noiseViewport(ui, h),
         inset(
           stack([
             if (ui.histogram != null)
@@ -331,23 +638,39 @@ extension _NoiseEditor on _Studio {
                     ? 'Iris'
                     : ui.solo
                     ? 'Layer sketch'
+                    : sampling
+                    ? 'Sketch · Sampling with Iris…'
+                    : ui.provisional
+                    ? 'Refining sketch…'
                     : 'Sketch',
                 bold: true,
                 size: 12,
               ),
-              hint(
-                '${data.min.toStringAsFixed(4)} – ${data.max.toStringAsFixed(4)}',
-              ),
-              hint('${data.clipped} clipped   ${data.invalid} invalid'),
+              if (ui.selection != null)
+                label(
+                  '${stats.box.samples} selected',
+                  size: 12,
+                  color: paint.link,
+                ),
+              if (stats.count > 0) ...[
+                hint(
+                  '${stats.min.toStringAsFixed(4)} – ${stats.max.toStringAsFixed(4)}',
+                ),
+                hint('Mean ${stats.mean.toStringAsFixed(4)}'),
+              ],
+              hint('${stats.clipped} clipped   ${stats.invalid} invalid'),
               hint('X ${ui.x}   Z ${ui.z}   ${ui.span.round()} blocks'),
             ], gap: 12),
-            if (advanced)
-              label(
-                'Grid   ${data.size} × ${data.size}    Seed   ${ui.seed}    Step   ${(ui.span / data.size).toStringAsPrecision(4)} blocks',
-                mono: true,
-                muted: true,
-                size: 11,
-                wrap: true,
+            label(
+              'Grid   ${data.size} × ${data.size}    Seed   ${ui.seed}    Step   ${(ui.span / data.size).toStringAsPrecision(4)} blocks',
+              mono: true,
+              muted: true,
+              size: 11,
+              wrap: true,
+            ),
+            if (ui.measuring && !ui.relief)
+              hint(
+                'Left-drag to measure · Middle-drag to pan · Right-click to clear',
               ),
             if (ui.note.isNotEmpty)
               label(ui.note, mono: true, size: 12, wrap: true),
@@ -355,9 +678,11 @@ extension _NoiseEditor on _Studio {
               hint(
                 'Display fitted to the measured range. Values and histogram use the original scale.',
               ),
-            if (!ui.exact && fileType != 'expressions')
+            if (!ui.exact && !sampling && fileType != 'expressions')
               hint(
-                'Offline sketch from Iris style samples. Use Iris for world seeds, distortion and surface detail.',
+                ui.solo
+                    ? 'Turn off Solo to see the combined field.'
+                    : 'Sketch from cached style samples.',
               ),
           ], gap: 4),
           x: 10,
@@ -370,12 +695,6 @@ extension _NoiseEditor on _Studio {
   Widget noiseControls(NoiseGraph graph) {
     final ui = noiseUI, doc = graph.doc;
     final indices = ui.node;
-    final full = advanced || ui.more;
-    Widget moreParameters() => tool(
-      ui.more ? 'Fewer parameters' : 'More parameters',
-      () => setState(() => ui.more = !ui.more),
-      active: ui.more,
-    );
     final layer = graph.at(indices);
     final nodes = graph.nodes().toList();
     final trail = NoiseGraph.trail(indices);
@@ -452,7 +771,10 @@ extension _NoiseEditor on _Studio {
         for (final option in ['Layer', 'Output', 'View'])
           tool(
             option,
-            () => setState(() => ui.section = option),
+            () => setState(() {
+              ui.section = option;
+              ui.connecting = false;
+            }),
             tab: true,
             active: ui.section == option,
           ),
@@ -461,10 +783,6 @@ extension _NoiseEditor on _Studio {
         previewGridFields()
       else if (ui.section == 'Output') ...[
         heading('Composite output'),
-        if (!advanced)
-          hint(
-            'Zoom controls feature size. Exponent reshapes the peaks and valleys. Opacity scales the combined result.',
-          ),
         enumRow(
           'combine',
           doc['multiplicitive'] == true ? 'Multiply' : 'Average',
@@ -477,70 +795,98 @@ extension _NoiseEditor on _Studio {
           ('opacity', 1, 0, null),
           ('exponent', 1, .001, null),
           ('surfaceDetail', 1, 0, 1),
-          if (full) ('offsetX', 0, null, null),
-          if (full) ('offsetZ', 0, null, null),
+          ('offsetX', 0, null, null),
+          ('offsetZ', 0, null, null),
         ])
           inspectorField(
             'Generator ${field.$1}',
             doc[field.$1] ?? field.$2,
             (v) => mutate((d) => d[field.$1] = v),
-            title: advanced ? field.$1 : words(field.$1),
+            title: words(field.$1),
+            width: 137,
             decimal: field.$1 != 'seed',
             min: field.$3,
             max: field.$4,
           ),
-        if (!advanced) moreParameters(),
-        if (full) ...[
-          group('Interpolation'),
-          if (interp is String)
-            rowItem(interp, () => openResource('$interp.json'))
-          else ...[
-            if (methods is List)
-              enumRow(
-                'interpolation',
-                method,
-                methods.cast<String>(),
-                (v) => interpEdit('function', v),
-              ),
-            inspectorField(
-              'Horizontal scale',
-              interp is Json ? interp['horizontalScale'] ?? 7 : 7,
-              (n) => interpEdit('horizontalScale', n),
-              decimal: true,
-              min: 1,
-              max: 8192,
+        group('Interpolation'),
+        if (interp is String)
+          rowItem(interp, () => openResource('$interp.json'))
+        else ...[
+          if (methods is List)
+            enumRow(
+              'interpolation',
+              method,
+              methods.cast<String>(),
+              (v) => interpEdit('function', v),
             ),
-          ],
-          group('Cliffs and cells'),
-          for (final field in [
-            ('cliffHeightMin', 0, 0, 8192),
-            ('cliffHeightMax', 0, 0, 8192),
-            ('cellFractureHeight', 0, null, null),
-            ('cellFractureZoom', 1, .001, null),
-            ('cellFractureShuffle', 12, 0, null),
-            ('cellPercentSize', .75, 0, 1),
-          ])
-            inspectorField(
-              field.$1,
-              doc[field.$1] ?? field.$2,
-              (v) => mutate((d) => d[field.$1] = v),
-              title: advanced ? field.$1 : words(field.$1),
-              decimal: true,
-              min: field.$3,
-              max: field.$4,
-              width: 137,
-            ),
-          if (doc['cliffHeightGenerator'] is Json)
-            tool(
-              'Cliff generator settings',
-              () => jump(['cliffHeightGenerator']),
-            ),
-        ],
-      ] else ...[
-        if (!advanced)
-          hint(
-            'Layers combine to shape the terrain. A fracture warps its parent layer. Select Solo to see a layer on its own.',
+          inspectorField(
+            'Horizontal scale',
+            interp is Json ? interp['horizontalScale'] ?? 7 : 7,
+            (n) => interpEdit('horizontalScale', n),
+            width: 137,
+            decimal: true,
+            min: 1,
+            max: 8192,
           ),
+        ],
+        group('Cliffs and cells'),
+        for (final field in [
+          ('cliffHeightMin', 0, 0, 8192),
+          ('cliffHeightMax', 0, 0, 8192),
+          ('cellFractureHeight', 0, null, null),
+          ('cellFractureZoom', 1, .001, null),
+          ('cellFractureShuffle', 12, 0, null),
+          ('cellPercentSize', .75, 0, 1),
+        ])
+          inspectorField(
+            field.$1,
+            doc[field.$1] ?? field.$2,
+            (v) => mutate((d) => d[field.$1] = v),
+            title: words(field.$1),
+            decimal: true,
+            min: field.$3,
+            max: field.$4,
+            width: 137,
+          ),
+        if (doc['cliffHeightGenerator'] case final String snippet)
+          rowItem(
+            'Open cliff generator',
+            () => openResource('$snippet.json'),
+            text: snippet,
+          )
+        else if (doc['cliffHeightGenerator'] case final Json cliff) ...[
+          rowItem(
+            'Cliff generator settings',
+            () => jump(['cliffHeightGenerator']),
+            text: 'Cliff height · ${NoiseGraph.label(cliff)}',
+            trailing: ArcaneIcon.pencil(size: IconSize.sm),
+          ),
+          _Fields(
+            this,
+            doc,
+            trail: ['cliffHeightGenerator'],
+            prefix: 'Cliff',
+          ).number('zoom', 1, title: 'Cliff zoom', min: .0001, width: 137),
+          tool(
+            'Reset cliff source',
+            () => mutate((d) => d.remove('cliffHeightGenerator')),
+          ),
+        ] else
+          rowItem(
+            'Choose cliff source',
+            () => chooseNoise(
+              'IRIS',
+              (name) => mutate((d) {
+                d['cliffHeightGenerator'] = {
+                  'seed': 0,
+                  'style': {'style': name},
+                };
+              }),
+            ),
+            leading: ArcaneIcon.plus(size: IconSize.sm),
+            tip: 'Vary the step size between cliffHeightMin and cliffHeightMax',
+          ),
+      ] else ...[
         bar([
           action('Add layer', () => add(false)),
           if (indices.isNotEmpty && layer is Json)
@@ -548,26 +894,7 @@ extension _NoiseEditor on _Studio {
         ]),
         if (nodes.isEmpty)
           hint('Choose a layer or start with a noise template.'),
-        for (final p in nodes)
-          Padding(
-            padding: EdgeInsets.only(
-              left: math.min(60.0, (p.length - 1) * 14.0),
-            ),
-            child: rowItem(
-              'Select noise ${p.join(".")}',
-              () => setState(() => ui.node = p),
-              text:
-                  '${p.length > 1 ? "↳ " : ""}${p.last + 1}  ${NoiseGraph.label(graph.at(p))}',
-              active: p.join('.') == indices.join('.'),
-              trailing: label(
-                graph.at(p) is Json && graph.at(p)['enabled'] == false
-                    ? 'Off'
-                    : '${graph.at(p) is Json ? graph.at(p)["opacity"] ?? 1 : ""}',
-                size: 11,
-                muted: true,
-              ),
-            ),
-          ),
+        noiseTree(graph, nodes),
         if (indices.isNotEmpty && layer != null) ...[
           bar([
             tool(
@@ -598,15 +925,14 @@ extension _NoiseEditor on _Studio {
             tool('Settings for layer', () => jump(trail)),
           ], gap: 1),
           rule(),
-          if (advanced)
-            label(
-              settingPointer(trail),
-              mono: true,
-              size: 12,
-              muted: true,
-              selectable: true,
-              wrap: true,
-            ),
+          label(
+            settingPointer(trail),
+            mono: true,
+            size: 12,
+            muted: true,
+            selectable: true,
+            wrap: true,
+          ),
           if (layer is! Json)
             rowItem(
               'Open noise snippet',
@@ -694,11 +1020,61 @@ extension _NoiseEditor on _Studio {
                 decimal: true,
                 min: .00001,
               ),
+              inspectorField(
+                'Style exponent',
+                style is Json ? style['exponent'] ?? 1 : 1,
+                (v) => styleEdit((d) => d['exponent'] = v),
+                decimal: true,
+                min: .01562,
+                max: 64,
+              ),
+              inspectorField(
+                'Cell frequency',
+                style is Json ? style['cellularFrequency'] ?? 0 : 0,
+                (v) => styleEdit((d) => d['cellularFrequency'] = v),
+                decimal: true,
+                min: 0,
+              ),
+              if (style is Json &&
+                  style['cellularFrequency'] is num &&
+                  style['cellularFrequency'] > 0)
+                inspectorField(
+                  'Cell zoom',
+                  style['cellularZoom'] ?? 1,
+                  (v) => styleEdit((d) => d['cellularZoom'] = v),
+                  decimal: true,
+                  min: .00001,
+                ),
+              if (style is Json && style['seed'] is int)
+                Row(
+                  children: [
+                    Expanded(
+                      child: inspectorField(
+                        'Style seed',
+                        style['seed'],
+                        (v) => styleEdit((d) => d['seed'] = v),
+                      ),
+                    ),
+                    tool(
+                      'Inherit seed',
+                      () => styleEdit((d) => d.remove('seed')),
+                      icon: ArcaneIcon.x,
+                    ),
+                  ],
+                )
+              else
+                rowItem(
+                  'Set style seed',
+                  () => styleEdit((d) => d['seed'] = layer['seed'] ?? 0),
+                  leading: ArcaneIcon.plus(size: IconSize.sm),
+                  tip: 'Use the same seed on multiple styles to align their patterns',
+                ),
+              noiseStyleChain(graph, trail),
             ],
             group(
               '${indices.length > 1 ? "Fracture" : "Layer"} ${indices.last + 1}',
             ),
-            Checkbox(
+            _switch(
               label: 'Enabled',
               value: layer['enabled'] != false,
               onChanged: (v) => field('enabled', v),
@@ -709,32 +1085,30 @@ extension _NoiseEditor on _Studio {
               ('opacity', 1, 0, 1),
               ('octaves', 1, 1, 16),
               ('exponent', 1, .0001, null),
-              if (full) ('offsetX', 0, null, null),
-              if (full) ('offsetZ', 0, null, null),
-              if (full) ('offsetY', 0, null, null),
+              ('offsetX', 0, null, null),
+              ('offsetZ', 0, null, null),
+              ('offsetY', 0, null, null),
             ])
               inspectorField(
                 'Layer ${f.$1}',
                 layer[f.$1] ?? f.$2,
                 (v) => field(f.$1, v),
-                title: advanced ? f.$1 : words(f.$1),
+                title: words(f.$1),
                 decimal: !['seed', 'octaves'].contains(f.$1),
                 min: f.$3,
                 max: f.$4,
               ),
-            if (!advanced) moreParameters(),
-            if (full)
-              for (final key in [
-                'negative',
-                'parametric',
-                'bezier',
-                'sinCentered',
-              ])
-                Checkbox(
-                  label: words(key),
-                  value: layer[key] == true,
-                  onChanged: (v) => field(key, v),
-                ),
+            for (final key in [
+              'negative',
+              'parametric',
+              'bezier',
+              'sinCentered',
+            ])
+              _switch(
+                label: words(key),
+                value: layer[key] == true,
+                onChanged: (v) => field(key, v),
+              ),
           ],
         ],
       ],
@@ -781,7 +1155,7 @@ extension _NoiseEditor on _Studio {
         max: 1.08,
       ),
       hint(
-        'Drag to pan. Scroll to zoom. Click any point in 2D to inspect a sample.',
+        'Scroll to zoom. Pan with the arrow keys or left drag. Right drag rotates the relief. Click a point in 2D to inspect its value.',
       ),
     ], gap: 6);
   }
@@ -907,75 +1281,82 @@ extension _NoiseEditor on _Studio {
   }
 
   Widget noiseDesigner(double w, double h, Json doc) {
+    if (noiseWindows[path] case final detached?) {
+      noiseUI = detached;
+    } else if (noiseWindows.containsValue(noiseUI)) {
+      noiseUI = _NoiseState()..seed = seed;
+    }
     final ui = noiseUI;
     final formula = fileType == 'expressions';
     final graph = NoiseGraph(doc);
+    ui.selectFile(path);
     if (!formula && (ui.node.isEmpty || graph.at(ui.node) == null)) {
       ui.node = graph.nodes().firstOrNull ?? [];
       ui.solo = false;
     }
-    ui.load(path, pack, noiseAtlas);
+    ui.load(path, index, noiseAtlas);
     final targets = index.usedBy[path] ?? [];
-    final scene = stack([
-      noiseCanvas(h),
-      inset(
-        stack([
-          if (formula) ...[
-            inspectorField(
-              'Formula',
-              doc['expression'] ?? '',
-              (value) => mutate((d) => d['expression'] = value),
-              inline: false,
+    final actions = stack([
+      if (formula) ...[
+        inspectorField(
+          'Formula',
+          doc['expression'] ?? '',
+          (value) => mutate((d) => d['expression'] = value),
+          inline: false,
+        ),
+        label(
+          '${doc["expression"] ?? ""}',
+          mono: true,
+          wrap: true,
+          muted: true,
+          size: 12,
+        ),
+      ] else ...[
+        bar([
+          heading(
+            doc['multiplicitive'] == true
+                ? 'Multiply layers'
+                : 'Weighted average',
+          ),
+          action('Use in biome', noiseBand),
+          tool(
+            'New expression',
+            () => newResource(
+              type: 'expressions',
+              initial: {'expression': expressionTemplates['Rings']},
             ),
-            label(
-              '${doc["expression"] ?? ""}',
-              mono: true,
-              wrap: true,
-              muted: true,
-              size: 12,
+          ),
+        ]),
+        group('Replace layers'),
+        bar([
+          for (final name in noiseTemplates.keys)
+            action(name, () => buildNoise(name)),
+        ]),
+      ],
+      if (targets.isNotEmpty) ...[
+        group('Used by ${targets.length}'),
+        for (final link in targets.take(12))
+          rowItem(
+            link.from,
+            () => openResource(
+              link.from,
+              trail: link.trail.take(link.trail.length - 1).toList(),
             ),
-          ] else ...[
-            bar([
-              heading(
-                doc['multiplicitive'] == true
-                    ? 'Multiply layers'
-                    : 'Weighted average',
-              ),
-              action('Use in biome', noiseBand),
-              tool(
-                'New expression',
-                () => newResource(
-                  type: 'expressions',
-                  initial: {'expression': expressionTemplates['Rings']},
-                ),
-              ),
-            ]),
-            group('Replace layers'),
-            bar([
-              for (final name in noiseTemplates.keys)
-                action(name, () => buildNoise(name)),
-            ]),
-          ],
-          if (targets.isNotEmpty) ...[
-            group('Used by ${targets.length}'),
-            for (final link in targets.take(12))
-              rowItem(
-                link.from,
-                () => openResource(
-                  link.from,
-                  trail: link.trail.take(link.trail.length - 1).toList(),
-                ),
-                leading: fileIcon(link.from),
-              ),
-          ],
-        ], gap: 5),
-      ),
-    ], gap: 0);
+            leading: fileIcon(link.from),
+          ),
+      ],
+    ], gap: 5);
+    final inspector = formula ? expressionInspector(doc) : noiseControls(graph);
     return splitView(
       w,
       h,
-      scene,
-      formula ? expressionInspector(doc) : noiseControls(graph),
+      previewDetached
+          ? const SizedBox.shrink()
+          : stack([
+              _NoiseCanvas(this, ui, noiseCanvas(h)),
+              inset(actions),
+            ], gap: 0),
+      previewDetached ? stack([actions, rule(), inspector]) : inspector,
       width: 344,
       id: 'noise-$path',
     );

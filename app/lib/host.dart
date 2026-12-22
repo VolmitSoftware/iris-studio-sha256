@@ -1,6 +1,8 @@
 import 'dart:typed_data';
 
 import 'atlas.dart';
+import 'agent_port.dart';
+import 'surface.dart';
 
 import 'pack.dart';
 import 'distribution.dart';
@@ -322,8 +324,20 @@ abstract interface class RegionWorker {
 }
 
 abstract class StudioHost implements RegionWorker {
+  AgentPort? get agent => null;
+  // A linked browser only samples on an explicit request.
+  NoiseWorker? createNoiseWorker() => null;
+  MapWorker? createMapWorker() => null;
   // A focused biome must never cancel the world explorer or another window.
   RegionWorker createBiomeWorker() => this;
+  double get titleInset=>0;
+  /// Called once a completed map is accepted by the active view, including
+  /// maps computed within Studio and cached maps restored during navigation.
+  void mapReady(WorldMap map) {}
+  Future<WorldMap>? localMap(Pack pack,int seed,MapRequest request)=>null;
+  PaneWindow? createPaneWindow() => null;
+  bool get canDetachRegion => false;
+  RegionWindow? createRegionWindow() => null;
   bool Function(String key, bool command, bool shift)? onKey;
   void focusProjectSearch() {}
   void Function()? onAppearance;
@@ -378,6 +392,7 @@ abstract class StudioHost implements RegionWorker {
       throw UnsupportedError('Requires desktop');
   @override
   void cancelLiveRegion() {}
+  void releaseInputs() {}
   Future<PreviewShare> sharePreview(Pack source, void Function() refresh) =>
       throw UnsupportedError('Requires desktop');
   bool get hasStudioWindow => false;

@@ -114,7 +114,7 @@ class _Fields {
     title: title ?? words(key),
     inline: inline,
   );
-  Widget toggle(String key, [bool fallback = false, String? title]) => Checkbox(
+  Widget toggle(String key, [bool fallback = false, String? title]) => _switch(
     label: title ?? words(key),
     value: get(key, fallback) == true,
     onChanged: (v) => set(key, v),

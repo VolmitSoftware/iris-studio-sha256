@@ -6,6 +6,4 @@ python3 tool/studio-libraries.py
 classes=$(mktemp -d "$PWD/build/studio.XXXXXX")
 trap 'rm -rf "$classes"' EXIT
 javac -proc:none -cp "$engine/lib/*" -d "$classes" tool/Studio*.java
-mkdir "$classes/volmit-atlas"
-cp app/lib/assets/VolmitAtlas.zip "$classes/volmit-atlas/"
 jar cf "$engine/lib/studio-objects.jar" -C "$classes" .

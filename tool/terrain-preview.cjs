@@ -1,0 +1,90 @@
+// Exercise focused resource previews offline with the blank-wizard export.
+const {chromium}=require('playwright');
+const {pathToFileURL}=require('node:url');
+const assert=require('node:assert/strict');
+
+async function check(){
+  const browser=await chromium.launch({executablePath:process.env.BROWSER});
+  const page=await browser.newPage({offline:true,viewport:{width:1480,height:948}});
+  const errors=[];
+  const observe=p=>{
+    p.setDefaultTimeout(12000);
+    p.on('pageerror',e=>errors.push(e.message));
+  };
+  observe(page);
+  const click=(name,p=page)=>p.getByRole('button',{name,exact:true}).first().click();
+  const canvas=(path,p=page)=>p.locator('[aria-label="Preview of '+path+'"] canvas').first();
+  const field=(path,p=page)=>p.locator('img[alt="Preview of '+path+' field"]').first();
+  const shot=(name,p=page)=>p.screenshot({path:'build/terrain-'+name+'.png'});
+  const dimension='dimensions/test-valley.json', region='regions/uplands.json';
+  try {
+    await page.goto(pathToFileURL('build/preview/index.html').href);
+    const file=page.waitForEvent('filechooser');
+    await click('Open ZIP');
+    await (await file).setFiles(process.env.IRIS_TERRAIN_PACK||'build/return-export.zip');
+    await page.getByRole('button',{name:'Search everywhere',exact:true}).first().waitFor();
+    await page.keyboard.press('Control+e');
+    await field(dimension).waitFor();
+    await shot('small');
+    await click('Expand preview');
+    await click('Preview Height map');
+    await field(dimension).waitFor();
+    await click('Preview Rivers map');
+    await field(dimension).waitFor();
+    await click('Measure preview');
+    const bounds=await field(dimension).boundingBox();
+    const {x,y,width:w,height:h}=bounds;
+    await page.mouse.move(x+w*.22,y+h*.32);
+    await page.mouse.down();
+    await page.mouse.move(x+w*.74,y+h*.71,{steps:8});
+    await page.mouse.up();
+    await page.getByText(/Selection · .* samples/).first().waitFor();
+    await shot('rivers');
+    await click('Preview 3D terrain');
+    const preview=canvas(dimension);
+    await preview.waitFor();
+    await page.getByText(/Approximate terrain.*512 × 512/).first().waitFor();
+    await shot('world');
+    const pixels=await preview.evaluate(c=>c.toDataURL());
+    const opened=page.waitForEvent('popup');
+    await click('Pop out Preview');
+    const win=await opened;
+    observe(win);
+    const detached=canvas(dimension,win);
+    await detached.waitFor();
+    assert.equal(await detached.evaluate((c,prior)=>c.toDataURL()===prior,pixels),true,'Detached terrain lost its frame');
+    await shot('window',win);
+    const search=page.locator('input[name="Search pack"]').first();
+    await search.fill(region);
+    await click(region);
+    await click('Preview 3D terrain');
+    await canvas(region).waitFor();
+    await page.getByText(/Approximate terrain.*512 × 512/).first().waitFor();
+    assert.equal(await canvas(region).evaluate((c,prior)=>c.toDataURL()!==prior,pixels),true,'Focused region reused dimension frame');
+    await shot('region');
+    await click('Preview Biome map');
+    await field(region).waitFor();
+    assert.equal(await detached.evaluate((c,prior)=>c.toDataURL()===prior,pixels),true,'Changing the focused pane changed its neighbor');
+    await search.fill(dimension);
+    await click(dimension);
+    await page.locator('input[name="Find a setting"]').first().fill('fluidHeight');
+    const sea=page.locator('input[name="fluidHeight"]').first();
+    await sea.fill('52');
+    await sea.press('Enter');
+    await win.waitForFunction(old=>document.querySelector('[aria-label="Preview of dimensions/test-valley.json"] canvas')?.toDataURL()!==old,pixels);
+    await detached.waitFor();
+    await click('Undo');
+    await win.waitForFunction(old=>document.querySelector('[aria-label="Preview of dimensions/test-valley.json"] canvas')?.toDataURL()===old,pixels);
+    await click('Dock Preview',win);
+    await preview.waitFor();
+    await click('Preview Rivers map');
+    await field(dimension).waitFor();
+    assert.deepEqual(errors,[]);
+    console.log('Verified dimension, region, measured Rivers to 3D, detach, independent panes, edit, undo and docking.');
+  } catch(e) {
+    await shot('error');
+    console.error(errors, (await page.locator('body').innerText()).slice(-800));
+    throw e;
+  } finally { await browser.close(); }
+}
+check().catch(e=>{console.error(e);process.exitCode=1;});

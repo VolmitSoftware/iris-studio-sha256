@@ -16,7 +16,7 @@ import java.util.stream.IntStream;
 final class StudioRegion {
     private record Tile(String[] names, int[] runs) {}
 
-    static void write(Engine engine, int x, int z, int size, Path file) throws IOException {
+    static void write(Engine engine, int x, int z, int size, Path file, StudioPools pools) throws IOException {
         if (size != 32 && size != 8 && size != 4) throw new IllegalArgumentException("Invalid chunk width");
         int cx = Math.floorDiv(x, size) * size, cz = Math.floorDiv(z, size) * size;
         int height = engine.getTarget().getHeight();
@@ -24,6 +24,7 @@ final class StudioRegion {
         AtomicInteger done = new AtomicInteger();
         Tile[] tiles = IntStream.range(0, count).parallel().mapToObj(i -> {
             var chunk = RealPackProbeSupport.generateChunk(engine, cx + i / size, cz + i % size);
+            pools.record(engine, chunk);
             int[] runs = new int[256 * 16];
             int next = 0;
             var names = new LinkedHashMap<String, Integer>();

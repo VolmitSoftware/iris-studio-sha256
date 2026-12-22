@@ -1,6 +1,7 @@
 package art.arcane.iris.probe;
 
 import art.arcane.iris.generation.runtime.Engine;
+import art.arcane.iris.generation.hydrology.query.HydrologyFeatureType;
 import art.arcane.iris.pack.loading.IrisData;
 import art.arcane.iris.pack.value.IrisDirection;
 import art.arcane.iris.pack.value.IrisPosition;
@@ -43,6 +44,7 @@ public final class StudioPreview {
     private final long seed;
     private final Engine engine;
     private final MapTileRenderer renderer;
+    private final StudioPools pools = new StudioPools();
 
     private record TileKey(int x, int z, double step, int size, MapLayer layer) {}
     private TileKey last;
@@ -95,7 +97,7 @@ public final class StudioPreview {
                     int z = Integer.parseInt(request[2]);
                     switch (request[0]) {
                         case "chunk" -> preview.chunk(x, z);
-                        case "region" -> StudioRegion.write(preview.engine, x, z, Integer.parseInt(request[3]), RESULT);
+                        case "region" -> StudioRegion.write(preview.engine, x, z, Integer.parseInt(request[3]), RESULT, preview.pools);
                         case "map" -> preview.map(x, z, request);
                         case "noise" -> noise(preview.engine.getData(), seed, x, z, request);
                         case "cave" -> preview.cave(x, z, request);
@@ -118,6 +120,7 @@ public final class StudioPreview {
     private void chunk(int x, int z) throws Exception {
         progress("Generating chunk " + x + ", " + z);
         var chunk = RealPackProbeSupport.generateChunk(engine, x, z);
+        pools.record(engine, chunk);
         progress("Reading " + chunk.height() + " levels");
         var header = new ChunkDump.Header(dimension, seed, engine.getMinHeight(), chunk.height());
         try (var writer = new ChunkDump.Writer(RESULT, header)) {
@@ -294,7 +297,8 @@ public final class StudioPreview {
         // of shading and borders. Use the renderer's own unshaded palette.
         BufferedImage plain = type == TileType.RIVER ? tile.image(MapStyle.PLAIN) : null;
         BufferedImage image = tile.image(style);
-        if (plain != null && highlight != null) {
+        var poolPixels = plain == null ? null : pools.project(x, z, size, step);
+        if (plain != null && (highlight != null || !poolPixels.isEmpty())) {
             // MapTile owns the styled image. A highlight must never change
             // its cached pixels or the unshaded feature IDs.
             image = new BufferedImage(image.getColorModel(), image.copyData(null),
@@ -327,6 +331,11 @@ public final class StudioPreview {
                 for (int i = 0; i < size; i++) {
                     if (plain != null) {
                         short waterId = waterIds.getOrDefault(plain.getRGB(i, j) & 0xffffff, (short) -1);
+                        // Iris draws cave pools below every surface feature.
+                        if (waterId < 0 && poolPixels.get(j * size + i)) {
+                            waterId = (short) HydrologyFeatureType.CAVE_POOL.code();
+                            image.setRGB(i, j, IrisRenderer.hydrologyFeatureColor(HydrologyFeatureType.CAVE_POOL));
+                        }
                         out.writeShort(waterId);
                         if (highlight != null && (waterId < 0 || !highlight.equals("water/" + labels.get(waterId).key()))) {
                             image.setRGB(i, j, (image.getRGB(i, j) & 0xfcfcfc) >>> 2);

@@ -50,8 +50,9 @@ void main() {
     expect(terrainRoofCut(pack), isNull);
     for (final entry in pack.files.entries) {
       expect(alternate.files[entry.key], same(entry.value));
-      if (entry.key != pack.dimension)
+      if (entry.key != pack.dimension) {
         expect(preview.files[entry.key], same(entry.value));
+      }
     }
   });
 

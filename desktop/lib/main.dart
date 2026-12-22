@@ -34,6 +34,7 @@ import 'package:path_provider/path_provider.dart';
 import 'engine.dart';
 import 'pairing_launch.dart';
 import 'preview_share.dart';
+import 'river_jobs.dart';
 
 Future<void> main() async {
   WidgetsFlutterBinding.ensureInitialized();
@@ -245,6 +246,8 @@ class Desktop extends StudioHost with WidgetsBindingObserver {
   }) => engine.prepareExport(source, request, report: report);
   @override
   bool get hasEngine => engine.installed;
+  @override
+  RegionWorker createBiomeWorker() => GeographyWorker(engine);
   @override
   Future<LocalPreview> sharePreview(Pack source, void Function() refresh) =>
       LocalPreview.start(engine.home, source, refresh);

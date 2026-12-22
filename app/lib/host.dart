@@ -287,7 +287,15 @@ abstract interface class NoiseWorker {
   void cancel();
 }
 
-abstract class StudioHost {
+abstract interface class RegionWorker {
+  bool get hasEngine;
+  Future<Uint8List> liveRegion(Pack pack, int seed, int x, int z, Report report, {int chunks = 32});
+  void cancelLiveRegion();
+}
+
+abstract class StudioHost implements RegionWorker {
+  // A focused biome must never cancel the world explorer or another window.
+  RegionWorker createBiomeWorker() => this;
   bool Function(String key, bool command, bool shift)? onKey;
   void focusProjectSearch() {}
   void Function()? onAppearance;
@@ -335,7 +343,13 @@ abstract class StudioHost {
     int z, {
     Report? report,
   }) => throw UnsupportedError('Requires desktop');
+  @override
   bool get hasEngine => false;
+  @override
+  Future<Uint8List> liveRegion(Pack pack, int seed, int x, int z, Report report, {int chunks = 32}) =>
+      throw UnsupportedError('Requires desktop');
+  @override
+  void cancelLiveRegion() {}
   Future<PreviewShare> sharePreview(Pack source, void Function() refresh) =>
       throw UnsupportedError('Requires desktop');
   bool get hasStudioWindow => false;

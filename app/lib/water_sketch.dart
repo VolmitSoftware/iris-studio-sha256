@@ -10,7 +10,7 @@ typedef WaterColumn = ({
   int feature,
   int depth,
   int inset,
-  Json? fluid,
+  String fluid,
   Json? bed,
   WaterBank bank,
   List? decorators,
@@ -24,7 +24,6 @@ double _midpoint(dynamic range, double fallback) {
 class WaterSketch {
   final Json hydro;
   final List<Json> tiers;
-  final Map<String, Json?> profiles;
   final Json ponds, seeded, natural;
   final banks = <Json, WaterBank>{};
   WaterSketch(this.hydro)
@@ -35,11 +34,6 @@ class WaterSketch {
             1500,
           ).compareTo(numberOr(b['minCatchment'], 1500)),
         ),
-      profiles = {
-        for (final row in waterRows(hydro, 'fluids'))
-          if (row['name'] is String)
-            row['name'] as String: objectOrEmpty(row['palette']),
-      },
       ponds = objectOrEmpty(hydro['ponds']),
       seeded = objectOrEmpty(objectOrEmpty(hydro['ponds'])['seeded']),
       natural = objectOrEmpty(objectOrEmpty(hydro['ponds'])['natural']);
@@ -59,7 +53,7 @@ class WaterSketch {
       feature: feature,
       depth: depth.round().clamp(1, 128),
       inset: inset.round().clamp(0, 64),
-      fluid: profiles[fluid],
+      fluid: fluid is String ? fluid : 'water',
       bed: bed is Json ? bed : null,
       decorators: plants is List && plants.isNotEmpty ? plants : null,
       bank: banks.putIfAbsent(
@@ -136,6 +130,90 @@ class WaterSketch {
       3,
       math.min(depth, _midpoint(seeded['depth'], 5.5)) * (1 - value / cutoff),
       inset,
+    );
+  }
+}
+
+/// Keep the feature and its measurements intact when the material changes.
+/// Iris seals all eight contacts and spreads at most one more block. Sketch
+/// spread uses a stable world-coordinate sample, independent of camera order.
+void sealWaterEdges(
+  List<WaterColumn?> courses,
+  Int32List water,
+  Int32List ground,
+  Json hydro,
+  int seed,
+  num left,
+  num top, {
+  double scale = 1,
+}) {
+  final seams = <String, String>{
+    for (final row in waterRows(hydro, 'fluids'))
+      if (row['seam'] is String && row['seam'].isNotEmpty)
+        '${row["name"] ?? "water"}': row['seam'],
+  };
+  if (seams.isEmpty) return;
+  final width = math.sqrt(courses.length).round();
+  final contact = Uint8List(courses.length);
+  final radius = (1 / scale).round().clamp(1, width);
+  bool touches(int i, String fluid, String seam, bool spread) {
+    final x = i % width, z = i ~/ width;
+    for (
+      int dz = -math.min(z, radius);
+      dz <= math.min(width - 1 - z, radius);
+      dz++
+    ) {
+      for (
+        int dx = -math.min(x, radius);
+        dx <= math.min(width - 1 - x, radius);
+        dx++
+      ) {
+        final j = i + dz * width + dx;
+        final other = courses[j]?.fluid;
+        if (spread) {
+          if (contact[j] == 1 && other == fluid) return true;
+        } else if (other == null
+            ? water[j] > ground[j]
+            : other != fluid && other != seam) {
+          return true;
+        }
+      }
+    }
+    return false;
+  }
+
+  for (int i = 0; i < courses.length; i++) {
+    final name = courses[i]?.fluid;
+    final seam = seams[name];
+    if (seam != null && touches(i, name!, seam, false)) contact[i] = 1;
+  }
+  for (int i = 0; i < courses.length; i++) {
+    final c = courses[i];
+    if (c == null) continue;
+    final seam = seams[c.fluid];
+    if (seam == null) continue;
+    if (contact[i] == 0) {
+      final hash =
+          seed ^
+          ((left + (i % width) * scale).floor() * 73856093) ^
+          ((top + (i ~/ width) * scale).floor() * 19349663);
+      if ((hash & 0xffff) >= .6 * 65536 || !touches(i, c.fluid, seam, true)) {
+        continue;
+      }
+      contact[i] = 2;
+    }
+  }
+  for (int i = 0; i < courses.length; i++) {
+    if (contact[i] == 0) continue;
+    final c = courses[i]!;
+    courses[i] = (
+      feature: c.feature,
+      depth: c.depth,
+      inset: c.inset,
+      fluid: seams[c.fluid]!,
+      bed: c.bed,
+      bank: c.bank,
+      decorators: null,
     );
   }
 }

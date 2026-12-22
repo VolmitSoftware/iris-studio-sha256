@@ -79,6 +79,8 @@ class Link {
 typedef SettingLocation = ({String file, List<dynamic> trail});
 
 class ResourceFacts {
+  Json? waterPolicy;
+  Set<String>? fillingFluids;
   final locations = <String, SettingLocation>{};
   final links = <Link>[];
   final issues = <String>[];
@@ -238,9 +240,20 @@ class PackInspector {
           populationErrors(type, doc).map((s) => '$path   /   $s'),
         );
       }
+      if (doc is Json && const {'dimensions', 'regions', 'biomes'}.contains(type)) {
+        if (doc['hydrologyPolicy'] case final Json policy) {
+          facts.waterPolicy = policy;
+        }
+      }
       if (doc is Json && type == 'dimensions') {
         final hydro = objectOrEmpty(doc['hydrology']);
+        if (doc.containsKey('hydrology') && doc['hydrology'] is! Json) {
+          final issue = '$path  /  hydrology must be an object.';
+          facts.issues.add(issue);
+          facts.locations[issue] = (file: path, trail: ['hydrology']);
+        }
         if (hydro['enabled'] == true) {
+          facts.fillingFluids = activeFluids(hydro);
           for (final issue in waterProblems(hydro, objectOrEmpty(doc['hydrologyPolicy']))) {
             final detail = '$path  /  ${issue.trail.join(" › ")}   ${issue.message}';
             facts.issues.add(detail);
@@ -281,6 +294,9 @@ class ResourceIndex {
   final locations = <String, SettingLocation>{};
   late final exportErrors = {...pack.health.configurationErrors, ...errors};
   final reachable = <String>{};
+  final _waterOwners = <String, Set<String>>{};
+  final _waterMaps = <String, Set<(String, String)>>{};
+  final _dimensionFluids = <String, Set<String>>{};
   final unrecognized = <String, Set<String>>{};
   final List<String> files;
   late final Map<String, List<String>> children = _tree();
@@ -313,6 +329,7 @@ class ResourceIndex {
 
   ResourceIndex(this.pack, PackInspector inspector)
     : files = pack.files.keys.toList()..sort() {
+    final policies = <String, Json>{};
     for (final path in files) {
       final type = Schemas.forPath(path);
       if (!path.contains('/') ||
@@ -325,6 +342,8 @@ class ResourceIndex {
         continue;
       }
       final facts = inspector.inspect(path, pack.files[path]!);
+      if (facts.waterPolicy case final policy?) policies[path] = policy;
+      if (facts.fillingFluids case final names?) _dimensionFluids[path] = names;
       errors.addAll(facts.issues);
       notes.addAll(facts.observations);
       compatibility.addAll(facts.compatibility);
@@ -364,12 +383,108 @@ class ResourceIndex {
     }
 
     _imageBindings();
+    _checkWaterPolicies(policies);
     for (final path in byType['dimensions'] ?? const <String>[]) {
       visit(path);
     }
     for (final path in usedBy.keys.where((p) => !pack.files.containsKey(p))) {
       if (usedBy[path]!.every((e) => !reachable.contains(e.from))) {
         notes.add('Unused resources refer to $path');
+      }
+    }
+  }
+
+  /// Only offer fluid names that work in every enabled dimension using
+  /// this policy. A disconnected draft can still use its primary dimension.
+  Set<String>? sharedFluids(String path) {
+    final owners = _waterOwners[path];
+    if (owners == null) return null;
+    final allowed = {..._dimensionFluids[owners.first]!};
+    for (final dimension in owners.skip(1)) {
+      allowed.retainAll(_dimensionFluids[dimension]!);
+    }
+    return allowed;
+  }
+
+  // Reachability and available profiles change when a different file is
+  // edited. Keep those decisions out of the per-document fact cache.
+  void _checkWaterPolicies(Map<String, Json> policies) {
+    for (final dimension in _dimensionFluids.keys) {
+      final doc = pack.read(dimension);
+      // A positive width and a biome list can come from different levels.
+      // Only follow an inherited list when a surface biome can place it.
+      final pending = <(String, bool, String?)>[(dimension, false, null)];
+      final seen = <(String, bool, String?)>{};
+      final maps = _waterMaps[dimension] ?? const <(String, String)>{};
+      final base = policies[dimension];
+      for (final (source, type) in maps) {
+        for (final link in uses[source] ?? const <Link>[]) {
+          if (link.type == type) {
+            pending.add((
+              link.to,
+              numberOr(base?['shoreBiomeWidth'], 0) > 0,
+              base?['shoreBiomes'] is List ? dimension : null,
+            ));
+          }
+        }
+      }
+      while (pending.isNotEmpty) {
+        final state = pending.removeLast();
+        final (path, inheritedWidth, inheritedList) = state;
+        if (!seen.add(state) || !pack.files.containsKey(path)) continue;
+        final biome = path.startsWith('biomes/');
+        if (biome || path.startsWith('regions/')) {
+          _waterOwners.putIfAbsent(path, () => {}).add(dimension);
+        }
+        final policy = policies[path];
+        final width = policy?['shoreBiomeWidth'];
+        final wide = width is num ? width > 0 : inheritedWidth;
+        final source = policy?['shoreBiomes'] is List ? path : inheritedList;
+        if (biome && wide && source != null) {
+          for (final link in uses[source] ?? const <Link>[]) {
+            if (link.type == 'biomes' && link.trail.first == 'hydrologyPolicy') {
+              pending.add((link.to, false, null));
+            }
+          }
+        }
+        for (final link in uses[path] ?? const <Link>[]) {
+          final key = link.trail.first;
+          final follows = switch (link.type) {
+            'regions' => key == 'regions' || key == 'focusRegion',
+            'caves' => true,
+            'biomes' => path.startsWith('caves/') || const {
+              'focus', 'landBiomes', 'seaBiomes', 'shoreBiomes', 'caveBiomes',
+              'children', 'floatingChildBiomes', 'carvingBiome', 'carving',
+              'subterrainFeatures', 'caves',
+            }.contains(key),
+            _ => false,
+          };
+          if (!follows) continue;
+          if (path == dimension && (key == 'carving' || key == 'subterrainFeatures') &&
+              link.trail.length > 1 && link.trail[1] is int &&
+              objectOrEmpty(doc[key][link.trail[1]])['enabled'] == false) {
+            continue;
+          }
+          final surface = link.type == 'regions' || const {
+            'focus', 'landBiomes', 'seaBiomes', 'children',
+          }.contains(key);
+          pending.add((link.to, surface && wide, surface ? source : null));
+        }
+      }
+    }
+    for (final entry in policies.entries) {
+      final path = entry.key;
+      final fluids = sharedFluids(path);
+      if (fluids == null) continue;
+      for (final issue in waterPolicyProblems(entry.value, fluids)) {
+        final missing = issue.trail.last == 'fluid'
+            ? _waterOwners[path]!.where((owner) =>
+                !_dimensionFluids[owner]!.contains(entry.value['fluid'])).map(loadKey)
+            : const <String>[];
+        final context = missing.isEmpty ? '' : ' Check ${missing.join(", ")}.';
+        final detail = '$path  /  ${issue.trail.join(" › ")}   ${issue.message}$context';
+        errors.add(detail);
+        locations[detail] = (file: path, trail: issue.trail);
       }
     }
   }
@@ -389,6 +504,9 @@ class ResourceIndex {
           };
           if (type == null) continue;
           final source = 'image-maps/${item['map']}.json';
+          if (type != 'blocks' && _dimensionFluids.containsKey(path)) {
+            _waterMaps.putIfAbsent(path, () => {}).add((source, type));
+          }
           if (!pack.files.containsKey(source) || !linked.add('$source $type')) {
             continue;
           }

@@ -24,7 +24,60 @@ typedef TerrainGrid = ({
   Int32List heights,
   Int32List water,
   List<WaterColumn?> courses,
+  WaterMaterials? waterMaterials,
 });
+
+// Weighted palettes must make the same choice at a block on the map and
+// in 3D, independent of how many decorators or layers were sampled first.
+WaterMaterials _waterMaterials(
+  Pack pack,
+  Json hydro,
+  List<WaterColumn?> courses,
+  int width,
+  double left,
+  double top,
+  double scale,
+  int seed,
+) {
+  final palette = <String, int>{};
+  int encode(String key) => palette.putIfAbsent(key, () => palette.length + 1);
+  final profiles = <String, List<(int, int)>>{};
+  for (final profile in waterRows(hydro, 'fluids')) {
+    final rows = resolveMaterial(pack, profile['palette'])?['palette'];
+    if (rows is! List) continue;
+    final choices = <(int, int)>[];
+    var total = 0;
+    for (final item in rows) {
+      final block = resolveMaterial(pack, item);
+      if (block == null || block['block'] is! String) continue;
+      final key = resolveBlock(pack, blockWithState(block)).key;
+      total += weightOf(block);
+      choices.add((total, encode(key)));
+    }
+    if (choices.isNotEmpty) profiles['${profile["name"] ?? "water"}'] = choices;
+  }
+  final ids = ByteData(courses.length * 2);
+  for (int i = 0; i < courses.length; i++) {
+    final c = courses[i];
+    if (c == null) continue;
+    final choices = profiles[c.fluid];
+    int id;
+    if (choices == null) {
+      id = encode('minecraft:water');
+    } else if (choices.length == 1) {
+      id = choices.first.$2;
+    } else {
+      final hash =
+          seed ^
+          ((left + (i % width) * scale).floor() * 73856093) ^
+          ((top + (i ~/ width) * scale).floor() * 19349663);
+      final roll = (hash & 0x7fffffff) % choices.last.$1;
+      id = choices.firstWhere((e) => roll < e.$1).$2;
+    }
+    ids.setUint16(i * 2, id);
+  }
+  return WaterMaterials(ids, palette.keys.toList(growable: false));
+}
 
 Future<TerrainGrid> sampleTerrainGrid(
   Pack pack,
@@ -34,6 +87,7 @@ Future<TerrainGrid> sampleTerrainGrid(
   Json dimension,
   bool Function() active, {
   NoiseAtlas? noise,
+  bool includeMaterials = false,
   void Function(int index, Json palette, int depth)? paintBank,
   void Function(int index, List decorators)? shorePlants,
 }) async {
@@ -219,7 +273,30 @@ Future<TerrainGrid> sampleTerrainGrid(
     heights[i] = math.min(base, level - course.depth).clamp(0, top);
   }
   if (hasBasins) await levelBasins(courses, water, heights, active);
+  WaterMaterials? waterMaterials;
   if (inland && courses.any((c) => c != null)) {
+    if (request.scale <= 1 && (request.layer == 'RIVER' || includeMaterials)) {
+      sealWaterEdges(
+        courses,
+        water,
+        heights,
+        hydrology,
+        seed,
+        x0,
+        z0,
+        scale: request.scale,
+      );
+      waterMaterials = _waterMaterials(
+        pack,
+        hydrology,
+        courses,
+        width,
+        x0,
+        z0,
+        request.scale,
+        seed,
+      );
+    }
     final policies = {
       for (final entry in cache.entries)
         if (entry.value['hydrologyPolicy'] case final Json policy)
@@ -288,6 +365,7 @@ Future<TerrainGrid> sampleTerrainGrid(
     heights: heights,
     water: water,
     courses: courses,
+    waterMaterials: waterMaterials,
   );
 }
 
@@ -423,6 +501,7 @@ Future<WorldMap> estimateTerrainMap(
     labels,
     subjects,
     heights: levels,
+    waterMaterials: grid.waterMaterials,
     exact: false,
   );
 }

@@ -51,6 +51,7 @@ public final class StudioPreview {
     private MapTile cached;
     private MapTileRenderer.TileRender pendingWater;
     private String measurements;
+    private java.util.List<String> surfaceMaterials;
     private boolean complete;
     private long waterRevision;
     private static String value(String token) {
@@ -236,6 +237,46 @@ public final class StudioPreview {
         Files.writeString(Path.of("starts.json"), JSON.toJson(starts));
     }
 
+    // Resolve an entire chunk at a time so Iris can reuse its effective
+    // water columns, including the configured seam at a fluid boundary.
+    // Preview scope prevents a pointer inspection from starting generation.
+    private java.util.List<String> surfaceMaterials(int size, double left, double top, double step) throws Exception {
+        var complex = engine.getComplex();
+        var runtime = complex.getHydrologyRuntime();
+        if (!runtime.enabled()) return java.util.List.of();
+        var indices = java.nio.ByteBuffer.allocate(size * size * 2);
+        var palette = new LinkedHashMap<String, Integer>();
+        try (var ignored = runtime.preview()) {
+            for (int cz = (int) Math.floor(top) >> 4; cz <= ((int) Math.floor(top + (size - 1) * step) >> 4); cz++) {
+                for (int cx = (int) Math.floor(left) >> 4; cx <= ((int) Math.floor(left + (size - 1) * step) >> 4); cx++) {
+                    var raster = runtime.rasterSnapshot(cx, cz);
+                    if (raster.provisional() || raster.empty()) continue;
+                    for (int dz = 0; dz < 16; dz++) {
+                        int z = (cz << 4) + dz;
+                        int j0 = Math.max(0, (int) Math.ceil((z - top) / step));
+                        int j1 = Math.min(size, (int) Math.ceil((z + 1 - top) / step));
+                        if (j0 >= j1) continue;
+                        for (int dx = 0; dx < 16; dx++) {
+                            if (!raster.role(dx, dz).wet() || raster.fluid(dx, dz) == null) continue;
+                            int x = (cx << 4) + dx;
+                            int i0 = Math.max(0, (int) Math.ceil((x - left) / step));
+                            int i1 = Math.min(size, (int) Math.ceil((x + 1 - left) / step));
+                            if (i0 >= i1) continue;
+                            String key = complex.resolveWaterFluid(x, z).key();
+                            int id = palette.computeIfAbsent(key, k -> palette.size() + 1);
+                            if (id > 65535) throw new IllegalStateException("Water material palette overflow");
+                            for (int j = j0; j < j1; j++) {
+                                for (int i = i0; i < i1; i++) indices.putShort((j * size + i) * 2, (short) id);
+                            }
+                        }
+                    }
+                }
+            }
+        }
+        if (!palette.isEmpty()) Files.write(Path.of("water.bin"), indices.array());
+        return java.util.List.copyOf(palette.keySet());
+    }
+
     private void map(int x, int z, String[] args) throws Exception {
         TileType type = TileType.valueOf(args[3]);
         double step = Double.parseDouble(args[4]);
@@ -281,6 +322,7 @@ public final class StudioPreview {
             waterRevision = renderer.previewRevision() + renderer.riverRevision();
             last = query;
             measurements = null;
+            surfaceMaterials = null;
         }
         MapTile tile = cached;
         double width = size * step * (args.length > 12 ? Double.parseDouble(args[12]) : 1);
@@ -292,10 +334,17 @@ public final class StudioPreview {
             measurements = area;
         }
         progress("Drawing " + type.name().toLowerCase().replace('_', ' '));
-        Files.writeString(Path.of("coverage.json"), JSON.toJson(Map.of("complete", complete)));
         // The Rivers layer reports water types, including dry cells, independently
         // of shading and borders. Use the renderer's own unshaded palette.
         BufferedImage plain = type == TileType.RIVER ? tile.image(MapStyle.PLAIN) : null;
+        // Keep feature IDs independent of the material under the pointer.
+        // A cached highlight reuses both the plain tile and its material file.
+        if (surfaceMaterials == null) {
+            surfaceMaterials = plain != null && complete && step > 0 && step <= 1
+                    ? surfaceMaterials(size, x - size * step / 2, z - size * step / 2, step) : java.util.List.of();
+        }
+        Files.writeString(Path.of("coverage.json"), JSON.toJson(Map.of(
+                "complete", complete, "materials", surfaceMaterials)));
         BufferedImage image = tile.image(style);
         var poolPixels = plain == null ? null : pools.project(x, z, size, step);
         if (plain != null && (highlight != null || !poolPixels.isEmpty())) {

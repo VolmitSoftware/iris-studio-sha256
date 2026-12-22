@@ -117,38 +117,6 @@ List<WaterProblem> waterProblems(Json hydro, [Json? policy]) {
     }
   }
 
-  void decorators(Json group, List<dynamic> trail) {
-    final rows = group['decorators'];
-    if (rows is! List) return;
-    for (final (i, row) in rows.indexed) {
-      if (row is! Json) continue;
-      final path = [...trail, 'decorators', i];
-      if (!const {
-        'SEA_FLOOR',
-        'SEA_SURFACE',
-        'SHORE_LINE',
-      }.contains(row['partOf'])) {
-        report([
-          ...path,
-          'partOf',
-        ], 'Place water plants on the bed, surface or shore.');
-      }
-      if (row['palette'] == null ||
-          row['palette'] is List && row['palette'].isEmpty) {
-        report([
-          ...path,
-          'palette',
-        ], 'Choose at least one block for the water plant.');
-      }
-      if (row['forceBlock'] != null) {
-        report([
-          ...path,
-          'forceBlock',
-        ], 'Remove forceBlock to keep the ground that holds the water.');
-      }
-    }
-  }
-
   if (tiers.isEmpty) report(['tiers'], 'Add at least one channel tier.');
   final limits = <num>{};
   final sorted = tiers.indexed.toList()
@@ -194,7 +162,7 @@ List<WaterProblem> waterProblems(Json hydro, [Json? policy]) {
       report([...path, 'halfWidth'], 'Check the half-width range for $name.');
     }
     fluid([...path, 'fluid'], name, t['fluid'] ?? 'water');
-    decorators(t, path);
+    _decoratorProblems(t, path, report);
   }
   final ponds = objectOrEmpty(hydro['ponds']),
       underground = objectOrEmpty(hydro['underground']);
@@ -219,9 +187,61 @@ List<WaterProblem> waterProblems(Json hydro, [Json? policy]) {
       ], '$name minimum area exceeds the maximum.');
     }
   }
-  decorators(ponds, ['ponds']);
+  _decoratorProblems(ponds, ['ponds'], report);
   fluid(['ponds', 'fluid'], 'Ponds', ponds['fluid'] ?? 'water');
   fluid([...poolPath, 'fluid'], 'Cave pools', pools['fluid'] ?? 'water');
+  // These pairs are validated on import by Iris, including disabled
+  // subfeatures when the dimension's hydrology is enabled.
+  for (final setting in const [
+    'ponds.freeboard',
+    'ponds.seeded.radius',
+    'ponds.seeded.depth',
+    'ponds.seeded.channelSpacing',
+    'underground.seaInlets.length',
+    'underground.seaInlets.mouthHalfWidth',
+    'underground.seaInlets.headHalfWidth',
+    'underground.seaInlets.depth',
+    'underground.grottos.radius',
+    'underground.grottos.headroom',
+    'underground.grottos.mouthWidth',
+    'underground.grottos.length',
+    'underground.cavePools.freeboard',
+  ]) {
+    final path = setting.split('.');
+    dynamic pair = hydro;
+    for (final field in path) {
+      pair = objectOrEmpty(pair)[field];
+    }
+    if (pair == null) continue;
+    final whole =
+        !const {
+          'mouthHalfWidth',
+          'headHalfWidth',
+          'mouthWidth',
+        }.contains(path.last) &&
+        setting != 'underground.grottos.radius';
+    final allowZero = path.last == 'freeboard';
+    if (pair is! List ||
+        pair.length != 2 ||
+        !pair.every(
+          (v) =>
+              v is num &&
+              v.isFinite &&
+              (!whole || v == v.truncate()) &&
+              (allowZero ? v >= 0 : v > 0),
+        ) ||
+        pair.first > pair.last) {
+      final kind = whole ? 'whole numbers' : 'numbers';
+      report(
+        path,
+        'Choose two ${allowZero ? "nonnegative" : "positive"} $kind, minimum first.',
+      );
+    }
+  }
+  final density = hydro['density'] ?? 1;
+  if (density is! num || !density.isFinite || density < 0 || density > 1) {
+    report(['density'], 'Set water density between 0 and 1.');
+  }
   final deep = pools['deepFluid'];
   if (deep is String && deep.trim().isNotEmpty) {
     fluid([...poolPath, 'deepFluid'], 'Deep pools', deep);
@@ -243,20 +263,71 @@ List<WaterProblem> waterProblems(Json hydro, [Json? policy]) {
       pools.containsKey('freeboard') ? 'freeboard' : 'maxDepth',
     ], 'Cave pool freeboard must stay below maximum depth.');
   }
-  if (policy != null) {
-    final w = objectOrEmpty(policy['wetness']);
-    if (numberOr(w['min'], 0) > numberOr(w['max'], 1)) {
-      issues.add((
-        trail: ['hydrologyPolicy', 'wetness', 'min'],
-        message: 'Minimum wetness exceeds maximum wetness.',
-      ));
-    }
-    if (policy['fluid'] != null && !names.contains(policy['fluid'])) {
-      issues.add((
-        trail: ['hydrologyPolicy', 'fluid'],
-        message: 'Area policy needs a fluid profile for ${policy["fluid"]}.',
-      ));
+  if (policy != null) issues.addAll(waterPolicyProblems(policy, names));
+  return issues;
+}
+
+/// A policy names fluid profiles provided by the dimension it runs in.
+/// A shared biome can be valid in one dimension and broken in another.
+List<WaterProblem> waterPolicyProblems(Json policy, Set<String> names) {
+  final issues = <WaterProblem>[];
+  void report(List<dynamic> path, String message) =>
+      issues.add((trail: ['hydrologyPolicy', ...path], message: message));
+  for (final key in ['rainfall', 'pondDensity']) {
+    final n = policy[key];
+    if (n != null && (n is! num || !n.isFinite || n < 0 || n > 16)) {
+      report([key], 'Set $key between 0 and 16.');
     }
   }
+  final wet = objectOrEmpty(policy['wetness']);
+  final min = wet['min'] ?? 0, max = wet['max'] ?? 1;
+  if (min is! num || !min.isFinite || min < 0 || min > 1) {
+    report(['wetness', 'min'], 'Set minimum wetness between 0 and 1.');
+  } else if (max is! num || !max.isFinite || max < 0 || max > 1) {
+    report(['wetness', 'max'], 'Set maximum wetness between 0 and 1.');
+  } else if (min > max) {
+    report(['wetness', 'min'], 'Minimum wetness exceeds maximum wetness.');
+  }
+  final fluid = policy['fluid'];
+  if (fluid != null && !names.contains(fluid)) {
+    report(['fluid'], 'Area policy needs a fluid profile for $fluid.');
+  }
+  _decoratorProblems(policy, const [], report);
   return issues;
+}
+
+void _decoratorProblems(
+  Json group,
+  List<dynamic> trail,
+  void Function(List<dynamic>, String) report,
+) {
+  final rows = group['decorators'];
+  if (rows is! List) return;
+  for (final (i, row) in rows.indexed) {
+    if (row is! Json) continue;
+    final path = [...trail, 'decorators', i];
+    if (!const {
+      'SEA_FLOOR',
+      'SEA_SURFACE',
+      'SHORE_LINE',
+    }.contains(row['partOf'])) {
+      report([
+        ...path,
+        'partOf',
+      ], 'Place water plants on the bed, surface or shore.');
+    }
+    if (row['palette'] == null ||
+        row['palette'] is List && row['palette'].isEmpty) {
+      report([
+        ...path,
+        'palette',
+      ], 'Choose at least one block for the water plant.');
+    }
+    if (row['forceBlock'] != null) {
+      report([
+        ...path,
+        'forceBlock',
+      ], 'Remove forceBlock to keep the ground that holds the water.');
+    }
+  }
 }

@@ -139,12 +139,24 @@ class MapBounds {
   int get samples => (x1-x0)*(z1-z0);
 }
 
+/// One-based palette indices. Zero denotes a pixel with no surface sample.
+class WaterMaterials {
+  final ByteData indices;
+  final List<String> palette;
+  WaterMaterials(this.indices, this.palette);
+  String? operator [](int i) {
+    final id = indices.getUint16(i * 2);
+    return id == 0 ? null : palette[id - 1];
+  }
+}
+
 class MapStats {
   final MapBounds box;
   final List<Share> shares;
   final Map<int,int> levels;
   final double mean;
-  const MapStats(this.box,this.shares,this.levels,this.mean);
+  final Map<String, int> materials;
+  const MapStats(this.box,this.shares,this.levels,this.mean,this.materials);
 }
 
 typedef StartChunk = ({int x, int z});
@@ -178,6 +190,15 @@ class WorldMap {
   final List<PickSection> picks;
   final List<StartChunk> starts;
   final Int16List? heights;
+  final WaterMaterials? waterMaterials;
+  String describe(int x, int z) {
+    final cell = at(x, z);
+    if (cell == null) return '';
+    final block = waterMaterials?[z * request.size + x]
+        ?.split('[').first.replaceFirst('minecraft:', '');
+    return block == null ? cell.name : '${cell.name} · $block';
+  }
+
   late final visible = measure();
   List<Share> get shares => visible.shares;
 
@@ -203,11 +224,17 @@ class WorldMap {
     }
     final counts=<int,int>{}, levels=<int,int>{};
     final ys=heights;
+    final materials = <String, int>{};
+    final water = waterMaterials;
     int sum=0;
     for(int z=box.z0;z<box.z1;z++) {
       for(int i=z*n+box.x0;i<z*n+box.x1;i++) {
         final id=labels.getInt16(i*2);
         counts[id]=(counts[id]??0)+1;
+        if (water != null && id >= 0) {
+          final key = water[i];
+          if (key != null) materials[key] = (materials[key] ?? 0) + 1;
+        }
         if(ys!=null) {
           final y=ys[i];
           sum+=y;
@@ -226,7 +253,7 @@ class WorldMap {
       for(final e in hits.entries)
         (subject:byPath[e.key]!,fraction:e.value/box.samples)
     ]..sort((a,b)=>b.fraction.compareTo(a.fraction));
-    return MapStats(box, rows, levels, sum/box.samples);
+    return MapStats(box, rows, levels, sum/box.samples, materials);
   }
   WorldMap(
     this.request,
@@ -238,6 +265,7 @@ class WorldMap {
     this.picks = const [],
     this.starts = const [],
     this.heights,
+    this.waterMaterials,
   });
 
   MapSubject? at(int x, int z) {

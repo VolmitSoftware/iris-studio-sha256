@@ -175,6 +175,16 @@ class Engine implements StandaloneNoiseWorker, MapWorker {
           heights[i] = raw.getInt16(i*2);
         }
       }
+      final coverage = jsonDecode(await File('$dir/coverage.json').readAsString());
+      WaterMaterials? materials;
+      final palette = coverage['materials'];
+      if (request.layer == 'RIVER' && palette is List && palette.isNotEmpty) {
+        final ids = await File('$dir/water.bin').readAsBytes();
+        if (ids.length != data.length) {
+          throw const FormatException('Incomplete water material grid');
+        }
+        materials = WaterMaterials(ByteData.sublistView(ids), palette.cast<String>());
+      }
       return WorldMap(
         request,
         bytes,
@@ -190,11 +200,8 @@ class Engine implements StandaloneNoiseWorker, MapWorker {
               label['name'] ?? label['key'],
             ),
         },
-        complete:
-            jsonDecode(
-              await File('$dir/coverage.json').readAsString(),
-            )['complete'] ==
-            true,
+        complete: coverage['complete'] == true,
+        waterMaterials: materials,
         picks: [for (final section in picks) PickSection.from(section)],
         starts: request.structure == null ? const [] :
             readStarts(request, jsonDecode(await File('$dir/starts.json').readAsString())),

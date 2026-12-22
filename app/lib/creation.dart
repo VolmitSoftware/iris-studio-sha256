@@ -8,7 +8,8 @@ import 'jigsaw_kits.dart';
 import 'materials.dart';
 import 'landscapes.dart';
 import 'noise.dart';
-import 'water_config.dart' show waterFluid, climates, climatePolicy;
+import 'water_config.dart';
+import 'water_presets.dart';
 part 'world_profiles.dart';
 
 enum Foundation {
@@ -65,6 +66,10 @@ class Creation {
       kit != null || model != null && jigsaw || landmarks.isNotEmpty;
   String caveTemplate = 'Pillar halls';
   String fluid = 'water';
+  final waterStyles = <String>{};
+  final biomePolicies = <String, String>{};
+  String channelFluid = 'water', pondFluid = 'water';
+  bool climateZones = true;
   bool? customCoast;
   bool get coast => customCoast ?? base.hasCoast;
   // Defaults follow the available water column. Keep explicit depths intact
@@ -91,6 +96,14 @@ class Creation {
     regions.remove(id);
     assignments.remove(id);
     regionClimates.remove(id);
+  }
+
+  void removeBiome(String id) {
+    biomes.remove(id);
+    biomePolicies.remove(id);
+    for (final choices in assignments.values) {
+      choices.remove(id);
+    }
   }
 
   double? landShare;
@@ -200,8 +213,20 @@ class Creation {
       'Use structure spacing between 9 and 4096 chunks.',
     if (scale > 512) 'Terrain scale must be at most 512.',
     if (footprint < 0 || footprint > 1) 'Use an island threshold from 0 to 1.',
-    if (waterDensity < 0 || waterDensity > 1)
+    if (rivers &&
+        (!waterDensity.isFinite || waterDensity < 0 || waterDensity > 1))
       'Use a water density from 0 to 1.',
+    if (rivers &&
+        waterStyles.any((style) => !waterTemplates.containsKey(style)))
+      'Choose an available water template.',
+    if (rivers &&
+        biomePolicies.values.any(
+          (policy) => !waterPolicies.containsKey(policy),
+        ))
+      'Choose an available biome water policy.',
+    if (rivers &&
+        !const {'water', 'lava'}.containsAll([channelFluid, pondFluid]))
+      'Choose water or lava for inland features.',
     if (!rainfall.isFinite || rainfall < 0 || rainfall > 16)
       'Use a rainfall multiplier from 0 to 16.',
     if (regionClimates.values.any((name) => !climates.containsKey(name)))
@@ -260,6 +285,11 @@ class Creation {
     seaLayers,
     shoreLayers,
     waterDensity,
+    climateZones,
+    channelFluid,
+    pondFluid,
+    waterStyles.join(','),
+    biomePolicies.toString(),
     rivers,
     caves,
     caveTemplate,
@@ -279,6 +309,41 @@ class Creation {
     skyTop,
     footprint,
   );
+
+  // Rebuild from the selected templates in catalog order, so removing one
+  // also removes its nested values without reverting independent choices.
+  Json _hydrology() {
+    final climate = <String, dynamic>{'enabled': climateZones};
+    final hydro = <String, dynamic>{
+      'enabled': true,
+      'density': waterDensity,
+      'climate': climate,
+      // Template habitats can locally request lava even in a water world.
+      if (habitats.isNotEmpty || channelFluid == 'lava' || pondFluid == 'lava')
+        'fluids': [
+          waterFluid('water', 'water'),
+          waterFluid('lava', 'lava', 'crust'),
+          waterFluid('crust', 'obsidian'),
+        ],
+    };
+    for (final style in waterTemplates.keys.where(waterStyles.contains)) {
+      applyWaterTemplate(hydro, style);
+    }
+    climate['enabled'] = climateZones;
+    if (channelFluid != 'water') {
+      final tiers = waterRows(hydro, 'tiers');
+      hydro['tiers'] = tiers;
+      for (final tier in tiers) {
+        tier['fluid'] = channelFluid;
+      }
+    }
+    if (pondFluid != 'water') {
+      hydro.putIfAbsent('ponds', () => <String, dynamic>{})['fluid'] =
+          pondFluid;
+    }
+    return hydro;
+  }
+
   Pack build() {
     if (errors.isNotEmpty) throw FormatException(errors.first);
     final files = <String, Uint8List>{};
@@ -331,19 +396,7 @@ class Creation {
       if (scale != 1) 'continentZoom': scale,
       if (rock != 'stone' || rockState.isNotEmpty)
         'rockPalette': palette(rock, rockState),
-      if (rivers)
-        'hydrology': {
-          'enabled': true,
-          'density': waterDensity,
-          'climate': {'enabled': true},
-          // Volcanic biomes route lava locally even in a water dimension.
-          if (habitats.isNotEmpty)
-            'fluids': [
-              waterFluid('water', 'water'),
-              waterFluid('lava', 'lava', 'crust'),
-              waterFluid('crust', 'obsidian'),
-            ],
-        },
+      if (rivers) 'hydrology': _hydrology(),
       if (caves) ...{
         'carvingEnabled': true,
         'caves': ['halls'],
@@ -393,6 +446,8 @@ class Creation {
       add('biomes/${entry.key}', {
         'name': primary ? (starter ? 'Starter Plains' : base.title) : entry.key,
         ...kind.biomeFeatures,
+        if (rivers && biomePolicies[entry.key] != null)
+          'hydrologyPolicy': waterPolicies[biomePolicies[entry.key]],
         'layers': kind.strata(
           primary ? surface : kind.surface,
           primary ? surfaceState : {},

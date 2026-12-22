@@ -52,13 +52,4 @@ config.write_text(json.dumps(data))
 PY
 fi
 flutter build macos --release --no-pub
-output=$(mktemp -d "$PWD/../build/package.XXXXXX")
-app="$output/Iris Studio.app"
-ditto build/macos/Build/Products/Release/iris_studio_desktop.app "$app"
-ditto "$engine" "$app/Contents/Resources/engine"
-install -m 755 ../build/iris-studio-mcp "$app/Contents/MacOS/iris-studio-mcp"
-codesign --force --sign - "$app/Contents/MacOS/iris-studio-mcp"
-codesign --force --sign - --entitlements macos/Runner/Release.entitlements "$app"
-codesign --verify --strict "$app"
-echo "$app" > ../build/app-path
-echo "$app"
+python3 ../tool/package_macos.py

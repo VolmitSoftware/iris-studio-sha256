@@ -33,7 +33,10 @@ output = build / "iris-studio-macos.dmg"
 with TemporaryDirectory(dir=build) as scratch:
     stage = Path(scratch) / "Iris Studio"
     stage.mkdir()
-    run(["ditto", app, stage / "Iris Studio.app"], check=True)
+    # The disk image needs a self-contained bundle. Use a copy-on-write
+    # clone on APFS so staging does not duplicate the Java runtime.
+    run(["/bin/cp", "-cRp", app, stage / "Iris Studio.app"], check=True)
+    run(["codesign", "--verify", "--strict", stage / "Iris Studio.app"], check=True)
     (stage / "Applications").symlink_to("/Applications", target_is_directory=True)
     image = Path(scratch) / output.name
     run(["hdiutil", "create", "-volname", "Iris Studio", "-srcfolder", stage,

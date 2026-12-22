@@ -16,24 +16,32 @@ flutter pub get --offline --enforce-lockfile
 ../tool/mcp.sh
 
 # Flutter 3.47.9's AOT compiler drops private window FFI structs still
-# referenced by the macOS snapshot. Preserve them in a build-only package
-# copy. Keep both the SDK and the normal dependency graph unchanged.
+# referenced by the macOS snapshot. Override just the affected file for
+# this build and link unchanged sources directly to the local SDK.
 if flutter --version | grep -q 'Flutter 3.47.9 '; then
-  cp .dart_tool/package_config.json ../build/normal.config
-  trap 'cp ../build/normal.config .dart_tool/package_config.json' EXIT
-  python3 - <<'PY'
+  overlay=$(mktemp -d "$PWD/../build/flutter.XXXXXX")
+  cp .dart_tool/package_config.json "$overlay/normal.config"
+  trap 'mv "$overlay/normal.config" .dart_tool/package_config.json && rm -rf "$overlay"' EXIT
+  python3 - "$overlay" <<'PY'
 from pathlib import Path
-from urllib.parse import urlparse
-import json, shutil, re
+from urllib.parse import unquote, urlparse
+import json, sys, re
 config = Path('.dart_tool/package_config.json')
 data = json.loads(config.read_text())
 item = next(i for i in data['packages'] if i['name']=='flutter')
-source = Path(urlparse(item['rootUri']).path)
-target = Path('../build/local_flutter').resolve()
-shutil.copytree(source/'lib',target/'lib',dirs_exist_ok=True)
-shutil.copyfile(source/'pubspec.yaml',target/'pubspec.yaml')
-p = target/'lib/src/widgets/_window_macos.dart'
-p.write_text(re.sub(r'(?m)^final class _\w+ extends Struct',r"@pragma('vm:entry-point')\n\g<0>",p.read_text()))
+source = Path(unquote(urlparse(item['rootUri']).path))
+target = Path(sys.argv[1]).resolve()
+(target/'pubspec.yaml').symlink_to(source/'pubspec.yaml')
+changed = Path('lib/src/widgets/_window_macos.dart')
+for parent in reversed(list(changed.parents)[:-1]):
+    (target/parent).mkdir()
+    for f in (source/parent).iterdir():
+        if f != source/changed and f not in (source/changed).parents:
+            (target/parent/f.name).symlink_to(f)
+text, count = re.subn(r'(?m)^final class _\w+ extends Struct',r"@pragma('vm:entry-point')\n\g<0>",(source/changed).read_text())
+if not count:
+    raise SystemExit('Expected macOS window structs in the Flutter SDK')
+(target/changed).write_text(text)
 item['rootUri'] = target.as_uri()
 config.write_text(json.dumps(data))
 PY

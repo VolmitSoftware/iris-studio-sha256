@@ -219,14 +219,18 @@ Future<void> sketchBanks(
   Int32List water,
   Int32List ground,
   Json hydro,
-  bool Function() active,
-  void Function(int index, Json palette, int depth) paint,
-  void Function(int index, List decorators) shorePlants,
-) async {
+  bool Function() active, {
+  required double scale,
+  void Function(int index, Json palette, int depth)? paint,
+  void Function(int index, List decorators)? shorePlants,
+}) async {
   final width = math.sqrt(courses.length).round();
   final near = Int32List(courses.length)..fillRange(0, courses.length, -1);
-  final distance = Uint16List(courses.length)
-    ..fillRange(0, courses.length, 64 * 64 + 1);
+  // Compare squared pixel distances during propagation, then convert to
+  // blocks once per bank. At close zoom 64 blocks can span the whole map.
+  final limitPixels = (64 / scale).ceil().clamp(1, width * 2);
+  final distance = Uint32List(courses.length)
+    ..fillRange(0, courses.length, limitPixels * limitPixels + 1);
   void relax(int i, int other, int x, int z) {
     if (distance[other] >= distance[i]) return;
     final source = near[other];
@@ -270,12 +274,13 @@ Future<void> sketchBanks(
     final source = courses[near[i]]!;
     final profile = source.bank;
     final band = profile.width;
-    final inside = distance[i] <= band * band;
-    if ((inside || distance[i] <= 4) && source.decorators != null) {
-      shorePlants(i, source.decorators!);
+    final blocks = math.sqrt(distance[i]) * scale;
+    final inside = blocks <= band;
+    if ((inside || blocks <= 2) && source.decorators != null) {
+      shorePlants?.call(i, source.decorators!);
     }
     if (inside) {
-      final u = math.sqrt(distance[i]) / band;
+      final u = blocks / band;
       final level = water[near[i]];
       final rise = math.max(0, ground[i] - level);
       final curve = bankCurve(profile.style, u);
@@ -283,10 +288,10 @@ Future<void> sketchBanks(
       final cut = (limit * curve + (rise - limit) * u * u).round();
       ground[i] = math.min(ground[i], level + cut);
     }
-    if (distance[i] <= 4) {
-      if (profile.shore case final shore?) paint(i, shore, profile.depth);
+    if (blocks <= 2) {
+      if (profile.shore case final shore?) paint?.call(i, shore, profile.depth);
     } else if (inside && profile.bank != null) {
-      paint(i, profile.bank!, 1);
+      paint?.call(i, profile.bank!, 1);
     }
   }
 }

@@ -21,13 +21,18 @@ WorldMap sketch(
   void Function(int index, int biome, double altitude, WaterColumn? water)?
   sample,
   void Function(int index, int region)? sampleRegion,
+  ({double x, double z})? sampleOrigin,
+  Map<String, Json>? sampleCache,
 }) {
   final n = r.size;
+  // A fractional zoom can put a sub-tile's corner between blocks.
+  final x0 = sampleOrigin?.x ?? r.x - n * r.scale / 2;
+  final z0 = sampleOrigin?.z ?? r.z - n * r.scale / 2;
   final ids = ByteData(n * n * 2);
   late final result = im.Image(width: n, height: n);
   final labels = <int, MapSubject>{};
-  final docs = <String, Json>{...overrides};
-  Json read(String path) => docs.putIfAbsent(path, () {
+  final docs = sampleCache ?? <String, Json>{};
+  Json read(String path) => overrides[path] ?? docs.putIfAbsent(path, () {
     if (!pack.files.containsKey(path)) return {};
     try {
       return pack.read(path);
@@ -226,8 +231,8 @@ WorldMap sketch(
   for (int j = 0; j < n; j++) {
     int left = -1;
     for (int i = 0; i < n; i++) {
-      final x = (r.x + (i - n / 2) * r.scale) / (340 * zoom);
-      final z = (r.z + (j - n / 2) * r.scale) / (340 * zoom);
+      final x = (x0 + i * r.scale) / (340 * zoom);
+      final z = (z0 + j * r.scale) / (340 * zoom);
       final (u, v, region, biome, detail, seaPool) = assignment(x, z, r.layer);
       ids.setInt16(2 * (j * n + i), biome);
       final (min, max) = heights[biome]!;

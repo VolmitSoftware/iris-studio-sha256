@@ -130,6 +130,14 @@ class PickSection {
 
 typedef Share = ({MapSubject subject, double fraction});
 
+/// Half-open tile coordinates. Count every pixel, including unlabeled dry
+/// cells, so percentages always use the selected area as the denominator.
+class MapBounds {
+  final int x0,z0,x1,z1;
+  const MapBounds(this.x0,this.z0,this.x1,this.z1);
+  int get samples => (x1-x0)*(z1-z0);
+}
+
 class WorldMap {
   final MapRequest request;
   final Uint8List image;
@@ -209,6 +217,11 @@ abstract interface class PreviewShare {
   bool get connected;
   DateTime get expires;
   void stop();
+}
+
+abstract interface class NoiseWorker {
+  Future<Float32List> noise(Pack pack, int seed, NoiseRequest grid, {Report? report});
+  void cancel();
 }
 
 abstract class StudioHost {

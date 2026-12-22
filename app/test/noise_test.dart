@@ -17,6 +17,145 @@ void main() {
             ..name = 'Field')
           .build();
   const path = 'generators/terrain.json';
+  test('branch moves reindex nested destinations and preserve snippets', () {
+    final graph = NoiseGraph(
+      pack
+          .write(path, {
+            'composite': [
+              {
+                'custom': 42,
+                'fracture': ['snippet/generator-layer/river'],
+              },
+              {
+                'fracture': [
+                  <String, dynamic>{'seed': 80},
+                ],
+              },
+            ],
+          })
+          .read(path),
+    );
+    for (final target in <List<int>>[
+      [],
+      [0],
+      [0, 0],
+      [1, 9],
+      [-1],
+    ]) {
+      expect(() => graph.connect([0], target), throwsFormatException);
+    }
+    expect(graph.canConnect([1], [0, 0]), isFalse);
+    expect(graph.canConnect([0, 0], [0]), isFalse);
+    final moved = graph.connect([0], [1, 0]);
+    expect(moved, [0, 0, 0]);
+    expect(graph.at(moved)['custom'], 42);
+    expect(graph.at([...moved, 0]), 'snippet/generator-layer/river');
+    expect(graph.connect([...moved, 0], []), [1]);
+    expect(graph.at(moved).containsKey('fracture'), isFalse);
+    expect(graph.at([1]), 'snippet/generator-layer/river');
+    expect(graph.canConnect([0], [0, 0]), isFalse);
+    expect(graph.connect(moved, [0]), [0, 1]);
+    expect(graph.at([0, 0]).containsKey('fracture'), isFalse);
+  });
+
+  test('fractures ignore disabled children and center on half opacity', () {
+    final source = pack
+        .write('expressions/ramp.json', {'expression': 'x'})
+        .write('expressions/constant.json', {'expression': '0.75'});
+    final sample = NoiseSketch(source, atlas, 42).sampler(
+      path,
+      override: {
+        'composite': [
+          {
+            'style': {'expression': 'ramp'},
+            'offsetX': 8,
+            'zoom': 2,
+            'fracture': [
+              {'enabled': false, 'offsetY': 63},
+              {
+                'style': {'expression': 'constant'},
+                'opacity': .4,
+              },
+            ],
+          },
+        ],
+      },
+    );
+    expect(sample(3, 9), closeTo((3 + .1) / 2 + 8, 1e-12));
+  });
+
+  test('negative lattice interpolation, cliff steps and cell controls', () {
+    final sketch = NoiseSketch(
+      pack.write('expressions/curve.json', {'expression': '(x*x+y*y)/100'}),
+      atlas,
+      -13,
+    );
+    double sample(Map<String, dynamic> settings) => sketch.sampler(
+      path,
+      override: {
+        'composite': [
+          {
+            'style': {'expression': 'curve'},
+          },
+        ],
+        ...settings,
+      },
+    )(-3, -3);
+    expect(sample({}), closeTo(.18, 1e-12));
+    expect(sample({'surfaceDetail': 0}), closeTo(.36, 1e-12));
+    expect(sample({'surfaceDetail': .5}), closeTo(.27, 1e-12));
+    expect(
+      sample({'cliffHeightMin': 17, 'cliffHeightMax': 17}),
+      closeTo(51 / 255, 1e-12),
+    );
+    expect(
+      sample({
+        'cellFractureShuffle': 0,
+        'cellPercentSize': 0,
+        'cellFractureHeight': .25,
+      }),
+      closeTo(.045, 1e-12),
+    );
+    final cells = sketch.sampler(
+      path,
+      override: {
+        'composite': [
+          {
+            'style': {'expression': 'curve', 'cellularFrequency': 1},
+          },
+        ],
+      },
+    );
+    expect(cells(0, 0), cells(.01, .01));
+    expect(cells(0, 0), isNot(cells(512, 512)));
+  });
+
+  test(
+    'selected statistics use only finite samples inside half-open bounds',
+    () {
+      final grid = NoiseGrid(
+        Float32List.fromList([75, -1, .5, 80, double.nan, 2, 33, 21, 34]),
+        3,
+      );
+      final stats = NoiseStats(grid, const MapBounds(1, 0, 3, 2));
+      expect(stats.invalid, 1);
+      expect(stats.count, 3);
+      expect(stats.clipped, 2);
+      expect(stats.mean, .5);
+      expect([stats.min, stats.max], [-1, 2]);
+      expect(stats.histogram.first, 1);
+      expect(stats.histogram.last, 1);
+      expect(stats.histogram.reduce((a, b) => a + b), 3);
+      expect(NoiseStats(grid, const MapBounds(1, 1, 2, 2)).mean, isNaN);
+      for (final box in const [
+        MapBounds(1, 0, 1, 2),
+        MapBounds(-1, 0, 1, 2),
+        MapBounds(0, 0, 4, 3),
+      ]) {
+        expect(() => NoiseStats(grid, box), throwsFormatException);
+      }
+    },
+  );
   test('the atlas contains every style and all templates are renderable', () {
     expect(atlas.names.toSet(), hasLength(186));
     for (final name in atlas.names) {

@@ -11,6 +11,8 @@ import 'image_map.dart';
 import 'pack.dart';
 import 'schema.dart';
 
+part 'noise_seed.dart';
+
 /// These tiles come from real Iris samples at a fixed seed. The draft uses
 /// offsets into them for a responsive sketch between native renders.
 class NoiseAtlas {
@@ -166,6 +168,39 @@ class NoiseGraph {
     return [...parent, entries.length - 1];
   }
 
+  /// A layer may feed the output directly or displace a different branch.
+  /// Paths are expressed in the tree before the move.
+  bool canConnect(List<int> node, List<int> parent) {
+    final owner = at(parent);
+    if (node.isEmpty || at(node) == null || owner is! Json) return false;
+    final field = parent.isEmpty ? root : 'fracture';
+    if (owner.containsKey(field) && owner[field] is! List) return false;
+    final common = math.min(node.length, parent.length);
+    for (int i = 0; i < common; i++) {
+      if (node[i] != parent[i]) return true;
+    }
+    return parent.length < node.length - 1;
+  }
+
+  List<int> connect(List<int> node, List<int> parent) {
+    if (!canConnect(node, parent)) {
+      throw const FormatException('Choose a different branch or the output.');
+    }
+    final old = node.sublist(0, node.length - 1);
+    final origin = _list(old);
+    final target = _list(parent);
+    final next = List<int>.of(parent);
+    if (next.length > old.length &&
+        old.indexed.every((e) => next[e.$1] == e.$2) &&
+        next[old.length] > node.last) {
+      next[old.length]--;
+    }
+    target.add(origin[node.last]);
+    origin.removeAt(node.last);
+    if (origin.isEmpty) at(old).remove(old.isEmpty ? root : 'fracture');
+    return [...next, target.length - 1];
+  }
+
   List<int> move(
     List<int> indices,
     int delta, {
@@ -201,6 +236,44 @@ class NoiseGraph {
     return source is Map
         ? '${source["expression"] ?? source["imageMap"] ?? source["style"] ?? "FLAT"}'
         : '${source ?? "IRIS"}';
+  }
+}
+
+typedef _AxisSample = double Function(double x, double z, bool second);
+
+/// Offline approximation of the jittered cell sites. Styles use the nearest
+/// Manhattan cell. Generator cracks use the two nearest natural distances.
+class _NoiseCells {
+  final int seed;
+  _NoiseCells(this.seed);
+  static final _offsets = List.generate(256, (i) => (
+    .45 * math.cos(i * 2 * math.pi / 256),
+    .45 * math.sin(i * 2 * math.pi / 256),
+  ));
+  int siteX = 0, siteZ = 0;
+  double sample(double x, double z, {bool cracks = false}) {
+    if (!x.isFinite || !z.isFinite) return double.nan;
+    final cx = x.round(), cz = z.round();
+    var first = double.infinity, second = double.infinity;
+    for (int i = -1; i <= 1; i++) {
+      for (int j = -1; j <= 1; j++) {
+        final u = cx + i, v = cz + j;
+        final key = ((u * 1619) ^ (v * 31337) ^ seed) & 0xffff;
+        final h = (key * key * 60493) & 0xffffffff;
+        final shift = _offsets[(h ^ (h >>> 13) ^ key) & 255];
+        final dx = u - x + shift.$1, dz = v - z + shift.$2;
+        final d = dx.abs() + dz.abs() + (cracks ? dx * dx + dz * dz : 0);
+        if (d < first) {
+          siteX = u;
+          siteZ = v;
+          second = first;
+          first = d;
+        } else if (d < second) {
+          second = d;
+        }
+      }
+    }
+    return (second - first) / 2;
   }
 }
 
@@ -243,19 +316,24 @@ class NoiseSketch {
     return Formula('${doc["expression"] ?? ""}', vars).parse();
   }
 
-  Sample _source(Json style, int seed, int depth) {
+  _AxisSample _source(Json style, BigInt roll, int depth) {
     if (depth > 18) {
       throw const FormatException(
         'Sample deep or recursive sources with Iris.',
       );
     }
+    if (style['seed'] case final int fixed) {
+      roll = _NoiseSeed.mix(BigInt.from(seed) ^ _NoiseSeed.mix(BigInt.from(fixed)));
+    }
+    final tile = roll.toSigned(31).toInt();
     final expr = style['expression'];
-    final Sample base;
+    final Sample base, other;
     if (expr is String) {
       if (!pack.files.containsKey('expressions/$expr.json')) {
         throw FormatException('Missing expression $expr.');
       }
       base = _formula(pack.read('expressions/$expr.json'));
+      other = _NoiseSeed.secondAxis(base, roll);
     } else if (style['imageMap'] != null) {
       final image = ImageField.load(pack, '${style['imageMap']}');
       if (image.categorical || image.bounds == 'ERROR') {
@@ -264,58 +342,90 @@ class NoiseSketch {
         );
       }
       base = image.sample;
+      other = _NoiseSeed.secondAxis(base, roll);
     } else {
-      base = atlas.source('${style["style"] ?? "FLAT"}', seed);
+      final name = '${style["style"] ?? "FLAT"}';
+      base = atlas.source(name, tile);
+      other = atlas.source(name, tile + 71);
     }
     final zoom = _zoom(style), power = number(style, 'exponent', 1);
     final warp = style['fracture'] == null ? null : _object(style['fracture']);
-    final sample = warp == null ? null : _source(warp, seed + 53, depth + 1);
+    final sample = warp == null ? null : _source(warp, roll + BigInt.from(2934), depth + 1);
     final multiplier = warp == null ? 0 : number(warp, 'multiplier', 1);
-    return (x, z) {
-      final offset = sample == null ? 0 : (sample(x, z) - .5) * multiplier;
-      final value = base((x + offset) / zoom, (z + offset) / zoom);
-      return power == 1
+    final frequency = number(style, 'cellularFrequency') * .01;
+    final cellScale = frequency / math.max(.00001, number(style, 'cellularZoom', 1));
+    final cells = frequency > 0 ? _NoiseCells(tile) : null;
+    double lastX = double.nan, lastZ = double.nan, dx = 0, dz = 0;
+    return (x, z, second) {
+      x /= zoom;
+      z /= zoom;
+      if (cells != null) {
+        if (cells.sample(x * cellScale, z * cellScale).isNaN) return double.nan;
+        x = cells.siteX.toDouble();
+        z = cells.siteZ.toDouble();
+      }
+      if (sample != null && (x != lastX || z != lastZ)) {
+        lastX = x;
+        lastZ = z;
+        dx = (sample(x, z, false) - .5) * multiplier;
+        dz = (sample(x, z, true) - .5) * multiplier;
+      }
+      final value = (second ? other : base)(x + dx, z + dz);
+      final result = power == 1
           ? value
           : value.sign * math.pow(value.abs(), power).toDouble();
+      return cells == null ? result : .5 * result + .5;
     };
   }
 
-  Sample _layer(Json layer, int salt, int depth) {
+  _AxisSample _layer(Json layer, BigInt salt, int depth) {
     if (depth > 18) {
       throw const FormatException('Sample deeply nested layers with Iris.');
     }
     final oy = number(layer, 'offsetY');
-    if (layer['enabled'] == false) return (_, _) => oy;
-    final s = salt + number(layer, 'seed').round();
+    if (layer['enabled'] == false) return (_, _, _) => oy;
+    final layerSeed = BigInt.from(number(layer, 'seed').round());
     final style = layer['style'] == null
         ? <String, dynamic>{'style': 'IRIS'}
         : _object(layer['style']);
-    final source = _source(style, s, depth);
+    final source = _source(style, salt + BigInt.from(33955677) - layerSeed, depth);
     final frequency = _zoom(layer);
     final ox = number(layer, 'offsetX'), oz = number(layer, 'offsetZ');
     final octaves = number(layer, 'octaves', 1).round().clamp(1, 16);
     final opacity = number(layer, 'opacity', 1),
         exponent = number(layer, 'exponent', 1);
-    final warps = <Sample>[
-      if (layer['fracture'] is List)
-        for (final w in layer['fracture']) _layer(_object(w), s, depth + 1),
-    ];
+    final warps = <(_AxisSample, double)>[];
+    if (layer['fracture'] case final List children) {
+      for (final (i, raw) in children.indexed) {
+        final child = _object(raw);
+        if (child['enabled'] == false) continue;
+        warps.add((_layer(child, salt + layerSeed + BigInt.from(33 + 819 * i), depth + 1),
+          number(child, 'opacity', 1) / 2));
+      }
+    }
     final negative = layer['negative'] == true,
         bezier = layer['bezier'] == true,
         parametric = layer['parametric'] == true,
         sin = layer['sinCentered'] == true;
-    return (x, z) {
-      x = x / frequency + ox;
-      z = z / frequency + oz;
-      for (final w in warps) {
-        final shift = (w(x, z) - .5) * 52;
-        x += shift;
-        z += shift;
+    // Both axes have the same child offsets. Reuse the displacement for
+    // the second read to keep nested fractures linear in the tree size.
+    double lastX = double.nan, lastZ = double.nan, dx = 0, dz = 0;
+    return (x, z, second) {
+      if (warps.isNotEmpty && (x != lastX || z != lastZ)) {
+        lastX = x;
+        lastZ = z;
+        dx = dz = 0;
+        for (final (warp, offset) in warps) {
+          dx += warp(x, z, false) - offset;
+          dz += warp(x, z, true) - offset;
+        }
       }
-      double y = source(x, z), total = 1;
+      x = (x + dx) / frequency + ox;
+      z = (z + dz) / frequency + oz;
+      double y = source(x, z, second), total = 1;
       for (int i = 1; i < octaves; i++) {
         final scale = 1 << i;
-        y += source(x * scale, z * scale) / scale;
+        y += source(x * scale, z * scale, second) / scale;
         total += 1 / scale;
       }
       y *= opacity / total;
@@ -330,11 +440,24 @@ class NoiseSketch {
   }
 
   Sample _generator(Json doc, List<int>? solo) {
-    final s = seed - 1337 + number(doc, 'seed', 1).round();
+    final generatorSeed = number(doc, 'seed', 1).round();
+    final low = number(doc, 'cliffHeightMin'), high = number(doc, 'cliffHeightMax');
+    final zoom = _zoom(doc),
+        ox = number(doc, 'offsetX'),
+        oz = number(doc, 'offsetZ');
+    final hc = (low * 10 + 10 + high * generatorSeed + ox + oz).truncate();
+    final s = _NoiseSeed.world(seed) + BigInt.from(generatorSeed + hc);
     if (solo != null && solo.isNotEmpty) {
-      return _layer(_object(NoiseGraph(doc).at(solo)), s, 0);
+      final graph = NoiseGraph(doc);
+      var salt = s;
+      for (var i = 1; i < solo.length; i++) {
+        final parent = _object(graph.at(solo.sublist(0, i)));
+        salt += BigInt.from(number(parent, 'seed').round() + 33 + 819 * solo[i]);
+      }
+      final selected = _layer(_object(graph.at(solo)), salt, 0);
+      return (x, z) => selected((x + ox) / zoom, (z + oz) / zoom, false);
     }
-    final parts = <Sample>[];
+    final parts = <_AxisSample>[];
     double weight = 0;
     if (doc['composite'] is List) {
       for (final item in doc['composite']) {
@@ -345,33 +468,74 @@ class NoiseSketch {
     }
     final mult = doc['multiplicitive'] == true;
     final power = number(doc, 'exponent', 1), gain = number(doc, 'opacity', 1);
-    final zoom = _zoom(doc),
-        ox = number(doc, 'offsetX'),
-        oz = number(doc, 'offsetZ');
-    final steps = number(doc, 'cliffHeightMax');
+    final cliff = high <= 0 || low == high ? null :
+        _layer(_object(doc['cliffHeightGenerator'] ?? <String,dynamic>{}), s + BigInt.from(259739 + hc), 0);
     if (parts.isEmpty || !mult && weight == 0) return (_, _) => 0;
-    return (x, z) {
-      x = (x + ox) / zoom;
-      z = (z + oz) / zoom;
+    final factor = number(doc, 'cellFractureHeight');
+    final scale = math.max(.00001, number(doc, 'cellFractureZoom', 1));
+    final shuffle = number(doc, 'cellFractureShuffle', 12);
+    final size = number(doc, 'cellPercentSize', .75);
+    final cells = factor != 0 ? _NoiseCells(generatorSeed + 46222) : null;
+    final warpX = cells != null && shuffle != 0 ? atlas.source('IRIS',generatorSeed + 313) : null;
+    final warpZ = cells != null && shuffle != 0 ? atlas.source('IRIS',generatorSeed + 384) : null;
+    double height(double rx, double rz) {
+      final x = (rx + ox) / zoom;
+      final z = (rz + oz) / zoom;
       double total = mult ? 1 : 0;
       for (final layer in parts) {
-        final value = layer(x, z);
+        final value = layer(x, z, false);
         total = mult ? total * value : total + value;
       }
       if (!mult) total /= weight;
       if (power != 1) {
         total = total.sign * math.pow(total.abs(), power).toDouble();
       }
-      if (steps > 0) total = (total * steps).floorToDouble() / steps;
-      return total * gain;
+      total *= gain;
+      if (high > 0) {
+        final step = low + (high - low) * (cliff?.call(x, z, false) ?? 0);
+        total = step == 0 ? 0 : (total * 255 / step + .5).floorToDouble() * step / 255;
+      }
+      if (cells != null) {
+        final u = rx / scale, v = rz / scale;
+        final distance = cells.sample(
+          (u * .73 + (warpX?.call(u, v) ?? 0) * shuffle) * .01,
+          (v * .73 + (warpZ?.call(u, v) ?? 0) * shuffle) * .01,
+          cracks: true,
+        );
+        if (distance > size) total *= factor;
+      }
+      return total;
+    }
+    final detail = number(doc, 'surfaceDetail', 1);
+    if (detail == 1) return height;
+    // Iris interpolates the four surrounding six-block lattice heights.
+    final cache = <(int,int),double>{};
+    double corner(int x, int z) {
+      if (cache.length >= 16384) cache.clear();
+      return cache.putIfAbsent((x,z), () => height(x.toDouble(),z.toDouble()));
+    }
+    return (x, z) {
+      final i = (x / 6).floor() * 6, j = (z / 6).floor() * 6;
+      final u = (x - i) / 6, v = (z - j) / 6;
+      final nw = corner(i,j);
+      if (u == 0 && v == 0) return nw;
+      final north = nw + (corner(i+6,j) - nw) * u;
+      final sw = corner(i,j+6);
+      final south = sw + (corner(i+6,j+6) - sw) * u;
+      final smooth = north + (south - north) * v;
+      return detail == 0 ? smooth : smooth + (height(x,z) - smooth) * detail;
     };
   }
 
-  NoiseGrid sample(NoiseRequest request, {List<int>? solo, Json? override}) {
-    final doc = override ?? pack.read(request.path);
-    final source = request.path.startsWith('expressions/')
+  Sample sampler(String path,{List<int>? solo,Json? override}) {
+    final doc=override ?? pack.read(path);
+    return path.startsWith('expressions/')
         ? _formula(doc)
         : _generator(doc, solo);
+  }
+
+  NoiseGrid sample(NoiseRequest request, {List<int>? solo, Json? override}) {
+    final source=sampler(request.path,solo:solo,override:override);
     final n = request.size;
     final samples = Float32List(n * n);
     for (int j = 0; j < n; j++) {
@@ -417,35 +581,34 @@ enum NoiseColours {
   );
 }
 
-class NoiseGrid {
-  final Float32List data;
-  final int size;
+class NoiseStats {
+  final MapBounds box;
   double min = double.infinity, max = double.negativeInfinity;
+  double _sum = 0;
   int invalid = 0, clipped = 0;
+  int get count => box.samples - invalid;
+  double get mean => count == 0 ? double.nan : _sum / count;
   final histogram = List<int>.filled(64, 0);
-  NoiseGrid(this.data, this.size) {
-    if (data.length != size * size || size < 1) {
-      throw const FormatException('Incomplete grid');
+
+  NoiseStats(NoiseGrid grid, this.box) {
+    if (box.x0 < 0 || box.z0 < 0 || box.x1 > grid.size || box.z1 > grid.size ||
+        box.x0 >= box.x1 || box.z0 >= box.z1) {
+      throw const FormatException('Invalid noise selection.');
     }
-    for (final v in data) {
-      if (!v.isFinite) {
-        invalid++;
-        continue;
+    for (var z = box.z0; z < box.z1; z++) {
+      for (var i = z * grid.size + box.x0; i < z * grid.size + box.x1; i++) {
+        final v = grid.data[i];
+        if (!v.isFinite) {
+          invalid++;
+          continue;
+        }
+        _sum += v;
+        if (v < 0 || v > 1) clipped++;
+        if (v < min) min = v;
+        if (v > max) max = v;
+        histogram[(v.clamp(0, 1) * 63).round()]++;
       }
-      if (v < 0 || v > 1) clipped++;
-      if (v < min) min = v;
-      if (v > max) max = v;
-      histogram[(v.clamp(0, 1) * 63).round()]++;
     }
-  }
-  double at(int x, int y) =>
-      data[y.clamp(0, size - 1) * size + x.clamp(0, size - 1)];
-  NoiseGrid fitted() {
-    if (min >= max) return this;
-    return NoiseGrid(
-      Float32List.fromList([for (final v in data) (v - min) / (max - min)]),
-      size,
-    );
   }
 
   Uint8List distribution(NoiseColours palette) {
@@ -461,6 +624,33 @@ class NoiseGrid {
       }
     }
     return im.encodePng(canvas, level: 1);
+  }
+
+}
+
+class NoiseGrid {
+  final Float32List data;
+  final int size;
+  late final stats = NoiseStats(this, MapBounds(0, 0, size, size));
+  int get invalid => stats.invalid;
+  int get clipped => stats.clipped;
+  double get min => stats.min;
+  double get max => stats.max;
+  List<int> get histogram => stats.histogram;
+  Uint8List distribution(NoiseColours palette) => stats.distribution(palette);
+  NoiseGrid(this.data, this.size) {
+    if (data.length != size * size || size < 1) {
+      throw const FormatException('Incomplete grid');
+    }
+  }
+  double at(int x, int y) =>
+      data[y.clamp(0, size - 1) * size + x.clamp(0, size - 1)];
+  NoiseGrid fitted() {
+    if (min >= max) return this;
+    return NoiseGrid(
+      Float32List.fromList([for (final v in data) (v - min) / (max - min)]),
+      size,
+    );
   }
 
   Uint8List image({

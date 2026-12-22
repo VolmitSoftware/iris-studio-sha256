@@ -25,6 +25,7 @@ typedef TerrainGrid = ({
   Int32List water,
   List<WaterColumn?> courses,
   WaterMaterials? waterMaterials,
+  Map<int, ({int top, int base})> falls,
 });
 
 // Weighted palettes must make the same choice at a block on the map and
@@ -33,12 +34,15 @@ WaterMaterials _waterMaterials(
   Pack pack,
   Json hydro,
   List<WaterColumn?> courses,
-  int width,
-  double left,
-  double top,
-  double scale,
+  MapRequest request,
   int seed,
+  Map<int, WaterFall> drops,
+  Int32List water,
+  Map<int, ({int top, int base})> falls,
 ) {
+  final width = request.size, scale = request.scale;
+  final left = request.x - width * scale / 2;
+  final top = request.z - width * scale / 2;
   final palette = <String, int>{};
   int encode(String key) => palette.putIfAbsent(key, () => palette.length + 1);
   final profiles = <String, List<(int, int)>>{};
@@ -56,25 +60,30 @@ WaterMaterials _waterMaterials(
     }
     if (choices.isNotEmpty) profiles['${profile["name"] ?? "water"}'] = choices;
   }
+  int material(int i, String fluid) {
+    final choices = profiles[fluid];
+    if (choices == null) return encode('minecraft:water');
+    if (choices.length == 1) return choices.first.$2;
+    final hash =
+        seed ^
+        ((left + (i % width) * scale).floor() * 73856093) ^
+        ((top + (i ~/ width) * scale).floor() * 19349663);
+    final roll = (hash & 0x7fffffff) % choices.last.$1;
+    return choices.firstWhere((e) => roll < e.$1).$2;
+  }
+
   final ids = ByteData(courses.length * 2);
   for (int i = 0; i < courses.length; i++) {
     final c = courses[i];
     if (c == null) continue;
-    final choices = profiles[c.fluid];
-    int id;
-    if (choices == null) {
-      id = encode('minecraft:water');
-    } else if (choices.length == 1) {
-      id = choices.first.$2;
+    final base = material(i, c.fluid);
+    final drop = drops[i];
+    if (drop == null) {
+      ids.setUint16(i * 2, base);
     } else {
-      final hash =
-          seed ^
-          ((left + (i % width) * scale).floor() * 73856093) ^
-          ((top + (i ~/ width) * scale).floor() * 19349663);
-      final roll = (hash & 0x7fffffff) % choices.last.$1;
-      id = choices.firstWhere((e) => roll < e.$1).$2;
+      falls[i] = (top: water[drop.source], base: base);
+      ids.setUint16(i * 2, material(drop.source, drop.fluid));
     }
-    ids.setUint16(i * 2, id);
   }
   return WaterMaterials(ids, palette.keys.toList(growable: false));
 }
@@ -274,8 +283,15 @@ Future<TerrainGrid> sampleTerrainGrid(
   }
   if (hasBasins) await levelBasins(courses, water, heights, active);
   WaterMaterials? waterMaterials;
+  final falls = <int, ({int top, int base})>{};
   if (inland && courses.any((c) => c != null)) {
-    if (request.scale <= 1 && (request.layer == 'RIVER' || includeMaterials)) {
+    if (request.scale <= 2 && (request.layer == 'RIVER' || includeMaterials)) {
+      final disabled = dimension['disabledComponents'];
+      final drops =
+          dimension['useMantle'] == false ||
+              disabled is List && disabled.contains('RIVER_HYDROLOGY')
+          ? const <int, WaterFall>{}
+          : sketchFalls(courses, water, hydrology, scale: request.scale);
       sealWaterEdges(
         courses,
         water,
@@ -290,11 +306,11 @@ Future<TerrainGrid> sampleTerrainGrid(
         pack,
         hydrology,
         courses,
-        width,
-        x0,
-        z0,
-        request.scale,
+        request,
         seed,
+        drops,
+        water,
+        falls,
       );
     }
     final policies = {
@@ -365,6 +381,7 @@ Future<TerrainGrid> sampleTerrainGrid(
     heights: heights,
     water: water,
     courses: courses,
+    falls: falls,
     waterMaterials: waterMaterials,
   );
 }
@@ -433,8 +450,9 @@ Future<WorldMap> estimateTerrainMap(
   // Shade the exposed surface. Relief under a level pond belongs in Height.
   final radius = (2 / request.scale).round().clamp(1, n - 1);
   final gain = .6 / (radius * request.scale);
-  int lightY(int index) =>
-      levels != null ? h[index] : math.max(h[index], grid.water[index]);
+  int lightY(int index) => levels != null
+      ? h[index]
+      : grid.falls[index]?.top ?? math.max(h[index], grid.water[index]);
   final palette = resolveMaterial(pack, dimension['fluidPalette'])?['palette'];
   final lava =
       palette is List &&

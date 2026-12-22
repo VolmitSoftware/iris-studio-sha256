@@ -134,6 +134,51 @@ class WaterSketch {
   }
 }
 
+Map<String, String> _seams(Json hydro) => <String, String>{
+  for (final row in waterRows(hydro, 'fluids'))
+    if (row['seam'] is String && row['seam'].isNotEmpty)
+      '${row["name"] ?? "water"}': row['seam'],
+};
+
+/// The highest cardinal neighbor spills into a lower wet column. Read
+/// original profiles before sealing, so a crust on the landing does not
+/// replace the falling water. Each drop stops at the source waterline.
+typedef WaterFall = ({int source, String fluid});
+
+Map<int, WaterFall> sketchFalls(
+  List<WaterColumn?> courses,
+  Int32List water,
+  Json hydro, {
+  double scale = 1,
+}) {
+  final seams = _seams(hydro);
+  final falls = <int, WaterFall>{};
+  final width = math.sqrt(courses.length).round();
+  final step = (1 / scale).round().clamp(1, width);
+  final stride = step * width;
+  for (int i = 0; i < courses.length; i++) {
+    final landing = courses[i];
+    if (landing == null) continue;
+    var source = i;
+    void consider(int j) {
+      if (courses[j] != null && water[j] > water[source]) source = j;
+    }
+
+    final x = i % width;
+    if (x + step < width) consider(i + step);
+    if (x >= step) consider(i - step);
+    if (i + stride < courses.length) consider(i + stride);
+    if (i >= stride) consider(i - stride);
+    if (source == i) continue;
+    final fluid = courses[source]!.fluid;
+    falls[i] = (
+      source: source,
+      fluid: fluid == landing.fluid ? fluid : seams[fluid] ?? fluid,
+    );
+  }
+  return falls;
+}
+
 /// Keep the feature and its measurements intact when the material changes.
 /// Iris seals all eight contacts and spreads at most one more block. Sketch
 /// spread uses a stable world-coordinate sample, independent of camera order.
@@ -147,11 +192,7 @@ void sealWaterEdges(
   num top, {
   double scale = 1,
 }) {
-  final seams = <String, String>{
-    for (final row in waterRows(hydro, 'fluids'))
-      if (row['seam'] is String && row['seam'].isNotEmpty)
-        '${row["name"] ?? "water"}': row['seam'],
-  };
+  final seams = _seams(hydro);
   if (seams.isEmpty) return;
   final width = math.sqrt(courses.length).round();
   final contact = Uint8List(courses.length);

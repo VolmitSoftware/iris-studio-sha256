@@ -174,6 +174,36 @@ void main() {
     );
   });
 
+  test('falls use the highest neighboring head and keep the landing intact', () {
+    final h = (waterDraft()..channelFluid = 'lava').build().read(
+      'dimensions/inland.json',
+    )['hydrology'];
+    final sketch = WaterSketch(h);
+    final lava = sketch.column({}, {'fluid': 'lava'}, 1, 1, 1);
+    final pond = sketch.column({}, {}, 3, 1, 1);
+    final cells = List<WaterColumn?>.filled(16, null)
+      ..[3] = lava
+      ..[4] = lava
+      ..[5] = pond
+      ..[6] = lava
+      ..[9] = pond;
+    final levels = Int32List(16)
+      ..[3] = 80
+      ..[4] = 33
+      ..[5] = 42
+      ..[6] = 45
+      ..[9] = 44;
+    final falls = sketchFalls(cells, levels, h);
+    expect(falls, {
+      4: (source: 5, fluid: 'water'),
+      5: (source: 6, fluid: 'crust'),
+    });
+    expect(levels[4], 33);
+    expect(cells[4], lava);
+    levels[9] = 46;
+    expect(sketchFalls(cells, levels, h)[5], (source: 9, fluid: 'water'));
+  });
+
   test('seams cover diagonal and sea contacts without wrapping rows or spreading indefinitely', () {
     final h = (waterDraft()..channelFluid = 'lava').build().read(
       'dimensions/inland.json',

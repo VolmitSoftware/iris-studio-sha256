@@ -55,6 +55,7 @@ public final class StudioPreview {
     private MapTileRenderer.TileRender pendingWater;
     private String measurements;
     private java.util.List<String> surfaceMaterials;
+    private StudioPools.Projection poolPixels;
     private boolean complete;
     private long waterRevision;
     private long lastSample;
@@ -166,6 +167,9 @@ public final class StudioPreview {
                     String[] request = line.split(" ");
                     // Generation writes the same result file and can add cave pools.
                     if (!request[0].equals("map")) preview.partial = null;
+                    if (request[0].equals("chunk") || request[0].equals("region")) {
+                        preview.surfaceMaterials = null;
+                    }
                     int x = Integer.parseInt(request[1]);
                     int z = Integer.parseInt(request[2]);
                     switch (request[0]) {
@@ -312,7 +316,8 @@ public final class StudioPreview {
     // Resolve an entire chunk at a time so Iris can reuse its effective
     // water columns, including the configured seam at a fluid boundary.
     // Preview scope prevents a pointer inspection from starting generation.
-    private java.util.List<String> surfaceMaterials(BufferedImage plain, int size, double left, double top, double step) throws Exception {
+    private java.util.List<String> surfaceMaterials(BufferedImage plain, java.util.Set<Integer> featureColors,
+                                                     int size, double left, double top, double step) throws Exception {
         var complex = engine.getComplex();
         var runtime = complex.getHydrologyRuntime();
         if (!runtime.enabled()) return java.util.List.of();
@@ -382,6 +387,16 @@ public final class StudioPreview {
                     }
                 }
             }
+        }
+        // Match label precedence, including surface features without a
+        // material sample (such as a dam). Never recolor them as cave fluid.
+        var wet = poolPixels.wet();
+        for (int i = wet.nextSetBit(0); i >= 0; i = wet.nextSetBit(i + 1)) {
+            if (featureColors.contains(plain.getRGB(i % size, i / size) & 0xffffff)) continue;
+            String key = poolPixels.lava().get(i) ? "minecraft:lava" : "minecraft:water";
+            int id = palette.computeIfAbsent(key, k -> palette.size() + 1);
+            if (id > 65535) throw new IllegalStateException("Water material palette overflow");
+            indices.putShort(i * 2, (short) id);
         }
         if (!palette.isEmpty()) Files.write(Path.of("water.bin"), indices.array());
         return java.util.List.copyOf(palette.keySet());
@@ -469,33 +484,8 @@ public final class StudioPreview {
                 return;
             }
         }
-        // Keep feature IDs independent of the material under the pointer.
-        // A cached highlight reuses both the plain tile and its material file.
-        if (surfaceMaterials == null) {
-            surfaceMaterials = plain != null && complete && step > 0 && step <= 2
-                    ? surfaceMaterials(plain, size, x - size * step / 2, z - size * step / 2, step) : java.util.List.of();
-        }
-        Files.writeString(Path.of("coverage.json"), JSON.toJson(Map.of(
-                "complete", complete, "materials", surfaceMaterials)));
-        var poolPixels = plain == null ? null : pools.project(x, z, size, step);
-        if (plain != null && (highlight != null || !poolPixels.isEmpty())) {
-            // MapTile owns the styled image. A highlight must never change
-            // its cached pixels or the unshaded feature IDs.
-            image = new BufferedImage(image.getColorModel(), image.copyData(null),
-                    image.isAlphaPremultiplied(), null);
-        }
         Map<Short, Subject> labels = new LinkedHashMap<>();
         Map<Integer, Short> waterIds = new LinkedHashMap<>();
-        if (type == TileType.HEIGHT) {
-            // MapTile samples are offsets from the dimension floor. Studio's
-            // inspector, region rulers and linked clients use world Y.
-            int floor = engine.getMinHeight();
-            try (var out = new DataOutputStream(new java.io.BufferedOutputStream(Files.newOutputStream(Path.of("heights.bin"))))) {
-                for (int j = 0; j < size; j++) {
-                    for (int i = 0; i < size; i++) out.writeShort(floor + (int) Math.round(tile.heightAt(i, j)));
-                }
-            }
-        }
         if (plain != null) {
             for (var feature : IrisRenderer.mapWaterTypes()) {
                 int color = IrisRenderer.hydrologyFeatureColor(feature) & 0xffffff;
@@ -506,13 +496,38 @@ public final class StudioPreview {
                 waterIds.put(color, id);
             }
         }
+        // Keep feature IDs independent of the material under the pointer.
+        // A cached highlight reuses both the plain tile and its material file.
+        if (surfaceMaterials == null) {
+            poolPixels = plain == null ? null : pools.project(x, z, size, step);
+            surfaceMaterials = plain != null && complete && step > 0 && step <= 2
+                    ? surfaceMaterials(plain, waterIds.keySet(), size, x - size * step / 2, z - size * step / 2, step) : java.util.List.of();
+        }
+        Files.writeString(Path.of("coverage.json"), JSON.toJson(Map.of(
+                "complete", complete, "materials", surfaceMaterials)));
+        if (plain != null && (highlight != null || !poolPixels.wet().isEmpty())) {
+            // MapTile owns the styled image. A highlight must never change
+            // its cached pixels or the unshaded feature IDs.
+            image = new BufferedImage(image.getColorModel(), image.copyData(null),
+                    image.isAlphaPremultiplied(), null);
+        }
+        if (type == TileType.HEIGHT) {
+            // MapTile samples are offsets from the dimension floor. Studio's
+            // inspector, region rulers and linked clients use world Y.
+            int floor = engine.getMinHeight();
+            try (var out = new DataOutputStream(new java.io.BufferedOutputStream(Files.newOutputStream(Path.of("heights.bin"))))) {
+                for (int j = 0; j < size; j++) {
+                    for (int i = 0; i < size; i++) out.writeShort(floor + (int) Math.round(tile.heightAt(i, j)));
+                }
+            }
+        }
         try (var out = new DataOutputStream(new java.io.BufferedOutputStream(Files.newOutputStream(Path.of("labels.bin"))))) {
             for (int j = 0; j < size; j++) {
                 for (int i = 0; i < size; i++) {
                     if (plain != null) {
                         short waterId = waterIds.getOrDefault(plain.getRGB(i, j) & 0xffffff, (short) -1);
                         // Iris draws cave pools below every surface feature.
-                        if (waterId < 0 && poolPixels.get(j * size + i)) {
+                        if (waterId < 0 && poolPixels.wet().get(j * size + i)) {
                             waterId = (short) HydrologyFeatureType.CAVE_POOL.code();
                             image.setRGB(i, j, IrisRenderer.hydrologyFeatureColor(HydrologyFeatureType.CAVE_POOL));
                         }

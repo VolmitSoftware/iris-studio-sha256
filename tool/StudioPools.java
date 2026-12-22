@@ -8,34 +8,45 @@ import java.util.BitSet;
 import java.util.Map;
 import java.util.concurrent.ConcurrentHashMap;
 
-/** The probe has no server generation history. Keep one bit per generated
- * pool column in this pack/seed session, including the fluid actually placed. */
+/** The probe has no server generation history. Retain the top generated
+ * pool fluid in each column for the lifetime of this pack and seed. */
 final class StudioPools {
     private record Chunk(int x, int z) {}
-    private final Map<Chunk, BitSet> columns = new ConcurrentHashMap<>();
+    record Projection(BitSet wet, BitSet lava) {
+        Projection() { this(new BitSet(), new BitSet()); }
+    }
+    private final Map<Chunk, Projection> columns = new ConcurrentHashMap<>();
 
     void record(Engine engine, RealPackProbeSupport.GeneratedChunk chunk) {
         var hydrology = engine.getDimension().getHydrology();
         if (hydrology == null || !hydrology.isEnabled() || hydrology.getDensity() <= 0) return;
-        var wet = new BitSet(256);
+        var fluids = new Projection();
+        // Mantle traversal order need not follow Y. A column can cross
+        // both a deep lava pool and a shallower water pool.
+        int[] top = new int[256];
         engine.getMantle().getMantle().iterateChunk(chunk.chunkX(), chunk.chunkZ(),
                 HydrologyCaveCell.class, (x, y, z, cell) -> {
                     if (cell == null || cell.action() != HydrologyCaveAction.POOL_SOURCE) return;
                     var block = chunk.blocks().get(x, y, z);
                     if (block != null && (block.isFluid() || block.isWaterLogged())) {
-                        wet.set(z * 16 + x);
+                        int i = z * 16 + x;
+                        if (y < top[i]) return;
+                        top[i] = y;
+                        fluids.wet.set(i);
+                        fluids.lava.set(i, !block.isWater() && !block.isWaterLogged());
                     }
                 });
         var key = new Chunk(chunk.chunkX(), chunk.chunkZ());
-        if (wet.isEmpty()) columns.remove(key);
-        else columns.put(key, wet);
+        if (fluids.wet.isEmpty()) columns.remove(key);
+        else columns.put(key, fluids);
     }
 
-    BitSet project(int centerX, int centerZ, int size, double step) {
-        var pixels = new BitSet();
+    Projection project(int centerX, int centerZ, int size, double step) {
+        var pixels = new Projection();
         double span = size * step;
         double left = centerX - span / 2, top = centerZ - span / 2;
-        columns.forEach((chunk, wet) -> {
+        columns.forEach((chunk, fluids) -> {
+            var wet = fluids.wet;
             double x = chunk.x * 16 - left, z = chunk.z * 16 - top;
             if (x >= span || z >= span || x + 16 <= 0 || z + 16 <= 0) return;
             for (int bit = wet.nextSetBit(0); bit >= 0; bit = wet.nextSetBit(bit + 1)) {
@@ -48,7 +59,12 @@ final class StudioPools {
                 int z1 = step >= 1 ? z0 + 1 : (int) Math.ceil((v + 1) / step);
                 if (x1 <= 0 || x0 >= size) continue;
                 for (int row = Math.max(0, z0); row < Math.min(size, z1); row++) {
-                    pixels.set(row * size + Math.max(0, x0), row * size + Math.min(size, x1));
+                    int from = row * size + Math.max(0, x0);
+                    int to = row * size + Math.min(size, x1);
+                    pixels.wet.set(from, to);
+                    // At overview scales, retain a lava hazard even if
+                    // a water pool also occupies the same pixel.
+                    if (fluids.lava.get(bit)) pixels.lava.set(from, to);
                 }
             }
         });

@@ -123,6 +123,66 @@ void main() {
     },
   );
   test(
+    'paired river maps retain material samples and reject broken palettes',
+    () {
+      const request = MapRequest('RIVER', size: 2);
+      final base = sample(request);
+      final frame = WorldMap(
+        request,
+        base.image,
+        base.labels,
+        const {300: MapSubject(300, 0x336688, 'water/river', 'River')},
+        waterMaterials: WaterMaterials(
+          ByteData(8)
+            ..setUint16(2, 1)
+            ..setUint16(4, 2)
+            ..setUint16(6, 1),
+          ['minecraft:lava', 'minecraft:obsidian'],
+        ),
+      );
+      final data =
+          jsonDecode(jsonEncode(PreviewMap.encode(frame, 1337))) as Map;
+      final restored = PreviewMap.decode(data, request, 1337);
+      expect(restored.visible.materials, {
+        'minecraft:lava': 2,
+        'minecraft:obsidian': 1,
+      });
+      expect(restored.describe(0, 1), 'River · obsidian');
+      final water = data.remove('waterMaterials') as Map;
+      expect(PreviewMap.decode(data, request, 1337).waterMaterials, isNull);
+      for (final change in [
+        {
+          'palette': ['minecraft:lava'],
+        },
+        {'indicesBE': 'AAAA'},
+        {
+          'palette': [null, 'minecraft:obsidian'],
+        },
+      ]) {
+        expect(
+          () => PreviewMap.decode(
+            {
+              ...data,
+              'waterMaterials': {...water, ...change},
+            },
+            request,
+            1337,
+          ),
+          throwsFormatException,
+        );
+      }
+      expect(
+        () => PreviewMap.decode(
+          {...PreviewMap.encode(sample(grid), 1337), 'waterMaterials': water},
+          grid,
+          1337,
+        ),
+        throwsFormatException,
+      );
+    },
+  );
+
+  test(
     'quick pans skip intermediate renders and ignore late replies',
     () async {
       final started = Completer<void>(), finish = Completer<void>();

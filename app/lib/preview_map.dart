@@ -106,6 +106,11 @@ class PreviewMap {
     'complete': map.complete,
     'png': base64Encode(map.image),
     'labels': base64Encode(Uint8List.sublistView(map.labels)),
+    if (map.waterMaterials case final water?)
+      'waterMaterials': {
+        'palette': water.palette,
+        'indicesBE': base64Encode(Uint8List.sublistView(water.indices)),
+      },
     if (map.request.structure != null)
       'starts': [for (final chunk in map.starts) [chunk.x, chunk.z]],
     if (map.heights case final heights?)
@@ -197,9 +202,24 @@ class PreviewMap {
         }
         subjects[id] = MapSubject(id, s['color'], s['path'], s['name']);
       }
+      WaterMaterials? water;
+      if (response['waterMaterials'] case final data?) {
+        if (expected.layer != 'RIVER') throw invalid;
+        final palette = List<String>.from(data['palette'] as List);
+        final indices = base64Decode(data['indicesBE']);
+        if (indices.length != labels.length ||
+            palette.length > 65535 ||
+            palette.any((key) => key.isEmpty || key.length > 1024)) {
+          throw invalid;
+        }
+        water = WaterMaterials(ByteData.sublistView(indices), palette);
+      }
       final ids = ByteData.sublistView(labels);
       for (int i = 0; i < labels.length; i += 2) {
         final id = ids.getInt16(i);
+        if (water != null && water.indices.getUint16(i) > water.palette.length) {
+          throw invalid;
+        }
         if (id != -1 && !subjects.containsKey(id)) throw invalid;
       }
       return WorldMap(
@@ -208,6 +228,7 @@ class PreviewMap {
         ids,
         subjects,
         complete: response['complete'],
+        waterMaterials: water,
         picks: picks,
         starts: expected.structure == null ? const [] : readStarts(expected, response['starts']),
         heights: heights==null ? null : Int16List.sublistView(heights),

@@ -6,33 +6,9 @@ import 'pack.dart';
 import 'preview.dart';
 import 'resources.dart';
 import 'schema.dart';
+import 'water_config.dart';
 
-const riverTiers = <Json>[
-  {
-    'name': 'stream',
-    'minCatchment': 1500,
-    'halfWidth': [.5, 2],
-    'depthRatio': .4,
-    'inset': 1,
-    'bankBand': 0,
-  },
-  {
-    'name': 'river',
-    'minCatchment': 20000,
-    'halfWidth': [2, 8],
-    'depthRatio': .45,
-    'inset': 2,
-    'bankBand': 32,
-  },
-  {
-    'name': 'major',
-    'minCatchment': 320000,
-    'halfWidth': [8, 16],
-    'depthRatio': .5,
-    'inset': 3,
-    'bankBand': 48,
-  },
-];
+export 'water_config.dart';
 
 const riverStyles = ['SMOOTH', 'LINEAR', 'CONCAVE', 'TERRACED', 'CLIFF'];
 
@@ -42,16 +18,6 @@ double bankCurve(Object? style, double u) => switch (style) {
   'CLIFF' => u > .5 ? 1.0 : 0.0,
   'TERRACED' => (u * 2).floor() / 2,
   _ => u * u * (3 - 2 * u),
-};
-
-Json waterFluid(String name, String block, [String? seam]) => {
-  'name': name,
-  'palette': {
-    'palette': [
-      {'block': 'minecraft:$block'},
-    ],
-  },
-  'seam': ?seam,
 };
 
 const waterPlants = <String, Json>{
@@ -238,11 +204,6 @@ const policyDefaults = <String, dynamic>{
   'shoreBiomeWidth': 0,
 };
 
-Json objectOrEmpty(dynamic value) =>
-    value is Json ? value : <String, dynamic>{};
-num numberOr(dynamic value, num fallback) =>
-    value is num && value.isFinite ? value : fallback;
-
 /// Follow the actual biome parent chain chosen by the author. The alternatives
 /// are kept separate because a child can belong to different regions.
 class WaterPolicy {
@@ -313,23 +274,6 @@ class WaterPolicy {
   }
 }
 
-List<Json> waterRows(Json hydro, String key) {
-  final entries = hydro[key];
-  if (entries is List) return entries.whereType<Json>().toList();
-  return key == 'tiers'
-      ? Schemas.copy(riverTiers).cast<Json>()
-      : [waterFluid('water', 'water')];
-}
-
-Set<String> activeFluids(Json hydro) {
-  final rows = waterRows(hydro, 'fluids');
-  final seams = {for (final row in rows) row['seam']};
-  return {
-    for (final row in rows)
-      if (row['name'] is String && !seams.contains(row['name'])) row['name'],
-  };
-}
-
 void applyWaterTemplate(Json hydro, String name) {
   final preset = waterTemplates[name]!;
   void merge(Json target, Json patch) {
@@ -364,98 +308,62 @@ void applyWaterTemplate(Json hydro, String name) {
   hydro['enabled'] = true;
 }
 
-List<String> waterIssues(Json hydro, [Json? policy]) {
-  final issues = <String>[];
-  final tiers = waterRows(hydro, 'tiers'), fluids = waterRows(hydro, 'fluids');
-  final names = activeFluids(hydro);
-  final seen = <String>{};
-  for (final f in fluids) {
-    final name = '${f["name"] ?? ""}';
-    if (name.isEmpty || !seen.add(name)) {
-      issues.add('Give each fluid a unique name.');
-    }
-    if (f['seam'] != null &&
-        (!fluids.any((i) => i['name'] == f['seam']) || !names.contains(name))) {
-      issues.add('Check the seam for $name.');
-    }
-  }
-  if (names.isEmpty) issues.add('Supply a fluid profile for water features.');
-  void fluid(String where, dynamic id) {
-    if (!names.contains(id)) {
-      issues.add('$where needs a fluid profile for $id.');
+/// Compile the decorators once per profile. Floor, surface and shore have
+/// independent placement chances. Keep one full fluid block above plants.
+class WaterPlants<T> {
+  final _groups =
+      <
+        String,
+        List<
+          ({num chance, int min, int max, T Function() pick, T Function()? tip})
+        >
+      >{};
+
+  WaterPlants(Pack pack, List rows, T Function() Function(List) palette) {
+    for (final raw in rows) {
+      final row = resolveMaterial(pack, raw);
+      if (row == null) continue;
+      final part = row['partOf'],
+          blocks = row['palette'],
+          tip = row['topPalette'];
+      if (part is! String || blocks is! List || blocks.isEmpty) continue;
+      final min = numberOr(row['stackMin'], 1).round().clamp(1, 4096);
+      (_groups[part] ??= []).add((
+        chance: numberOr(row['chance'], .1),
+        min: min,
+        max: numberOr(row['stackMax'], 1).round().clamp(min, 4096),
+        pick: palette(blocks),
+        tip: tip is List && tip.isNotEmpty ? palette(tip) : null,
+      ));
     }
   }
 
-  if (tiers.isEmpty) issues.add('Add at least one channel tier.');
-  final limits = <num>{};
-  final sorted = [...tiers]
-    ..sort(
-      (a, b) => numberOr(
-        a['minCatchment'],
-        1500,
-      ).compareTo(numberOr(b['minCatchment'], 1500)),
-    );
-  num step = 1;
-  for (final t in sorted) {
-    final name = '${t["name"] ?? "stream"}';
-    if (!limits.add(numberOr(t['minCatchment'], 1500))) {
-      issues.add('$name needs a different catchment threshold.');
+  int place(
+    String part,
+    math.Random rng,
+    int y,
+    int limit,
+    void Function(int, T) put,
+  ) {
+    final rows = _groups[part];
+    if (rows == null || y >= limit) return y;
+    int chosen = -1, matches = 0;
+    for (int i = 0; i < rows.length; i++) {
+      if (rng.nextDouble() >= rows[i].chance) continue;
+      if (++matches == 1 || rng.nextInt(matches) == 0) chosen = i;
     }
-    final height = numberOr(t['stepHeight'], 2);
-    if (height < step) {
-      issues.add(
-        '$name needs a step height at least as large as the previous tier.',
-      );
+    if (chosen < 0) return y;
+    final row = rows[chosen];
+    final height = row.min == row.max
+        ? row.min
+        : row.min + rng.nextInt(row.max - row.min + 1);
+    final end = math.min(limit, y + height);
+    while (y < end) {
+      final block = y == end - 1 ? row.tip ?? row.pick : row.pick;
+      put(y++, block());
     }
-    step = height;
-    final delta = objectOrEmpty(t['delta']);
-    if (delta['channels'] == 1) {
-      issues.add('Set $name delta channels to zero or 2–4.');
-    }
-    final width = t['halfWidth'];
-    if (width != null &&
-        (width is! List ||
-            width.length != 2 ||
-            numberOr(width.first, 0) <= 0 ||
-            numberOr(width.last, 65) > 64 ||
-            numberOr(width.first, 0) > numberOr(width.last, 0))) {
-      issues.add('Check the half-width range for $name.');
-    }
-    fluid(name, t['fluid'] ?? 'water');
+    return end;
   }
-  final ponds = objectOrEmpty(hydro['ponds']),
-      underground = objectOrEmpty(hydro['underground']);
-  final pools = objectOrEmpty(underground['cavePools']),
-      springs = objectOrEmpty(underground['caveSprings']);
-  for (final (name, obj, min, max) in [
-    ('Ponds', objectOrEmpty(ponds['natural']), 256, 65536),
-    ('Lakes', objectOrEmpty(hydro['lakes']), 65536, 4194304),
-    ('Cave pools', pools, 6, 400),
-  ]) {
-    if (numberOr(obj['minArea'], min) > numberOr(obj['maxArea'], max)) {
-      issues.add('$name minimum area exceeds the maximum.');
-    }
-  }
-  fluid('Ponds', ponds['fluid'] ?? 'water');
-  fluid('Cave pools', pools['fluid'] ?? 'water');
-  if (pools['deepFluid'] != null) fluid('Deep pools', pools['deepFluid']);
-  if (springs['enabled'] == true) {
-    fluid('Cave springs', springs['fluid'] ?? 'lava');
-  }
-  final free = pools['freeboard'] ?? [0, 1];
-  if (free is List &&
-      free.length == 2 &&
-      numberOr(free.last, 1) >= numberOr(pools['maxDepth'], 4)) {
-    issues.add('Cave pool freeboard must stay below maximum depth.');
-  }
-  if (policy != null) {
-    final w = objectOrEmpty(policy['wetness']);
-    if (numberOr(w['min'], 0) > numberOr(w['max'], 1)) {
-      issues.add('Minimum wetness exceeds maximum wetness.');
-    }
-    if (policy['fluid'] != null) fluid('Area policy', policy['fluid']);
-  }
-  return issues;
 }
 
 /// Textured construction section of a channel or pond, independent of the
@@ -496,23 +404,41 @@ Model waterSection(
 
   final seeded = objectOrEmpty(section['seeded']);
   final shore = objectOrEmpty(section['shore']);
-  num midpoint(dynamic range, num fallback) => range is List && range.length == 2
+  num midpoint(dynamic range, num fallback) =>
+      range is List && range.length == 2
       ? (numberOr(range.first, fallback) + numberOr(range.last, fallback)) / 2
       : fallback;
-  final radius = (pond
-      ? midpoint(seeded['radius'], 15)
-      : midpoint(tier['halfWidth'], 2)).round().clamp(1, 24);
-  final deep = (pond
-      ? math.min(midpoint(seeded['depth'], 5.5), numberOr(shore['maxDepth'], 8))
-      : radius * numberOr(tier['depthRatio'], .4)).round().clamp(1, 16);
-  final banks = numberOr(pond ? shore['shelf'] : tier['bankBand'], pond ? 6 : 0)
-      .round().clamp(0, 10);
+  final radius =
+      (pond ? midpoint(seeded['radius'], 15) : midpoint(tier['halfWidth'], 2))
+          .round()
+          .clamp(1, 24);
+  final deep =
+      (pond
+              ? math.min(
+                  midpoint(seeded['depth'], 5.5),
+                  numberOr(shore['maxDepth'], 8),
+                )
+              : radius * numberOr(tier['depthRatio'], .4))
+          .round()
+          .clamp(1, 16);
+  final banks = numberOr(
+    pond ? shore['shelf'] : tier['bankBand'],
+    pond ? 6 : 0,
+  ).round().clamp(0, 10);
   final halfLength = pond ? radius + 3 : 6;
-  final taper = pond ? numberOr(shore['taper'],14).clamp(1,64)/7 : 2;
-  final roundness = pond ? numberOr(shore['roundness'],.5).clamp(0,1) : 0;
+  final taper = pond ? numberOr(shore['taper'], 14).clamp(1, 64) / 7 : 2;
+  final roundness = pond ? numberOr(shore['roundness'], .5).clamp(0, 1) : 0;
   final span = (radius + math.max(4, banks + 1)).toInt();
   final slope = numberOr(objectOrEmpty(hydro['deformation'])['bankSlope'], .2);
-  final plants = policy['decorators'] ?? section['decorators'];
+  final rows = policy['decorators'] ?? section['decorators'];
+  final plants = rows is List && d['decorate'] != false
+      ? WaterPlants<String>(
+          pack,
+          rows,
+          (list) =>
+              () => pick(list, 'minecraft:air'),
+        )
+      : null;
   final soilDepth = numberOr(mats['shoreDepth'], 2).round().clamp(1, 8);
   void put(int x, int y, int z, String id) =>
       model.voxels.add((x: x, y: y, z: z, block: id));
@@ -526,7 +452,10 @@ Model waterSection(
       final u = (bank / math.max(1, banks)).clamp(0.0, 1.0);
       final curve = bankCurve(section['bankStyle'], u);
       final ground = submerged
-          ? -math.max(1, (deep * (1 - math.pow(distance / radius, taper))).round())
+          ? -math.max(
+              1,
+              (deep * (1 - math.pow(distance / radius, taper))).round(),
+            )
           : ((curve * banks * slope).clamp(0, 7)).round() +
                 (pond ? 0 : numberOr(tier['inset'], 1).round().clamp(0, 5));
       for (int y = -deep - 3; y <= ground; y++) {
@@ -542,32 +471,21 @@ Model waterSection(
             : pick(d['rockPalette'], 'minecraft:stone');
         put(x, y, z, material);
       }
-      String? plant;
-      int? plantY;
-      if (plants is List && fluid != 'lava') {
-        for (final raw in plants) {
-          final item = resolveMaterial(pack, raw);
-          if (item == null ||
-              rng.nextDouble() >= numberOr(item['chance'], .1)) {
-            continue;
-          }
-          plantY = switch (item['partOf']) {
-            'SEA_FLOOR' when ground <= -2 => ground + 1,
-            'SEA_SURFACE' when submerged => 1,
-            'SHORE_LINE' when bank >= 0 && bank < 2 => ground + 1,
-            _ => null,
-          };
-          if (plantY == null) continue;
-          plant = pick(item['palette'], 'minecraft:seagrass');
-          break;
+      void emit(int y, String block) => put(x, y, z, block);
+      if (submerged) {
+        final liquid = pick(profile?['palette'], 'minecraft:water');
+        final aquatic = liquid.split('[').first.split(':').last == 'water'
+            ? plants
+            : null;
+        final start =
+            aquatic?.place('SEA_FLOOR', rng, ground + 1, 0, emit) ?? ground + 1;
+        for (int y = start; y <= 0; y++) {
+          emit(y, liquid);
         }
+        aquatic?.place('SEA_SURFACE', rng, 1, 17, emit);
+      } else if (bank < math.max(2, banks)) {
+        plants?.place('SHORE_LINE', rng, ground + 1, ground + 17, emit);
       }
-      for (int y = ground + 1; y <= 0; y++) {
-        if (y != plantY) {
-          put(x, y, z, pick(profile?['palette'], 'minecraft:water'));
-        }
-      }
-      if (plant != null && plantY != null) put(x, plantY, z, plant);
     }
   }
   return model;

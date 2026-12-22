@@ -118,6 +118,7 @@ WorldMap sketch(
   final climate = objectOrEmpty(hydro['climate']);
   final dry = numberOr(climate['dryness'], .5);
   final dryRain = numberOr(climate['dryRainfall'], 0);
+  final transition = numberOr(climate['transition'], .1);
   final style = objectOrEmpty(climate['style']);
   final scale = numberOr(style['zoom'], 24).clamp(.1, 200);
   final scopes = <(int, int), Json>{};
@@ -242,8 +243,12 @@ WorldMap sketch(
             max = numberOr(limits['max'], 1).clamp(min, 1);
         final wet = climate['enabled'] != true || scope['climateZones'] == false
             ? 1.0
-            : (noise(x * 18 / scale, z * 18 / scale, 29) < dry ? dryRain : 1.0)
-                  .clamp(min, max);
+            : zoneWetness(
+                noise(x * 18 / scale, z * 18 / scale, 29),
+                dry,
+                transition,
+                dryRain,
+              ).clamp(min, max);
         final band = (noise(u * 1.22, v * 1.22, 13) - .5).abs();
         if (noise(x * 1.8, z * 1.8, 39) < waterDensity) {
           course = plan.channel(scope, band * 340 * zoom, detail, wet);

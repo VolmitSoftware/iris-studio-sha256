@@ -13,6 +13,7 @@ typedef WaterColumn = ({
   Json? fluid,
   Json? bed,
   WaterBank bank,
+  List? decorators,
 });
 
 double _midpoint(dynamic range, double fallback) {
@@ -53,12 +54,14 @@ class WaterSketch {
     final fluid = scope['fluid'] ?? section['fluid'] ?? 'water';
     final materials = objectOrEmpty(section['materials']);
     final bed = materials['bed'];
+    final plants = scope['decorators'] ?? section['decorators'];
     return (
       feature: feature,
       depth: depth.round().clamp(1, 128),
       inset: inset.round().clamp(0, 64),
       fluid: profiles[fluid],
       bed: bed is Json ? bed : null,
+      decorators: plants is List && plants.isNotEmpty ? plants : null,
       bank: banks.putIfAbsent(
         section,
         () => WaterBank(section, materials, section == ponds),
@@ -137,6 +140,61 @@ class WaterSketch {
   }
 }
 
+/// Match the transition in Iris HydrologySettings.Climate before applying
+/// the policy bounds. A zero transition uses a hard threshold.
+double zoneWetness(num value, num dry, num transition, num dryRain) {
+  if (dry <= 0) return 1;
+  if (transition <= 0) return value < dry ? dryRain.toDouble() : 1;
+  final t = ((value - dry) / transition + .5).clamp(0.0, 1.0);
+  return dryRain + (1 - dryRain) * t * t * (3 - 2 * t);
+}
+
+/// Connected ponds and lakes share a waterline, even when the sampled
+/// terrain slopes. Cut to the lowest head so the downhill rim holds water.
+/// Channels keep their own gradients and do not join separate basins.
+Future<void> levelBasins(
+  List<WaterColumn?> courses,
+  Int32List water,
+  Int32List ground,
+  bool Function() active,
+) async {
+  final width = math.sqrt(courses.length).round();
+  final visited = Uint8List(courses.length);
+  final queue = Int32List(courses.length);
+  var count = 0;
+  void visit(int index) {
+    if (visited[index] != 0) return;
+    visited[index] = 1;
+    final feature = courses[index]?.feature;
+    if (feature == 3 || feature == 4) queue[count++] = index;
+  }
+
+  for (int i = 0; i < courses.length; i++) {
+    if (visited[i] != 0) continue;
+    count = 0;
+    visit(i);
+    if (count == 0) continue;
+    var head = water[i];
+    for (int j = 0; j < count; j++) {
+      if (j > 0 && j % 16384 == 0) {
+        await Future<void>.delayed(Duration.zero);
+        if (!active()) throw const FormatException('Estimate cancelled');
+      }
+      final k = queue[j];
+      head = math.min(head, water[k]);
+      if (k >= width) visit(k - width);
+      if (k + width < courses.length) visit(k + width);
+      if (k % width > 0) visit(k - 1);
+      if (k % width < width - 1) visit(k + 1);
+    }
+    for (int j = 0; j < count; j++) {
+      final k = queue[j];
+      water[k] = head;
+      ground[k] = math.max(0, head - courses[k]!.depth);
+    }
+  }
+}
+
 class WaterBank {
   final int width, depth;
   final Object? style;
@@ -163,6 +221,7 @@ Future<void> sketchBanks(
   Json hydro,
   bool Function() active,
   void Function(int index, Json palette, int depth) paint,
+  void Function(int index, List decorators) shorePlants,
 ) async {
   final width = math.sqrt(courses.length).round();
   final near = Int32List(courses.length)..fillRange(0, courses.length, -1);
@@ -208,9 +267,13 @@ Future<void> sketchBanks(
   ).clamp(0, 4);
   for (int i = 0; i < near.length; i++) {
     if (near[i] < 0 || distance[i] == 0 || ground[i] < water[i]) continue;
-    final profile = courses[near[i]]!.bank;
+    final source = courses[near[i]]!;
+    final profile = source.bank;
     final band = profile.width;
     final inside = distance[i] <= band * band;
+    if ((inside || distance[i] <= 4) && source.decorators != null) {
+      shorePlants(i, source.decorators!);
+    }
     if (inside) {
       final u = math.sqrt(distance[i]) / band;
       final level = water[near[i]];

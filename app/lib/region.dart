@@ -458,7 +458,10 @@ class RegionRenderer {
       if (_atlas.blocks.contains(name)) {
         final tile = _atlas.render(name);
         for (final p in tile) {
-          if (p.a == 0 || p.y >= 34) continue;
+          // Prefer the lit top. Very low models such as lily pads sit
+          // entirely below the midpoint, so sample their visible pixels too.
+          if (p.y == tile.height ~/ 2 && p.x == 0 && count != 0) break;
+          if (p.a == 0) continue;
           r += p.r.toInt();
           g += p.g.toInt();
           b += p.b.toInt();

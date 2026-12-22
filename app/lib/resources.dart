@@ -7,6 +7,7 @@ import 'materials.dart' show blockStates;
 import 'population.dart';
 import 'schema.dart';
 import 'image_map.dart';
+import 'water_config.dart';
 
 /// Iris load keys omit the folder and extension. A procedural object or a
 /// snippet keeps its prefix. The optional permutation suffix is not a file.
@@ -236,6 +237,30 @@ class PackInspector {
         facts.issues.addAll(
           populationErrors(type, doc).map((s) => '$path   /   $s'),
         );
+      }
+      if (doc is Json && type == 'dimensions') {
+        final hydro = objectOrEmpty(doc['hydrology']);
+        if (hydro['enabled'] == true) {
+          for (final issue in waterProblems(hydro, objectOrEmpty(doc['hydrologyPolicy']))) {
+            final detail = '$path  /  ${issue.trail.join(" › ")}   ${issue.message}';
+            facts.issues.add(detail);
+            // Default settings can refer to a tier or group that the draft
+            // has never written. Stop at the first editable parent.
+            dynamic cursor = doc;
+            final trail = <dynamic>[];
+            for (final key in issue.trail) {
+              if (cursor is Json && key is String) {
+                cursor = cursor[key];
+              } else if (cursor is List && key is int && key < cursor.length) {
+                cursor = cursor[key];
+              } else {
+                break;
+              }
+              trail.add(key);
+            }
+            facts.locations[detail] = (file: path, trail: trail);
+          }
+        }
       }
       scan(doc, schema);
     } on FormatException catch (error) {

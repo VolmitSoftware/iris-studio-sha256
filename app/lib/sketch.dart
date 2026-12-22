@@ -89,9 +89,19 @@ WorldMap sketch(
     return refs;
   }
 
+  final focus = r.region == null ? dimension['focus'] : null;
+  final named = dimension['focusRegion'];
+  final regionKey =
+      r.region ??
+      (named is String &&
+              named.isNotEmpty &&
+              (focus is! String || focus.isEmpty) &&
+              pack.files.containsKey('regions/$named.json')
+          ? named
+          : null);
   final regions = links(
     'regions',
-    r.region == null ? dimension['regions'] : [r.region],
+    regionKey == null ? dimension['regions'] : [regionKey],
   );
   if (regions.isEmpty) regions.add(record(pack.dimension), 1);
   final land = <int, _AssignmentPool>{},
@@ -129,7 +139,6 @@ WorldMap sketch(
     4: MapSubject(4, 0x28608c, 'water/lake', 'Lake'),
     5: MapSubject(5, 0x1c48a0, 'water/major_river', 'Major river'),
   };
-  final focus = dimension['focus'];
   final focused =
       focus is String &&
           focus.isNotEmpty &&

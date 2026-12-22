@@ -38,10 +38,14 @@ enum Foundation {
 }
 
 class Creation {
+  // Iris adds the parent generator seed and subtracts the layer seed.
+  // Moving both together would cancel the author's change. Keep the original
+  // layer offsets so the starter and gallery retain their default terrain.
+  static const _defaultSeed = 310;
   String name = '', key = '', author = '', description = '';
   Foundation base;
   String surface, rock = 'stone', environment = 'NORMAL';
-  int floor = -64, ceiling = 320, sea = 63, low, high, seed = 310;
+  int floor = -64, ceiling = 320, sea = 63, low, high, seed = _defaultSeed;
   double scale = 1, rainfall = 1, waterDensity = .5;
   bool rivers = false,
       caves = false,
@@ -390,7 +394,7 @@ class Creation {
         'seed': seed + 1,
         'composite': [
           {
-            'seed': seed + 1,
+            'seed': _defaultSeed + 1,
             'style': {'style': 'SIMPLEX'},
           },
         ],
@@ -405,11 +409,11 @@ class Creation {
       'composite': !flat && base.noise != null
           ? [
               for (final (i, c) in noiseTemplates[base.noise]!.indexed)
-                {...c, 'seed': seed + i},
+                {...c, 'seed': _defaultSeed + i},
             ]
           : [
               {
-                'seed': seed,
+                'seed': _defaultSeed,
                 'style': {
                   'style': flat ? 'FLAT' : 'SIMPLEX',
                   if (!flat) 'zoom': scale,

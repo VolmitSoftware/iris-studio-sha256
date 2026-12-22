@@ -53,6 +53,29 @@ Future<void> main() async {
         'Floor $floor, all 262144 samples and linked selection match generated Y $y',
       );
     }
+    final terrain = Creation(Foundation.blank)
+      ..name = 'Rolling'
+      ..key = 'rolling'
+      ..low = 32
+      ..high = 108;
+    const elevation = MapRequest(
+      'HEIGHT',
+      size: 512,
+      x: -256,
+      z: 256,
+      scale: 1,
+      water: false,
+      borders: false,
+    );
+    final first = await worker.map(terrain.build(), seed, elevation);
+    terrain.seed = 12345;
+    final changed = await worker.map(terrain.build(), seed, elevation);
+    var different = 0;
+    for (int i = 0; i < 512 * 512; i++) {
+      if (first.heights![i] != changed.heights![i]) different++;
+    }
+    stdout.writeln('Generator seed changed $different of 262144 heights');
+    if (different == 0) throw StateError('The seed change had no effect');
     final draft = Creation(Foundation.blank)
       ..name = 'Valley'
       ..key = 'valley'
